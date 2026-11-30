@@ -48,8 +48,8 @@ import com.junkfood.seal.download.Task
 import com.junkfood.seal.download.Task.DownloadState.Completed
 import com.junkfood.seal.download.phase
 import com.junkfood.seal.ui.component.SealModalBottomSheet
-import com.junkfood.seal.util.toDurationText
-import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -200,10 +200,11 @@ fun MatchReviewSheet(
         onDismissRequest = onDismissRequest,
         contentPadding = PaddingValues(horizontal = 24.dp),
     ) {
+        val headerTitle =
+            entries.singleOrNull()?.first?.metadataTitle()?.takeIf { it.isNotBlank() }
+                ?: batch.title.ifBlank { stringResource(R.string.match_review_title) }
         Text(
-            text =
-                entries.singleOrNull()?.first?.metadataTitle()?.takeIf { it.isNotBlank() }
-                    ?: batch.title.ifBlank { stringResource(R.string.match_review_title) },
+            text = headerTitle,
             style = MaterialTheme.typography.titleLarge,
         )
         Text(
@@ -229,27 +230,38 @@ fun MatchReviewSheet(
                 val pending = state.match.phase == MatchPhase.SwapPending
                 val requestedMs = (task.type as? Task.TypeInfo.MetadataTrack)?.durationMs ?: 0L
                 val warning = (state.downloadState as? Completed)?.warning.orEmpty()
+                val rowTitle =
+                    task.metadataTitle()?.takeIf { it.isNotBlank() }
+                        ?: state.viewState.title.ifBlank { task.url }
+                val showRowTitle =
+                    shouldShowInnerRowTitle(
+                        flaggedCount = flagged.size,
+                        headerTitle = headerTitle,
+                        rowTitle = rowTitle,
+                    )
                 Column(modifier = Modifier.padding(vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text =
-                                task.metadataTitle()?.takeIf { it.isNotBlank() }
-                                    ?: state.viewState.title.ifBlank { task.url },
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (pending) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                shape = MaterialTheme.shapes.small,
-                            ) {
+                    if (showRowTitle || pending) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (showRowTitle) {
                                 Text(
-                                    text = stringResource(R.string.match_pending),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    text = rowTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
                                 )
+                            }
+                            if (pending) {
+                                if (showRowTitle) Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.match_pending),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -269,18 +281,20 @@ fun MatchReviewSheet(
                                 modifier = Modifier.padding(top = 6.dp),
                             )
                         }
-                        Text(
-                            text =
-                                if (verifiedSplit)
-                                    stringResource(
-                                        R.string.match_split_row_hint,
-                                        match.parts.size,
-                                    )
-                                else stringResource(R.string.match_held_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
+                        if (shouldShowRowHeldHint(heldOnlyHeader = heldOnly, verifiedSplit = verifiedSplit)) {
+                            Text(
+                                text =
+                                    if (verifiedSplit)
+                                        stringResource(
+                                            R.string.match_split_row_hint,
+                                            match.parts.size,
+                                        )
+                                    else stringResource(R.string.match_held_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                     if (warning.isNotBlank()) {
                         // Measured against the catalogue runtime; no percentage
@@ -293,8 +307,8 @@ fun MatchReviewSheet(
                                 text =
                                     stringResource(
                                         R.string.match_verify_mismatch,
-                                        (actualMs / 1000L).toInt().toDurationText(),
-                                        (expectedMs / 1000L).toInt().toDurationText(),
+                                        formatHumanDuration(actualMs / 1000L),
+                                        formatHumanDuration(expectedMs / 1000L),
                                     ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.error,
@@ -338,7 +352,9 @@ fun MatchReviewSheet(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = part.durationText,
+                                    text =
+                                        formatHumanDuration(part.duration)
+                                            .ifBlank { part.durationText },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -380,8 +396,11 @@ fun MatchReviewSheet(
                                     .ifBlank { candidate.uploader }
                                     .takeIf { it.isNotBlank() }
                                     ?.let(::add)
-                                candidate.durationText.takeIf { it.isNotBlank() }?.let(::add)
-                                durationDelta(candidate.duration, requestedMs)?.let(::add)
+                                formatHumanDuration(candidate.duration)
+                                    .ifBlank { candidate.durationText }
+                                    .takeIf { it.isNotBlank() }
+                                    ?.let(::add)
+                                formatHumanDurationDelta(candidate.duration, requestedMs)?.let(::add)
                             }
                                 .joinToString(" · ")
                         Row(
@@ -411,13 +430,6 @@ fun MatchReviewSheet(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (candidate.reasons.isNotEmpty()) {
-                                    Text(
-                                        text = candidate.reasons.joinToString(" · "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
                             }
                         }
                     }
@@ -637,14 +649,59 @@ private fun SwapStatusLine(result: SwapResult) {
 }
 
 /**
- * `+m:ss` / `-m:ss` against the requested track. Either side unknown (or an
- * exact match) hides the delta instead of printing a fake 0:00.
+ * Suppresses a duplicate inner book title when reviewing a single-entry sheet
+ * whose header already displays the exact same title.
  */
-private fun durationDelta(candidateSeconds: Long, requestedMs: Long): String? {
+internal fun shouldShowInnerRowTitle(
+    flaggedCount: Int,
+    headerTitle: String,
+    rowTitle: String,
+): Boolean = !(flaggedCount == 1 && headerTitle.trim().equals(rowTitle.trim(), ignoreCase = true))
+
+/**
+ * Suppresses the per-row held explanation when the sheet header already renders
+ * the exact same `match_held_hint` paragraph for a held-only review.
+ */
+internal fun shouldShowRowHeldHint(heldOnlyHeader: Boolean, verifiedSplit: Boolean): Boolean =
+    verifiedSplit || !heldOnlyHeader
+
+/**
+ * Formats a duration in seconds for human reading (e.g. `9h 17m`, `42m`, `3m 45s`, `25s`)
+ * instead of raw multi-hundred-minute strings like `557:08`.
+ */
+internal fun formatHumanDuration(totalSeconds: Long): String {
+    if (totalSeconds <= 0L) return ""
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return when {
+        hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+        hours > 0L -> "${hours}h"
+        minutes >= 10L || (minutes > 0L && seconds == 0L) -> "${minutes}m"
+        minutes > 0L -> "${minutes}m ${seconds}s"
+        else -> "${seconds}s"
+    }
+}
+
+/**
+ * Formats how far a candidate duration differs from the requested runtime.
+ * Long-form items (audiobooks / large deltas) report readable percentage drift
+ * (`24% shorter`, `15% longer`); shorter tracks report concise time deltas (`+12s`, `-1m 5s`).
+ */
+internal fun formatHumanDurationDelta(candidateSeconds: Long, requestedMs: Long): String? {
     if (candidateSeconds <= 0L || requestedMs <= 0L) return null
-    val delta = candidateSeconds - requestedMs / 1000L
+    val requestedSeconds = requestedMs / 1000L
+    if (requestedSeconds <= 0L) return null
+    val delta = candidateSeconds - requestedSeconds
     if (delta == 0L) return null
-    val absolute = if (delta < 0) -delta else delta
-    val text = String.format(Locale.US, "%d:%02d", absolute / 60L, absolute % 60L)
-    return if (delta > 0) "+$text" else "-$text"
+    val absDelta = abs(delta)
+    if (requestedSeconds >= 3600L || absDelta >= 600L) {
+        val pct = ((absDelta * 100.0) / requestedSeconds).roundToInt()
+        if (pct >= 1) {
+            return if (delta < 0L) "$pct% shorter" else "$pct% longer"
+        }
+    }
+    val formatted = formatHumanDuration(absDelta)
+    if (formatted.isBlank()) return null
+    return if (delta > 0L) "+$formatted" else "-$formatted"
 }

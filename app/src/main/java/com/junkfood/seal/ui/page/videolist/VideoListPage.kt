@@ -134,6 +134,15 @@ fun DownloadedVideoInfo.filterByExtractor(extractor: String?): Boolean {
     return extractor.isNullOrEmpty() || (this.extractor == extractor)
 }
 
+/** Maps internal extractor keys to readable Library filter chip labels. */
+internal fun formatExtractorChipLabel(extractor: String): String =
+    when {
+        extractor.equals("SleeveDirect", ignoreCase = true) -> "Direct"
+        extractor.equals("file", ignoreCase = true) -> "Local"
+        extractor.isBlank() -> "Other"
+        else -> extractor
+    }
+
 private const val TAG = "VideoListPage"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -204,7 +213,7 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
                         VideoFilterChip(
                             selected = viewState.activeFilterIndex == i,
                             onClick = { viewModel.clickExtractorFilter(i) },
-                            label = filterSet.elementAt(i),
+                            label = formatExtractorChipLabel(filterSet.elementAt(i)),
                         )
                     }
                 }
@@ -289,7 +298,7 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
         topBar = {
             LargeTopAppBar(
                 title = {
-                    Text(modifier = Modifier, text = stringResource(R.string.downloads_history))
+                    Text(modifier = Modifier, text = stringResource(R.string.nav_library))
                 },
                 navigationIcon = { BackButton { onNavigateBack() } },
                 actions = {

@@ -93,6 +93,13 @@ private const val MAX_DISPLAY_ETA_SECONDS = 99L * 3600L
 internal fun shouldReduceMotion(animatorDurationScale: Float, isLowRamDevice: Boolean): Boolean =
     animatorDurationScale <= 0f || isLowRamDevice
 
+/**
+ * Pause continuous wave / spring progress animations when either reduced-motion
+ * is active or the parent list is actively scrolling so scroll frames stay under 16.6ms.
+ */
+internal fun shouldPauseContinuousMotion(reducedMotion: Boolean, isScrolling: Boolean): Boolean =
+    reducedMotion || isScrolling
+
 /** Format transfer throughput in bytes/sec with tabular-friendly units. */
 internal fun formatTransferSpeed(speedBps: Long): String? {
     if (speedBps <= 0L) return null
@@ -275,9 +282,10 @@ internal fun LiveTransferTelemetrySection(
     telemetry: TransferTelemetryUi,
     fallbackProgress: Float? = null,
     compact: Boolean = false,
+    pauseMotion: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
     val effectiveProgress =
         telemetry.overallFraction ?: fallbackProgress?.takeIf { it >= 0f }?.coerceIn(0f, 1f)
     val (badgeContainer, badgeContent) = engineBadgeColors(telemetry.badgeKind)
@@ -324,7 +332,9 @@ internal fun LiveTransferTelemetrySection(
                 Text(
                     text = rightText,
                     style =
-                        MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        (if (compact) MaterialTheme.typography.labelSmall
+                            else MaterialTheme.typography.labelMedium)
+                            .copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

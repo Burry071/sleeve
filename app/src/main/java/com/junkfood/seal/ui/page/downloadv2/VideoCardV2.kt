@@ -28,9 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Warning
@@ -42,9 +44,11 @@ import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
@@ -95,10 +99,29 @@ import kotlinx.coroutines.delay
 
 private val IconButtonSize = 64.dp
 private val IconSize = 36.dp
+private val CompactActionVisualSize = 40.dp
+private val CompactActionIconSize = 20.dp
 private val ActionButtonContainerColor: Color
     @Composable get() = LocalFixedColorRoles.current.onSecondaryFixed.copy(alpha = 0.68f)
 private val ActionButtonContentColor: Color
     @Composable get() = LocalFixedColorRoles.current.secondaryFixed
+
+/** True when a card has a non-blank artwork model to render as a 16:9 thumbnail. */
+internal fun hasVisualThumbnail(thumbnailModel: Any?): Boolean =
+    when (thumbnailModel) {
+        null -> false
+        is String -> thumbnailModel.isNotBlank()
+        else -> true
+    }
+
+/**
+ * Omit the top-left percentage pill on Grid cards when [LiveTransferTelemetrySection]
+ * already renders the live percentage next to the progress/chunk bar.
+ */
+internal fun shouldOmitProgressPercentageInStatePill(
+    downloadState: Task.DownloadState,
+    hasLiveTelemetry: Boolean,
+): Boolean = hasLiveTelemetry && downloadState is Running
 
 /** Thumbnail scrim keeps badge text legible over bright artwork. */
 private val ThumbnailScrim: Brush =
@@ -120,6 +143,8 @@ fun VideoCardV2(
     footerContent: (@Composable () -> Unit)? = null,
     statusLine: Int? = null,
     statusText: String? = null,
+    isAudio: Boolean = false,
+    pauseMotion: Boolean = false,
     onButtonClick: () -> Unit,
 ) {
     with(viewState) {
@@ -138,6 +163,8 @@ fun VideoCardV2(
             footerContent = footerContent,
             statusLine = statusLine,
             statusText = statusText,
+            isAudio = isAudio,
+            pauseMotion = pauseMotion,
             onButtonClick = onButtonClick,
         )
     }
@@ -155,6 +182,8 @@ fun VideoListItem(
     liveTelemetry: TransferTelemetryUi? = null,
     footerContent: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
+    isAudio: Boolean = false,
+    pauseMotion: Boolean = false,
     onButtonClick: () -> Unit,
 ) {
     with(viewState) {
@@ -173,6 +202,8 @@ fun VideoListItem(
             liveTelemetry = liveTelemetry,
             footerContent = footerContent,
             actionButton = actionButton,
+            isAudio = isAudio,
+            pauseMotion = pauseMotion,
             onButtonClick = onButtonClick,
         )
     }
@@ -194,85 +225,138 @@ fun VideoListItem(
     liveTelemetry: TransferTelemetryUi? = null,
     footerContent: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
+    isAudio: Boolean = false,
+    pauseMotion: Boolean = false,
     onButtonClick: () -> Unit,
 ) {
+    val hasThumbnail = hasVisualThumbnail(thumbnailModel)
+    val staticProgress = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
+    val sizeText = if (!hasThumbnail && fileSizeApprox > 0) fileSizeApprox.toFileSizeText() else null
+    val inlineMeta =
+        remember(uploader, duration, sizeText, hasThumbnail) {
+            if (hasThumbnail) {
+                uploader
+            } else {
+                buildList {
+                    uploader.takeIf { it.isNotBlank() }?.let(::add)
+                    sizeText?.let(::add)
+                    if (duration > 0) add(duration.toDurationText())
+                }
+                    .joinToString(" · ")
+            }
+        }
+
     Column(modifier = modifier) {
-        Row(modifier = Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
-            Box(modifier = Modifier) {
-                ListItemImage(modifier = Modifier, thumbnailModel = thumbnailModel)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            if (hasThumbnail) {
                 Box(
                     modifier =
-                        Modifier.matchParentSize().background(
-                            brush =
-                                Brush.verticalGradient(
-                                    0.55f to Color.Transparent,
-                                    1f to Color.Black.copy(alpha = 0.36f),
-                                )
-                        )
-                )
-                VideoInfoLabel(
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                    duration = duration,
-                    fileSizeApprox = fileSizeApprox,
-                )
-            }
-            Box {
-                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-                    TitleText(
-                        modifier = Modifier,
-                        title = title,
-                        uploader = uploader,
-                        contentPadding = PaddingValues(),
+                        Modifier.width(160.dp)
+                            .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                            .clip(MaterialTheme.shapes.medium)
+                ) {
+                    ListItemImage(modifier = Modifier.matchParentSize(), thumbnailModel = thumbnailModel)
+                    Box(
+                        modifier =
+                            Modifier.matchParentSize().background(
+                                brush =
+                                    Brush.verticalGradient(
+                                        0.55f to Color.Transparent,
+                                        1f to Color.Black.copy(alpha = 0.36f),
+                                    )
+                            )
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    stateIndicator?.invoke()
-                    // The same one-line status the card shows: a list row that
-                    // only said "Error" hid which error it was.
-                    if (statusText != null || statusLine != null) {
-                        Text(
-                            text = statusText ?: stringResource(statusLine!!),
-                            modifier = Modifier.padding(top = 2.dp),
-                            style =
-                                MaterialTheme.typography.bodySmall.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    VideoInfoLabel(
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        duration = duration,
+                        fileSizeApprox = fileSizeApprox,
+                    )
+                }
+            } else {
+                Box(
+                    modifier =
+                        Modifier.size(56.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                TitleText(
+                    modifier = Modifier,
+                    title = title,
+                    uploader = inlineMeta,
+                    contentPadding = PaddingValues(),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                stateIndicator?.invoke()
+                // The same one-line status the card shows: a list row that
+                // only said "Error" hid which error it was.
+                if (statusText != null || statusLine != null) {
+                    Text(
+                        text = statusText ?: stringResource(statusLine!!),
+                        modifier = Modifier.padding(top = 2.dp),
+                        style =
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (postProcessing) {
+                    if (staticProgress) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                         )
-                    }
-                    if (postProcessing) {
+                    } else {
                         LinearWavyProgressIndicator(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                         )
-                    } else if (liveTelemetry != null) {
-                        LiveTransferTelemetrySection(
-                            telemetry = liveTelemetry,
-                            fallbackProgress = progress,
-                            compact = true,
-                            modifier = Modifier.padding(top = 6.dp),
+                    }
+                } else if (liveTelemetry != null) {
+                    LiveTransferTelemetrySection(
+                        telemetry = liveTelemetry,
+                        fallbackProgress = progress,
+                        compact = true,
+                        pauseMotion = pauseMotion,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else if (progress != null && progress >= 0f) {
+                    if (staticProgress) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         )
-                    } else if (progress != null && progress >= 0f) {
+                    } else {
                         LinearWavyProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         )
                     }
-                    // The card's action, in a row: cancel, resume, retry or play
-                    // without opening the sheet first.
-                    actionButton?.let {
-                        Box(modifier = Modifier.padding(top = 4.dp)) { it() }
-                    }
                 }
-                IconButton(
-                    onButtonClick,
-                    modifier = Modifier.align(Alignment.BottomEnd).offset(x = 8.dp, y = 8.dp),
+                // Compact inline action row: primary action + overflow cleanly aligned.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = stringResource(R.string.show_more_actions),
-                        modifier = Modifier.size(20.dp),
-                    )
+                    actionButton?.invoke()
+                    IconButton(onClick = onButtonClick) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.show_more_actions),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -342,12 +426,16 @@ fun VideoCardV2(
     footerContent: (@Composable () -> Unit)? = null,
     statusLine: Int? = null,
     statusText: String? = null,
+    isAudio: Boolean = false,
+    pauseMotion: Boolean = false,
     onButtonClick: () -> Unit,
 ) {
     val containerColor =
         MaterialTheme.colorScheme.run {
             if (LocalDarkTheme.current.isDarkTheme()) surfaceContainer else surfaceContainerLowest
         }
+    val hasThumbnail = hasVisualThumbnail(thumbnailModel)
+    val staticProgress = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
     val denseBottom =
         (progress != null && progress >= 0f) ||
             postProcessing ||
@@ -362,36 +450,99 @@ fun VideoCardV2(
         colors = CardDefaults.cardColors(containerColor = containerColor),
     ) {
         Column {
-            Box(Modifier.fillMaxWidth()) {
-                CardImage(modifier = Modifier, thumbnailModel = thumbnailModel)
-                Box(Modifier.matchParentSize().background(brush = ThumbnailScrim))
-                Box(Modifier.align(Alignment.TopStart)) { stateIndicator?.invoke(this) }
-                Box(Modifier.align(Alignment.Center)) { actionButton?.invoke(this) }
-                VideoInfoLabel(
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                    duration = duration,
-                    fileSizeApprox = fileSizeApprox,
-                )
-            }
-            Row(modifier = Modifier.fillMaxWidth()) {
-                TitleText(
-                    modifier = Modifier.weight(1f),
-                    title = title,
-                    uploader = uploader,
-                    contentPadding =
-                        if (denseBottom)
-                            PaddingValues(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 8.dp)
-                        else PaddingValues(16.dp),
-                )
-                IconButton(
-                    onButtonClick,
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = stringResource(R.string.show_more_actions),
-                        modifier = Modifier.size(20.dp),
+            if (hasThumbnail) {
+                Box(Modifier.fillMaxWidth()) {
+                    CardImage(modifier = Modifier, thumbnailModel = thumbnailModel)
+                    Box(Modifier.matchParentSize().background(brush = ThumbnailScrim))
+                    stateIndicator?.let { Box(Modifier.align(Alignment.TopStart)) { it(this) } }
+                    actionButton?.let { Box(Modifier.align(Alignment.Center)) { it(this) } }
+                    VideoInfoLabel(
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        duration = duration,
+                        fileSizeApprox = fileSizeApprox,
                     )
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    TitleText(
+                        modifier = Modifier.weight(1f),
+                        title = title,
+                        uploader = uploader,
+                        contentPadding =
+                            if (denseBottom)
+                                PaddingValues(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 8.dp)
+                            else PaddingValues(16.dp),
+                    )
+                    IconButton(
+                        onButtonClick,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.show_more_actions),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            } else {
+                // Direct/CDN downloads have no artwork: replace the empty 16:9
+                // gray slab with a compact tonal media tile + inline controls.
+                val sizeText = if (fileSizeApprox > 0) fileSizeApprox.toFileSizeText() else null
+                val compactSubtitle =
+                    remember(uploader, sizeText, duration) {
+                        buildList {
+                            uploader.takeIf { it.isNotBlank() }?.let(::add)
+                            sizeText?.let(::add)
+                            if (duration > 0) add(duration.toDurationText())
+                        }
+                            .joinToString(" · ")
+                    }
+                Row(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(
+                                start = 16.dp,
+                                top = 14.dp,
+                                end = 4.dp,
+                                bottom = if (denseBottom) 8.dp else 14.dp,
+                            ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier =
+                            Modifier.size(48.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
+                        TitleText(
+                            modifier = Modifier,
+                            title = title,
+                            uploader = compactSubtitle,
+                            contentPadding = PaddingValues(),
+                        )
+                        stateIndicator?.let { indicator ->
+                            Box(modifier = Modifier.padding(top = 4.dp)) { indicator(this) }
+                        }
+                    }
+                    actionButton?.let { action ->
+                        Box(contentAlignment = Alignment.Center) { action(this) }
+                    }
+                    IconButton(onClick = onButtonClick) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.show_more_actions),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
             if (statusText != null || statusLine != null) {
@@ -414,16 +565,25 @@ fun VideoCardV2(
                 // Bytes are all in; what is left is merging/extracting. The
                 // percentage above would sit at 100% while nothing downloads,
                 // so show motion and let the status line name the wait.
-                LinearWavyProgressIndicator(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                )
+                if (staticProgress) {
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                    )
+                } else {
+                    LinearWavyProgressIndicator(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                    )
+                }
             } else if (liveTelemetry != null) {
                 LiveTransferTelemetrySection(
                     telemetry = liveTelemetry,
                     fallbackProgress = progress,
                     compact = false,
+                    pauseMotion = pauseMotion,
                     modifier =
                         Modifier.padding(
                             start = 16.dp,
@@ -432,20 +592,27 @@ fun VideoCardV2(
                         ),
                 )
             } else if (progress != null && progress >= 0f) {
-                val animatedProgress by
-                    animateFloatAsState(
-                        targetValue = progress,
-                        animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-                        label = "cardProgress",
-                    )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LinearWavyProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (staticProgress) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        val animatedProgress by
+                            animateFloatAsState(
+                                targetValue = progress,
+                                animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+                                label = "cardProgress",
+                            )
+                        LinearWavyProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Text(
                         text = "%.1f%%".format(progress * 100f),
@@ -620,6 +787,7 @@ fun CardStateIndicator(
     modifier: Modifier = Modifier,
     downloadState: Task.DownloadState,
     matchPhase: MatchPhase = MatchPhase.None,
+    outerPadding: PaddingValues = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
 ) {
     // A held pick is stored as Canceled, but nothing was cancelled: the state
     // slot must say what the row needs, not borrow the cancel copy.
@@ -635,7 +803,7 @@ fun CardStateIndicator(
     ) { (state, isHeld) ->
         val (container, content) = statePillColors(state)
         Surface(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 10.dp),
+            modifier = Modifier.padding(outerPadding),
             color = container,
             shape = CircleShape,
         ) {
@@ -845,8 +1013,20 @@ fun ActionButton(
     modifier: Modifier = Modifier,
     downloadState: Task.DownloadState,
     matchPhase: MatchPhase = MatchPhase.None,
+    compact: Boolean = false,
+    pauseMotion: Boolean = false,
     onActionPost: (UiAction) -> Unit,
-) =
+) {
+    val staticMotion = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
+    if (compact) {
+        CompactActionButton(
+            modifier = modifier,
+            downloadState = downloadState,
+            matchPhase = matchPhase,
+            onActionPost = onActionPost,
+        )
+        return
+    }
     when (downloadState) {
         is Error -> {
             RestartButton(modifier = modifier) { onActionPost(UiAction.Resume) }
@@ -858,6 +1038,7 @@ fun ActionButton(
                 modifier = modifier,
                 progress = downloadState.progress,
                 enabled = matchPhase != MatchPhase.Held,
+                staticMotion = staticMotion,
             ) {
                 onActionPost(UiAction.Resume)
             }
@@ -870,20 +1051,94 @@ fun ActionButton(
         is FetchingInfo,
         ReadyWithInfo,
         Idle -> {
-            ProgressButton(modifier = modifier, progress = -1f) { onActionPost(UiAction.Cancel) }
+            ProgressButton(modifier = modifier, progress = -1f, staticMotion = staticMotion) {
+                onActionPost(UiAction.Cancel)
+            }
         }
         is Running -> {
-            ProgressButton(modifier = modifier, progress = downloadState.progress) {
+            ProgressButton(
+                modifier = modifier,
+                progress = downloadState.progress,
+                staticMotion = staticMotion,
+            ) {
                 onActionPost(UiAction.Cancel)
             }
         }
     }
+}
+
+@Composable
+private fun CompactActionButton(
+    modifier: Modifier = Modifier,
+    downloadState: Task.DownloadState,
+    matchPhase: MatchPhase,
+    onActionPost: (UiAction) -> Unit,
+) {
+    val (icon, description, enabled, action) =
+        when (downloadState) {
+            is Error ->
+                CompactActionSpec(
+                    icon = Icons.Rounded.RestartAlt,
+                    description = stringResource(R.string.restart),
+                    enabled = true,
+                    action = UiAction.Resume,
+                )
+            is Canceled ->
+                CompactActionSpec(
+                    icon = Icons.Rounded.Download,
+                    description = stringResource(R.string.resume),
+                    enabled = matchPhase != MatchPhase.Held,
+                    action = UiAction.Resume,
+                )
+            is Completed ->
+                CompactActionSpec(
+                    icon = Icons.Rounded.PlayArrow,
+                    description = stringResource(R.string.open_file),
+                    enabled = true,
+                    action = UiAction.OpenFile(downloadState.filePath),
+                )
+            is FetchingInfo,
+            ReadyWithInfo,
+            Idle,
+            is Running ->
+                CompactActionSpec(
+                    icon = Icons.Rounded.Close,
+                    description = stringResource(R.string.cancel),
+                    enabled = true,
+                    action = UiAction.Cancel,
+                )
+        }
+
+    // Visual 40dp circle centered inside an explicit 48dp layout slot so its
+    // 48dp touch target never overlaps an adjacent MoreVert IconButton.
+    Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        FilledTonalIconButton(
+            onClick = { onActionPost(action) },
+            enabled = enabled,
+            modifier = Modifier.size(CompactActionVisualSize),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                modifier = Modifier.size(CompactActionIconSize),
+            )
+        }
+    }
+}
+
+private data class CompactActionSpec(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val description: String,
+    val enabled: Boolean,
+    val action: UiAction,
+)
 
 @Composable
 private fun ResumeButton(
     modifier: Modifier = Modifier,
     progress: Float? = null,
     enabled: Boolean = true,
+    staticMotion: Boolean = false,
     onClick: () -> Unit,
 ) {
     val background =
@@ -905,12 +1160,21 @@ private fun ResumeButton(
                 )
     ) {
         if (progress != null) {
-            CircularWavyProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.size(IconButtonSize).align(Alignment.Center),
-                color = contentColor,
-                trackColor = Color.Transparent,
-            )
+            if (staticMotion) {
+                CircularProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.size(IconButtonSize).align(Alignment.Center),
+                    color = contentColor,
+                    trackColor = Color.Transparent,
+                )
+            } else {
+                CircularWavyProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.size(IconButtonSize).align(Alignment.Center),
+                    color = contentColor,
+                    trackColor = Color.Transparent,
+                )
+            }
         }
         Icon(
             imageVector = Icons.Rounded.Download,
@@ -962,13 +1226,12 @@ private fun PlayVideoButton(modifier: Modifier = Modifier, onClick: () -> Unit) 
 }
 
 @Composable
-private fun ProgressButton(modifier: Modifier = Modifier, progress: Float, onClick: () -> Unit) {
-    val animatedProgress by
-        animateFloatAsState(
-            progress,
-            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-            label = "progress",
-        )
+private fun ProgressButton(
+    modifier: Modifier = Modifier,
+    progress: Float,
+    staticMotion: Boolean = false,
+    onClick: () -> Unit,
+) {
     val background = ActionButtonContainerColor
 
     Box(
@@ -979,13 +1242,34 @@ private fun ProgressButton(modifier: Modifier = Modifier, progress: Float, onCli
                 .drawBehind { drawCircle(background) }
                 .clickable(onClickLabel = stringResource(R.string.cancel), onClick = onClick)
     ) {
-        if (progress < 0) {
+        if (staticMotion) {
+            if (progress < 0) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(IconButtonSize).align(Alignment.Center),
+                    color = ActionButtonContentColor,
+                    trackColor = Color.Transparent,
+                )
+            } else {
+                CircularProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.size(IconButtonSize).align(Alignment.Center),
+                    color = ActionButtonContentColor,
+                    trackColor = Color.Transparent,
+                )
+            }
+        } else if (progress < 0) {
             CircularWavyProgressIndicator(
                 modifier = Modifier.size(IconButtonSize).align(Alignment.Center),
                 color = ActionButtonContentColor,
                 trackColor = Color.Transparent,
             )
         } else {
+            val animatedProgress by
+                animateFloatAsState(
+                    progress,
+                    animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+                    label = "progress",
+                )
             CircularWavyProgressIndicator(
                 { animatedProgress },
                 modifier = Modifier.size(IconButtonSize).align(Alignment.Center),

@@ -104,13 +104,16 @@ internal object DirectMedia {
         val fullName = if (ext != null && !baseName.endsWith(".$ext")) "$baseName.$ext" else baseName
         // requestedFormats = the chosen file: ViewState.videoFormats and the
         // ghost-handoff candidate read requestedFormats first, and an empty
-        // list would label the task "audio" in the queue header.
+        // list would label the task "audio" in the queue header. Set a non-absent
+        // acodec so Format.isVideoOnly() does not misclassify direct progressive
+        // files as silent video strands and skip Ghost handoff.
         val directFormat =
             Format(
                 formatId = "direct",
                 ext = ext,
                 url = url,
                 vcodec = directVcodec,
+                acodec = "aac",
             )
         return VideoInfo(
             id = Integer.toHexString(url.hashCode()),

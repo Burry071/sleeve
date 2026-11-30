@@ -3,6 +3,7 @@ package com.junkfood.seal
 import com.junkfood.seal.download.engine.DirectMedia
 import com.junkfood.seal.download.engine.isSafeRemoteUrl
 import com.junkfood.seal.download.engine.replaceFileSafely
+import com.junkfood.seal.download.engine.singleFormatHandOffAllowed
 import com.junkfood.seal.ghostengine.GhostEngine.GalleryItem
 import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.SleeveQuickDownload
@@ -303,5 +304,22 @@ class DirectVideoInfoTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `direct synthetic formats are eligible for Ghost handoff and preserve audio vs video routing`() {
+        val videoInfo = DownloadUtil.buildDirectVideoInfo("https://cdn.example/clip.mp4", "clip", contentLength = 1024L)!!
+        val videoFormat = videoInfo.requestedFormats!!.single()
+        assertFalse(videoFormat.isVideoOnly())
+        assertFalse(videoFormat.isAudioOnly())
+        assertTrue(videoFormat.containsVideo())
+        assertTrue(singleFormatHandOffAllowed(videoFormat, mergeToMkv = false))
+
+        val audioInfo = DownloadUtil.buildDirectVideoInfo("https://cdn.example/song.mp3", "song", contentLength = 1024L)!!
+        val audioFormat = audioInfo.requestedFormats!!.single()
+        assertFalse(audioFormat.isVideoOnly())
+        assertTrue(audioFormat.isAudioOnly())
+        assertFalse(audioFormat.containsVideo())
+        assertTrue(singleFormatHandOffAllowed(audioFormat, mergeToMkv = false))
     }
 }
