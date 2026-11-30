@@ -7,6 +7,7 @@ import com.junkfood.seal.App.Companion.audioDownloadDir
 import com.junkfood.seal.App.Companion.context
 import com.junkfood.seal.App.Companion.videoDownloadDir
 import com.junkfood.seal.R
+import com.junkfood.seal.ghostengine.GhostEngine
 import com.junkfood.seal.util.ArchiveIndex
 import com.junkfood.seal.util.DownloadErrorMessages
 import com.junkfood.seal.util.DownloadUtil.OUTPUT_TEMPLATE_CHAPTERS
@@ -52,6 +53,29 @@ internal object YtDlpTransferEngine : TransferEngine {
                     hasRecordedWin = ExtractionClients.hasWin(job.taskId),
                 )
             val downloadStartedAtMs = System.currentTimeMillis()
+            val engineLabel = if (aria2c) "aria2c" else "yt-dlp"
+            GhostEngine.publishProgress(
+                GhostEngine.EngineProgress(
+                    taskId = job.taskId,
+                    state = GhostEngine.TaskState.RUNNING,
+                    downloadedBytes = 0L,
+                    totalBytes = -1L,
+                    speedBps = 0L,
+                    engineName = engineLabel,
+                    failoverReason = job.failoverReason,
+                )
+            )
+            val telemetryCallback: ((Float, Long, String) -> Unit)? = { progress, etaInSeconds, line ->
+                parseYtDlpLineProgress(
+                        taskId = job.taskId,
+                        line = line,
+                        percent = progress,
+                        engineName = engineLabel,
+                        failoverReason = job.failoverReason,
+                    )
+                    ?.let { GhostEngine.publishProgress(it) }
+                job.progressCallback?.invoke(progress, etaInSeconds, line)
+            }
             // The finish line needs the exact file THIS attempt wrote, not a
             // folder-mtime guess (which cross-contaminates concurrent downloads
             // and leaves splitByChapter without its unsplit master). The report
@@ -250,7 +274,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                                     .execute(
                                         request = this,
                                         processId = processId,
-                                        callback = job.progressCallback,
+                                        callback = telemetryCallback,
                                     )
                             }
                             .exceptionOrNull()
@@ -325,5 +349,77 @@ internal object YtDlpTransferEngine : TransferEngine {
             // Every rung returns above; kept for exhaustiveness.
             return Result.failure(IllegalStateException("download failed"))
         }
+    }
+
+    private val YT_DLP_BYTES_SPEED_REGEX =
+        Regex(
+            """\[download]\s+(?:(\d+(?:\.\d+)?)%\s+(of)\s+~?\s*)?([0-9.]+\s*[KMGTP]?i?B)(?:\s+in\s+\S+)?(?:\s+at\s+([0-9.]+\s*[KMGTP]?i?B)/s)?""",
+            RegexOption.IGNORE_CASE,
+        )
+
+    private val ARIA2_BYTES_SPEED_REGEX =
+        Regex(
+            """\[#[0-9a-f]+\s+([0-9.]+\s*[KMGTP]?i?B)/([0-9.]+\s*[KMGTP]?i?B)\([^)]*\).*?DL:([0-9.]+\s*[KMGTP]?i?B)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+    /**
+     * Parse a yt-dlp or aria2c stdout line into an [GhostEngine.EngineProgress]
+     * snapshot for [TaskProgressRegistry]. Returns null for non-transfer lines.
+     */
+    internal fun parseYtDlpLineProgress(
+        taskId: String,
+        line: String,
+        percent: Float,
+        engineName: String,
+        failoverReason: String = "",
+    ): GhostEngine.EngineProgress? {
+        val trimmed = line.lineSequence().lastOrNull { it.isNotBlank() }?.trim() ?: return null
+        ARIA2_BYTES_SPEED_REGEX.find(trimmed)?.let { match ->
+            val downloaded = parseByteSize(match.groupValues[1]) ?: 0L
+            val total = parseByteSize(match.groupValues[2]) ?: -1L
+            val speedBps = parseByteSize(match.groupValues[3]) ?: 0L
+            return GhostEngine.EngineProgress(
+                taskId = taskId,
+                state = GhostEngine.TaskState.RUNNING,
+                downloadedBytes = downloaded,
+                totalBytes = total,
+                speedBps = speedBps,
+                engineName = "aria2c",
+                failoverReason = failoverReason,
+            )
+        }
+        YT_DLP_BYTES_SPEED_REGEX.find(trimmed)?.let { match ->
+            val hasTotal = match.groupValues[2].equals("of", ignoreCase = true)
+            val parsedSize = parseByteSize(match.groupValues[3]) ?: -1L
+            val pct =
+                match.groupValues[1].toFloatOrNull()
+                    ?: percent.takeIf { it >= 0f }
+                    ?: -1f
+            val total: Long
+            val downloaded: Long
+            if (hasTotal) {
+                total = parsedSize
+                downloaded =
+                    if (total > 0L && pct >= 0f) {
+                        (total * (pct.coerceIn(0f, 100f) / 100.0)).toLong()
+                    } else 0L
+            } else {
+                total = -1L
+                downloaded = parsedSize.coerceAtLeast(0L)
+            }
+            val speedBps =
+                match.groupValues[4].takeIf { it.isNotBlank() }?.let(::parseByteSize) ?: 0L
+            return GhostEngine.EngineProgress(
+                taskId = taskId,
+                state = GhostEngine.TaskState.RUNNING,
+                downloadedBytes = downloaded,
+                totalBytes = total,
+                speedBps = speedBps,
+                engineName = engineName,
+                failoverReason = failoverReason,
+            )
+        }
+        return null
     }
 }

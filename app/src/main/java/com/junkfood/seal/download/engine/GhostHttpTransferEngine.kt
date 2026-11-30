@@ -217,18 +217,29 @@ internal object GhostHttpTransferEngine : TransferEngine {
         ghostTasks[taskId] = engineTaskId
         Log.i(TRANSFER_TAG, "Ghost engine took over $taskId -> $engineTaskId ($fileName)")
         val engineStartedAtMs = System.currentTimeMillis()
+        val defaultEngineName = if (subworkerCount > 1) "Ghost ${subworkerCount}x" else "Ghost"
 
         val outcome =
             try {
                 withContext(Dispatchers.IO) {
                     coroutineScope {
-                        // progressFlow is a UI mirror only: the terminal verdict is the
-                        // value watch() returns for THIS task. Reading the flow after
-                        // await() raced a newer task's snapshot into this decision.
+                        // Collect THIS engine task's isolated flow (never the legacy
+                        // shared slot) and mirror live per-segment telemetry into the
+                        // app taskId slot for active download cards.
                         val bridge =
                             launch {
-                                GhostEngine.progressFlow.collect { p ->
-                                    if (p?.taskId != engineTaskId) return@collect
+                                GhostEngine.progressFlowFor(engineTaskId).collect { p ->
+                                    if (p == null || p.taskId != engineTaskId) return@collect
+                                    if (p.state != TaskState.RUNNING && p.state != TaskState.WAITING) {
+                                        return@collect
+                                    }
+                                    GhostEngine.publishProgress(
+                                        p.copy(
+                                            taskId = taskId,
+                                            engineName = p.engineName.ifBlank { defaultEngineName },
+                                            failoverReason = "",
+                                        )
+                                    )
                                     if (p.totalBytes > 0) {
                                         job.progressCallback?.invoke(
                                             p.downloadedBytes * 100f / p.totalBytes,
@@ -253,9 +264,11 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 }
             } catch (ce: CancellationException) {
                 GhostEngine.cancel(engineTaskId)
+                GhostEngine.clearProgress(taskId)
                 throw ce
             } finally {
                 ghostTasks.remove(taskId)
+                GhostEngine.clearProgress(engineTaskId)
             }
 
         if (outcome?.state == TaskState.COMPLETED) {
@@ -290,6 +303,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
 
         val reason =
             outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown"
+        val failover = classifyFailoverReason(outcome)
         Log.w(TRANSFER_TAG, "Ghost engine failed for $taskId: $reason")
         // A failed transfer leaves either a single-stream partial, the
         // staging file, or the segment directory; none is media, and a
@@ -298,6 +312,9 @@ internal object GhostHttpTransferEngine : TransferEngine {
             if (file.name == fileName || file.name.startsWith("$fileName.")) {
                 file.deleteRecursively()
             }
+        }
+        if (failover != null) {
+            return Result.failure(GhostFailoverException(failover, "Ghost engine: $reason"))
         }
         return Result.failure(YoutubeDLException("Ghost engine: $reason"))
     }
@@ -312,6 +329,37 @@ internal object GhostHttpTransferEngine : TransferEngine {
 }
 
 private const val GHOST_LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
+
+/**
+ * Typed failure returned when Ghost hits an upstream refusal (403/429/503) or
+ * sustained throttling so the ladder fails over cleanly to yt-dlp and exposes
+ * the failover reason in live telemetry.
+ */
+internal class GhostFailoverException(
+    val failoverReason: String,
+    message: String,
+) : Exception(message)
+
+/**
+ * Classify whether a non-completed Ghost outcome represents a clean auto-failover
+ * trigger (HTTP 403/429/503, sustained throttling, or ignored Range header).
+ * Returns a concise display reason or null when the error is not a known trigger.
+ */
+internal fun classifyFailoverReason(outcome: GhostEngine.EngineProgress?): String? {
+    if (outcome == null || outcome.state == TaskState.COMPLETED || outcome.state == TaskState.CANCELLED) {
+        return null
+    }
+    outcome.failoverReason.trim().takeIf { it.isNotEmpty() }?.let { return it }
+    val err = outcome.error
+    return when {
+        err.contains("HTTP 403", ignoreCase = true) -> "HTTP 403"
+        err.contains("HTTP 429", ignoreCase = true) -> "HTTP 429"
+        err.contains("HTTP 503", ignoreCase = true) -> "HTTP 503"
+        err.contains("throttled", ignoreCase = true) -> "throttled"
+        err.contains("server ignored Range", ignoreCase = true) -> "Range ignored"
+        else -> null
+    }
+}
 
 internal fun subworkersForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
     if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= GHOST_LOW_RAM_THRESHOLD_BYTES)) {

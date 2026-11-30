@@ -8,9 +8,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
@@ -48,6 +51,13 @@ internal class TaskProgressRegistry(
             taskFlows.computeIfAbsent(taskId) { MutableStateFlow(null) }.asStateFlow()
         }
 
+    /**
+     * Read-only per-task observation derived from [allProgressFlow]. Does not allocate
+     * an entry in [taskFlows] and stays live across [remove] + retry cycles.
+     */
+    fun observeTask(taskId: String): Flow<EngineProgress?> =
+        allProgressFlow.map { it[taskId] }.distinctUntilChanged()
+
     /** Record [progress] for its task and enforce bounded terminal history. */
     fun update(progress: EngineProgress) {
         val taskId = progress.taskId
@@ -79,7 +89,7 @@ internal class TaskProgressRegistry(
     /** Remove [taskId] from per-task and aggregate tracking (e.g., on cleanup or cancel). */
     fun remove(taskId: String) {
         synchronized(lock) {
-            taskFlows.remove(taskId)
+            taskFlows.remove(taskId)?.value = null
             completedOrder.remove(taskId)
             val current = _allProgress.value
             if (taskId in current) {
@@ -130,8 +140,15 @@ object GhostSegmentedBridge {
     fun progressFlowFor(taskId: String): StateFlow<EngineProgress?> =
         progressRegistry.flowFor(taskId)
 
+    fun observeProgressFor(taskId: String): Flow<EngineProgress?> =
+        progressRegistry.observeTask(taskId)
+
     fun clearProgress(taskId: String) {
         progressRegistry.remove(taskId)
+    }
+
+    fun publishProgress(progress: EngineProgress) {
+        progressRegistry.update(progress)
     }
 
     /** Enqueue a resolved direct URL. Returns the engine task id. */
@@ -153,11 +170,12 @@ object GhostSegmentedBridge {
                     call("add_uri", url, optionsJson) { it["taskId"]!!.jsonPrimitive.content }
                 progressRegistry.update(
                     EngineProgress(
-                        taskId,
-                        GhostEngine.TaskState.RUNNING,
-                        0,
-                        0,
-                        0,
+                        taskId = taskId,
+                        state = GhostEngine.TaskState.RUNNING,
+                        downloadedBytes = 0,
+                        totalBytes = 0,
+                        speedBps = 0,
+                        engineName = if (subworkerCount > 1) "Ghost ${subworkerCount}x" else "Ghost",
                     )
                 )
                 taskId

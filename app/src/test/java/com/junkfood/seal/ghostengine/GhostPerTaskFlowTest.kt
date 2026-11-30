@@ -1,17 +1,24 @@
 package com.junkfood.seal.ghostengine
 
+import com.junkfood.seal.download.engine.Nm3u8TransferEngine
+import com.junkfood.seal.download.engine.YtDlpTransferEngine
+import com.junkfood.seal.download.engine.classifyFailoverReason
+import com.junkfood.seal.download.engine.parseByteSize
 import com.junkfood.seal.ghostengine.GhostEngine.EngineProgress
 import com.junkfood.seal.ghostengine.GhostEngine.GalleryItem
+import com.junkfood.seal.ghostengine.GhostEngine.SegmentProgress
 import com.junkfood.seal.ghostengine.GhostEngine.TaskState
 import com.junkfood.seal.pythonbridge.TaskProgressRegistry
 import com.junkfood.seal.pythonbridge.isTerminal
 import com.junkfood.seal.pythonbridge.parseEngineProgress
 import com.junkfood.seal.pythonbridge.parseGalleryItems
+import com.junkfood.seal.pythonbridge.parseSegments
 import com.junkfood.seal.pythonbridge.parseSelfTestResult
 import com.junkfood.seal.pythonbridge.parseTaskState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -254,4 +261,167 @@ class GhostPerTaskFlowTest {
         val noItems = json.parseToJsonElement("""{"ok": true}""").jsonObject
         assertEquals(emptyList<GalleryItem>(), parseGalleryItems(noItems))
     }
+
+    @Test
+    fun `parseEngineProgress decodes 8-segment telemetry, engine name, and failoverReason`() {
+        val payload =
+            json.parseToJsonElement(
+                    """
+                    {
+                      "state": "running",
+                      "downloaded": 4096,
+                      "total": 8192,
+                      "speedBps": 2097152,
+                      "error": "",
+                      "engine": "Ghost 8x",
+                      "failoverReason": "",
+                      "segments": [
+                        {"index": 0, "downloaded": 1024, "total": 1024, "active": false},
+                        {"index": 1, "downloaded": 512, "total": 1024, "active": true},
+                        {"index": -1, "downloaded": 10, "total": 100, "active": true},
+                        {"downloaded": 50, "total": 100}
+                      ]
+                    }
+                    """
+                        .trimIndent()
+                )
+                .jsonObject
+
+        val parsed = parseEngineProgress("t-seg", payload)
+        assertEquals("Ghost 8x", parsed.engineName)
+        assertEquals("", parsed.failoverReason)
+        assertEquals(2, parsed.segments.size)
+        assertEquals(SegmentProgress(0, 1024L, 1024L, false), parsed.segments[0])
+        assertEquals(SegmentProgress(1, 512L, 1024L, true), parsed.segments[1])
+        assertTrue(parsed.segments[0].isCompleted)
+        assertEquals(1f, parsed.segments[0].fraction, 0.001f)
+        assertFalse(parsed.segments[1].isCompleted)
+        assertEquals(0.5f, parsed.segments[1].fraction, 0.001f)
+        assertEquals(emptyList<SegmentProgress>(), parseSegments(json.parseToJsonElement("{}").jsonObject))
+    }
+
+    @Test
+    fun `classifyFailoverReason detects 403, 429, 503, throttled, and range-ignored outcomes`() {
+        val explicit =
+            EngineProgress(
+                taskId = "t1",
+                state = TaskState.ERROR,
+                downloadedBytes = 0,
+                totalBytes = 100,
+                speedBps = 0,
+                error = "HTTP 403 for range 0-99",
+                failoverReason = "HTTP 403",
+            )
+        assertEquals("HTTP 403", classifyFailoverReason(explicit))
+        assertEquals(
+            "HTTP 429",
+            classifyFailoverReason(EngineProgress("t2", TaskState.ERROR, 0, 0, 0, "HTTP 429")),
+        )
+        assertEquals(
+            "HTTP 503",
+            classifyFailoverReason(EngineProgress("t3", TaskState.ERROR, 0, 0, 0, "HTTP 503")),
+        )
+        assertEquals(
+            "throttled",
+            classifyFailoverReason(EngineProgress("t4", TaskState.ERROR, 0, 0, 0, "throttled")),
+        )
+        assertEquals(
+            "Range ignored",
+            classifyFailoverReason(
+                EngineProgress("t5", TaskState.ERROR, 0, 0, 0, "server ignored Range (HTTP 200)")
+            ),
+        )
+        assertNull(classifyFailoverReason(EngineProgress("t6", TaskState.COMPLETED, 100, 100, 0)))
+        assertNull(classifyFailoverReason(EngineProgress("t7", TaskState.CANCELLED, 0, 100, 0)))
+        assertNull(classifyFailoverReason(EngineProgress("t8", TaskState.ERROR, 0, 100, 0, "disk full")))
+        assertNull(classifyFailoverReason(null))
+    }
+
+    @Test
+    fun `parseByteSize and engine line telemetry parsers decode N_m3u8DL-RE, yt-dlp, and aria2c`() {
+        assertEquals(512L, parseByteSize("512B"))
+        assertEquals(1_048_576L, parseByteSize("1MiB"))
+        assertEquals(12_340_000L, parseByteSize("12.34MB"))
+        assertNull(parseByteSize("not-a-size"))
+
+        val nm =
+            Nm3u8TransferEngine.parseNm3u8LineProgress(
+                taskId = "hls-1",
+                line = "Vid 1920x1080 [45.0%] 12.34MB/27.40MB 5.12MB/s 00:03",
+                percent = 45f,
+            )
+        assertEquals("N_m3u8DL-RE", nm.engineName)
+        assertEquals(12_340_000L, nm.downloadedBytes)
+        assertEquals(27_400_000L, nm.totalBytes)
+        assertEquals(5_120_000L, nm.speedBps)
+
+        val yt =
+            YtDlpTransferEngine.parseYtDlpLineProgress(
+                taskId = "yt-1",
+                line = "[download]  50.0% of  100.00MiB at  4.00MiB/s ETA 00:12",
+                percent = 50f,
+                engineName = "yt-dlp",
+                failoverReason = "HTTP 403",
+            )
+        assertEquals("yt-dlp", yt?.engineName)
+        assertEquals("HTTP 403", yt?.failoverReason)
+        assertEquals(52_428_800L, yt?.downloadedBytes)
+        assertEquals(104_857_600L, yt?.totalBytes)
+        assertEquals(4_194_304L, yt?.speedBps)
+
+        val aria =
+            YtDlpTransferEngine.parseYtDlpLineProgress(
+                taskId = "aria-1",
+                line = "[#1abc23 12MiB/48MiB(25%) CN:4 DL:5MiB ETA:7s]",
+                percent = 25f,
+                engineName = "aria2c",
+            )
+        assertEquals("aria2c", aria?.engineName)
+        assertEquals(12_582_912L, aria?.downloadedBytes)
+        assertEquals(50_331_648L, aria?.totalBytes)
+        assertEquals(5_242_880L, aria?.speedBps)
+
+        // Unknown-total yt-dlp line without "% of" records downloadedBytes with totalBytes = -1.
+        val unknownTotal =
+            YtDlpTransferEngine.parseYtDlpLineProgress(
+                taskId = "yt-live",
+                line = "[download] 12.50MiB at 2.00MiB/s (00:00:06)",
+                percent = -1f,
+                engineName = "yt-dlp",
+            )
+        assertEquals("yt-dlp", unknownTotal?.engineName)
+        assertEquals(13_107_200L, unknownTotal?.downloadedBytes)
+        assertEquals(-1L, unknownTotal?.totalBytes)
+        assertEquals(2_097_152L, unknownTotal?.speedBps)
+    }
+
+    @Test
+    fun `remove resets flowFor to null and observeTask stays live across retry without leaking taskFlows`() =
+        runBlocking {
+            val registry = TaskProgressRegistry()
+            val observed = registry.observeTask("task-retry")
+            // Observing an untracked task does not allocate a slot in taskFlows.
+            assertEquals(0, registry.trackedCount())
+            assertNull(observed.first())
+
+            val directFlow = registry.flowFor("task-retry")
+            val firstAttempt =
+                EngineProgress("task-retry", TaskState.RUNNING, 1_024L, 4_096L, 512L, engineName = "aria2c")
+            registry.update(firstAttempt)
+            assertEquals(firstAttempt, directFlow.value)
+            assertEquals(firstAttempt, observed.first())
+
+            // Simulate DownloadUtil.finally clearProgress before aria2c -> yt-dlp retry.
+            registry.remove("task-retry")
+            assertNull(directFlow.value)
+            assertNull(observed.first())
+            assertEquals(0, registry.trackedCount())
+
+            val retryAttempt =
+                EngineProgress("task-retry", TaskState.RUNNING, 2_048L, 4_096L, 1_024L, engineName = "yt-dlp")
+            registry.update(retryAttempt)
+            // Derived observation tracks the fresh attempt seamlessly.
+            assertEquals(retryAttempt, observed.first())
+            assertEquals(1, registry.trackedCount())
+        }
 }

@@ -4,6 +4,7 @@ import android.util.Log
 import com.junkfood.seal.App
 import com.junkfood.seal.App.Companion.audioDownloadDir
 import com.junkfood.seal.App.Companion.videoDownloadDir
+import com.junkfood.seal.ghostengine.GhostEngine
 import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.RedditResolver
 import com.junkfood.seal.util.sanitizeSegment
@@ -263,6 +264,16 @@ internal object Nm3u8TransferEngine : TransferEngine {
             // below would otherwise block until the transfer finishes.
             processes[taskId] = process
             nreStartedAtMs = System.currentTimeMillis()
+            GhostEngine.publishProgress(
+                GhostEngine.EngineProgress(
+                    taskId = taskId,
+                    state = GhostEngine.TaskState.RUNNING,
+                    downloadedBytes = 0L,
+                    totalBytes = -1L,
+                    speedBps = 0L,
+                    engineName = ENGINE_NAME,
+                )
+            )
 
             // Stream-copy done; the produced file is the largest under workDir.
             val produced =
@@ -270,8 +281,10 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     lines.forEach { line ->
                         val percent = Regex("\\[(\\d{1,3}(?:\\.\\d+)?)%").find(line)
                         if (percent != null) {
+                            val pct = percent.groupValues[1].toFloatOrNull() ?: 0f
+                            GhostEngine.publishProgress(parseNm3u8LineProgress(taskId, line, pct))
                             job.progressCallback?.invoke(
-                                percent.groupValues[1].toFloatOrNull() ?: 0f,
+                                pct,
                                 0,
                                 "N_m3u8DL-RE: ${line.takeLast(80)}",
                             )
@@ -320,6 +333,40 @@ internal object Nm3u8TransferEngine : TransferEngine {
             isActive = job.isActive,
             onNote = job.onNote,
             onLocalDurationMs = job.onLocalDurationMs,
+        )
+    }
+
+    internal const val ENGINE_NAME = "N_m3u8DL-RE"
+
+    private val NM3U8_BYTES_SPEED_REGEX =
+        Regex(
+            """([0-9.]+\s*[KMGTP]?i?B)\s*/\s*([0-9.]+\s*[KMGTP]?i?B)(?:\s+([0-9.]+\s*[KMGTP]?i?B)/s)?""",
+            RegexOption.IGNORE_CASE,
+        )
+
+    /** Parse one N_m3u8DL-RE stdout status line into an [GhostEngine.EngineProgress] snapshot. */
+    internal fun parseNm3u8LineProgress(
+        taskId: String,
+        line: String,
+        percent: Float,
+    ): GhostEngine.EngineProgress {
+        val match = NM3U8_BYTES_SPEED_REGEX.find(line)
+        val downloaded = match?.groupValues?.getOrNull(1)?.let(::parseByteSize) ?: 0L
+        val total = match?.groupValues?.getOrNull(2)?.let(::parseByteSize) ?: -1L
+        val speedBps =
+            match?.groupValues?.getOrNull(3)?.takeIf { it.isNotBlank() }?.let(::parseByteSize)
+                ?: 0L
+        val effectiveDownloaded =
+            if (downloaded > 0L) downloaded
+            else if (total > 0L && percent >= 0f) (total * (percent / 100.0)).toLong()
+            else 0L
+        return GhostEngine.EngineProgress(
+            taskId = taskId,
+            state = GhostEngine.TaskState.RUNNING,
+            downloadedBytes = effectiveDownloaded,
+            totalBytes = total,
+            speedBps = speedBps,
+            engineName = ENGINE_NAME,
         )
     }
 }
