@@ -1,0 +1,16 @@
+2.1.2
+
+Downloads & Ghost Engine
+• Active cards now show a live multi-segment chunk bar, engine badge (Ghost, N_m3u8DL-RE, yt-dlp), and tabular speed/ETA telemetry.
+• Ghost downloads automatically fail over to yt-dlp on HTTP 403/429/503 or sustained throttling, and progressive direct .mp4/.mp3 links now hand off to Ghost cleanly.
+• Cards without thumbnails render compact tonal tiles instead of empty placeholders, with no duplicate percentage pills and 48dp touch slots.
+
+UI & Navigation
+• Configure before download opens at full height with a sticky Cancel/Download bar above navigation insets and labels the MP4 preset "Most compatible (MP4)".
+• Single-book Playlist items collapse into one card with a single badge and a Pick match button, with extra bottom padding so cards clear the FAB.
+• Match Review removes repeated headers, hides raw score tokens, and shows readable durations (such as 9h 17m · 24% shorter).
+• Library uses fallback artwork tiles, shows Direct and Local source chips, and aligns its title with the drawer. Drawer adds a Quick settings header and Settings adds gesture-bar clearance.
+
+Security & Performance
+• Added SSRF and path-traversal guards, APK updater SHA-256 checks, F-Droid flavor updater gating, and range-probe memory caps.
+• Improved scrolling and low-RAM behavior with memoized queue lists, reduced-motion awareness, and Spotify/Audible extractor reliability fixes.
