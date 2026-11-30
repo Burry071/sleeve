@@ -11,6 +11,7 @@ import com.junkfood.seal.download.MatchResult
 import com.junkfood.seal.download.Task
 import com.junkfood.seal.download.engine.DirectMedia
 import com.junkfood.seal.download.engine.DownloadSettingsSnapshot
+import com.junkfood.seal.download.engine.GhostFailoverException
 import com.junkfood.seal.download.engine.GhostHttpTransferEngine
 import com.junkfood.seal.download.engine.Nm3u8TransferEngine
 import com.junkfood.seal.download.engine.TransferJob
@@ -377,27 +378,38 @@ object DownloadUtil {
                 onLocalDurationMs = onLocalDurationMs,
             )
 
-        // HLS/DASH first: the bundled N_m3u8DL-RE handles segmented
-        // manifests; direct progressive files fall through to the engine.
-        Nm3u8TransferEngine.transfer(job)?.let { return it }
+        try {
+            // HLS/DASH first: the bundled N_m3u8DL-RE handles segmented
+            // manifests; direct progressive files fall through to the engine.
+            Nm3u8TransferEngine.transfer(job)?.let { return it }
 
-        // Ghost engine handoff: when the embedded engine can transfer this
-        // download itself, it reports progress through the same callback and
-        // finishes through the same history insertion as the yt-dlp path.
-        // A failed handoff must not end the task: CDNs can reject the plain
-        // transfer (googlevideo answers 403 for range GETs) while yt-dlp
-        // succeeds with its own headers, so fall through to that ladder.
-        GhostHttpTransferEngine.transfer(job)?.let { ghostResult ->
-            if (ghostResult.isSuccess) return ghostResult
-            Log.w(
-                TAG,
-                "Ghost handoff failed, retrying via yt-dlp: ${ghostResult.exceptionOrNull()?.message}",
-            )
+            // Ghost engine handoff: when the embedded engine can transfer this
+            // download itself, it reports progress through the same callback and
+            // finishes through the same history insertion as the yt-dlp path.
+            // A failed handoff must not end the task: CDNs can reject the plain
+            // transfer (googlevideo answers 403 for range GETs) or throttle it
+            // while yt-dlp succeeds with its own headers, so fall through to
+            // that ladder with the failover reason attached.
+            var fallbackJob = job
+            GhostHttpTransferEngine.transfer(job)?.let { ghostResult ->
+                if (ghostResult.isSuccess) return ghostResult
+                val cause = ghostResult.exceptionOrNull()
+                val failoverReason = (cause as? GhostFailoverException)?.failoverReason.orEmpty()
+                if (failoverReason.isNotEmpty()) {
+                    fallbackJob = job.copy(failoverReason = failoverReason)
+                }
+                Log.w(
+                    TAG,
+                    "Ghost handoff failed, retrying via yt-dlp: ${cause?.message}",
+                )
+            }
+
+            // The stock ladder claims every job it is given.
+            return YtDlpTransferEngine.transfer(fallbackJob)
+                ?: Result.failure(IllegalStateException("download failed"))
+        } finally {
+            GhostEngine.clearProgress(taskId)
         }
-
-        // The stock ladder claims every job it is given.
-        return YtDlpTransferEngine.transfer(job)
-            ?: Result.failure(IllegalStateException("download failed"))
     }
 
     /**

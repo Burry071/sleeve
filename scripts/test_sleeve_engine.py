@@ -1100,5 +1100,322 @@ class InstagramEmbedTest(unittest.TestCase):
             self.assertGreater(t, 0.0)
 
 
+class SegmentTelemetryAndFailoverTest(unittest.TestCase):
+    def _start_range_server(self, payload, head_status=200, range_status=None, accept_ranges=True):
+        import http.server
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(head_status)
+                if head_status == 200:
+                    if accept_ranges:
+                        self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+
+            def do_GET(self):
+                if range_status is not None:
+                    self.send_response(range_status)
+                    self.end_headers()
+                    return
+                rng = self.headers.get("Range")
+                if rng and accept_ranges and rng.startswith("bytes="):
+                    spec = rng[6:]
+                    s_str, e_str = spec.split("-", 1)
+                    start = int(s_str)
+                    end = int(e_str) if e_str else len(payload) - 1
+                    chunk = payload[start : end + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.end_headers()
+                    self.wfile.write(chunk)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def test_eight_segment_download_emits_per_segment_telemetry_and_engine_name(self):
+        payload = bytes(range(256)) * 32  # 8192 bytes across 8 segments
+        port = self._start_range_server(payload)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "eight.bin")
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port}/eight.bin", out, subworkers=8
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        snap = step.snapshot()
+        self.assertEqual("Ghost 8x", snap["engine"])
+        self.assertEqual("", snap["failoverReason"])
+        self.assertEqual(8, len(snap["segments"]))
+        self.assertEqual(list(range(8)), [s["index"] for s in snap["segments"]])
+        self.assertEqual(len(payload), sum(s["total"] for s in snap["segments"]))
+        for seg in snap["segments"]:
+            self.assertEqual(seg["total"], seg["downloaded"])
+            self.assertFalse(seg["active"])
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+
+    def test_single_stream_emits_ghost_engine_and_single_segment(self):
+        payload = b"single-stream-body" * 64
+        port = self._start_range_server(payload, accept_ranges=False)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "single.bin")
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port}/single.bin", out, subworkers=8
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        snap = step.snapshot()
+        self.assertEqual("Ghost", snap["engine"])
+        self.assertEqual(1, len(snap["segments"]))
+        self.assertEqual(0, snap["segments"][0]["index"])
+        self.assertEqual(len(payload), snap["segments"][0]["downloaded"])
+        self.assertEqual(len(payload), snap["segments"][0]["total"])
+        self.assertFalse(snap["segments"][0]["active"])
+
+    def test_mid_transfer_snapshot_exposes_active_segment_progress(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "mid.bin")
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://cdn.example.com/mid.bin", out, subworkers=4
+        )
+        step.probe = lambda: (400, True)
+        step.total = 400
+        seg0_mid = threading.Event()
+        release = threading.Event()
+        observed = []
+
+        def fake_fetch(url, start, end, part_path):
+            expected = end - start + 1
+            half = expected // 2
+            with open(part_path, "wb") as fh:
+                fh.write(b"a" * half)
+            step._add_bytes(half)
+            if start == 0:
+                observed.append(step.snapshot())
+                seg0_mid.set()
+                release.wait(2.0)
+            with open(part_path, "ab") as fh:
+                fh.write(b"b" * (expected - half))
+            step._add_bytes(expected - half)
+
+        step._fetch_range = fake_fetch
+        worker = threading.Thread(target=step.run, daemon=True)
+        worker.start()
+        self.assertTrue(seg0_mid.wait(2.0))
+        release.set()
+        worker.join(2.0)
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertEqual(1, len(observed))
+        mid_snap = observed[0]
+        self.assertEqual("Ghost 4x", mid_snap["engine"])
+        self.assertEqual(4, len(mid_snap["segments"]))
+        seg0 = mid_snap["segments"][0]
+        self.assertTrue(seg0["active"])
+        self.assertEqual(50, seg0["downloaded"])
+        self.assertEqual(100, seg0["total"])
+
+    def test_403_and_429_trigger_failover_hook_and_clean_scratch(self):
+        for status in (403, 429, 503):
+            with self.subTest(status=status):
+                port = self._start_range_server(b"x" * 1024, head_status=200, range_status=status)
+                tmp = tempfile.mkdtemp()
+                self.addCleanup(lambda d=tmp: __import__("shutil").rmtree(d, ignore_errors=True))
+                out = os.path.join(tmp, "blocked.bin")
+                reasons = []
+                step = sleeve_engine.SegmentedHttpStep(
+                    f"http://127.0.0.1:{port}/blocked.bin",
+                    out,
+                    subworkers=4,
+                    on_failover=reasons.append,
+                )
+                step.run()
+
+                self.assertEqual(sleeve_engine.ERROR, step.state)
+                self.assertEqual(f"HTTP {status}", step.failover_reason)
+                self.assertEqual([f"HTTP {status}"], reasons)
+                self.assertEqual(f"HTTP {status}", step.snapshot()["failoverReason"])
+                self.assertEqual([], os.listdir(tmp))
+
+    def test_head_403_still_succeeds_when_get_range_is_allowed(self):
+        payload = b"signed-get-only!" * 128
+        port = self._start_range_server(payload, head_status=403, range_status=None)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "signed.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port}/signed.bin",
+            out,
+            subworkers=4,
+            on_failover=reasons.append,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertEqual([], reasons)
+        self.assertEqual("", step.failover_reason)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+
+    def test_sustained_throttling_triggers_auto_failover(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "slow.bin")
+        now = [100.0]
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://cdn.example.com/slow.bin",
+            out,
+            subworkers=1,
+            throttle_bps=10_000,
+            throttle_grace_seconds=3.0,
+            throttle_min_bytes=100,
+            on_failover=reasons.append,
+        )
+
+        class SlowResp:
+            status = 200
+
+            def __init__(self):
+                self.calls = 0
+                self.closed = False
+
+            def getheader(self, name, default=None):
+                if name.lower() == "content-length":
+                    return "10000"
+                return default
+
+            def read(self, n=-1):
+                self.calls += 1
+                # Advance 1.0s per 100-byte read (~100 B/s << 10_000 B/s).
+                now[0] += 1.0
+                if self.calls > 20:
+                    return b""
+                return b"x" * 100
+
+            def close(self):
+                self.closed = True
+
+        slow_resp = SlowResp()
+        conn = TrackedConn()
+        step.probe = lambda: (10000, False)
+        step.total = 10000
+        step._request_range = lambda url, start, end: (conn, "/slow.bin", url, slow_resp)
+
+        with mock.patch.object(sleeve_engine.time, "monotonic", side_effect=lambda: now[0]):
+            step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual("throttled", step.failover_reason)
+        self.assertEqual(["throttled"], reasons)
+        self.assertEqual("throttled", step.snapshot()["failoverReason"])
+        self.assertEqual([], os.listdir(tmp))
+
+    def test_should_failover_to_fallback_classifier(self):
+        self.assertTrue(sleeve_engine.should_failover_to_fallback("", "HTTP 403"))
+        self.assertTrue(sleeve_engine.should_failover_to_fallback("HTTP 403 for range 0-100"))
+        self.assertTrue(sleeve_engine.should_failover_to_fallback("HTTP 429"))
+        self.assertTrue(sleeve_engine.should_failover_to_fallback("HTTP 503"))
+        self.assertTrue(sleeve_engine.should_failover_to_fallback("throttled"))
+        self.assertTrue(
+            sleeve_engine.should_failover_to_fallback("server ignored Range (HTTP 200)")
+        )
+        self.assertFalse(sleeve_engine.should_failover_to_fallback("HTTP 404"))
+        self.assertFalse(sleeve_engine.should_failover_to_fallback("disk full"))
+
+    def test_slow_64k_chunks_exceeding_speed_window_trigger_throttle_without_holding_lock(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "slow64k.bin")
+        now = [100.0]
+        reasons = []
+        lock_was_free = []
+
+        def check_callback(reason):
+            reasons.append(reason)
+            # Probe from a second thread: RLock is re-entrant on the same thread,
+            # so only another thread can prove self._lock is released during callback.
+            acquired = []
+
+            def probe_lock():
+                got = step._lock.acquire(blocking=False)
+                acquired.append(got)
+                if got:
+                    step._lock.release()
+
+            t = threading.Thread(target=probe_lock)
+            t.start()
+            t.join(2.0)
+            lock_was_free.append(acquired == [True])
+
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://cdn.example.com/slow64k.bin",
+            out,
+            subworkers=1,
+            throttle_bps=32 * 1024,
+            throttle_grace_seconds=8.0,
+            throttle_min_bytes=256 * 1024,
+            on_failover=check_callback,
+        )
+
+        class Chunk64kSlowResp:
+            status = 200
+
+            def __init__(self):
+                self.calls = 0
+                self.closed = False
+
+            def getheader(self, name, default=None):
+                if name.lower() == "content-length":
+                    return str(1024 * 1024)
+                return default
+
+            def read(self, n=-1):
+                self.calls += 1
+                # 65,536 bytes every 4.0s (~16 KiB/s < 32 KiB/s) exceeds _SPEED_WINDOW (3.0s).
+                now[0] += 4.0
+                if self.calls > 16:
+                    return b""
+                return b"y" * 65536
+
+            def close(self):
+                self.closed = True
+
+        slow_resp = Chunk64kSlowResp()
+        conn = TrackedConn()
+        step.probe = lambda: (1024 * 1024, False)
+        step.total = 1024 * 1024
+        step._request_range = lambda url, start, end: (conn, "/slow64k.bin", url, slow_resp)
+
+        with mock.patch.object(sleeve_engine.time, "monotonic", side_effect=lambda: now[0]):
+            step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual("throttled", step.failover_reason)
+        self.assertEqual(["throttled"], reasons)
+        self.assertEqual([True], lock_was_free)
+        self.assertEqual([], os.listdir(tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

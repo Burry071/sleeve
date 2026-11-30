@@ -3,7 +3,9 @@ package com.junkfood.seal.pythonbridge
 import com.junkfood.seal.ghostengine.GhostEngine
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -17,6 +19,7 @@ import kotlinx.serialization.json.longOrNull
  * pure-JSON parsing layer from here.
  */
 typealias TaskState = GhostEngine.TaskState
+typealias SegmentProgress = GhostEngine.SegmentProgress
 typealias EngineProgress = GhostEngine.EngineProgress
 typealias SelfTestResult = GhostEngine.SelfTestResult
 typealias GalleryItem = GhostEngine.GalleryItem
@@ -41,6 +44,28 @@ internal fun EngineProgress.isTerminal(): Boolean =
     state != GhostEngine.TaskState.WAITING && state != GhostEngine.TaskState.RUNNING
 
 /**
+ * Parse per-segment progress entries from a `sleeve_engine.progress` JSON payload.
+ * Malformed items are skipped without discarding valid siblings.
+ */
+internal fun parseSegments(obj: JsonObject): List<SegmentProgress> =
+    (obj["segments"] as? JsonArray).orEmpty().mapNotNull { el ->
+        runCatching {
+            val s = el.jsonObject
+            val index = s["index"]?.jsonPrimitive?.intOrNull ?: return@runCatching null
+            if (index < 0) return@runCatching null
+            val downloaded = (s["downloaded"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
+            val total = s["total"]?.jsonPrimitive?.longOrNull ?: -1L
+            val active = s["active"]?.jsonPrimitive?.booleanOrNull ?: false
+            SegmentProgress(
+                index = index,
+                downloadedBytes = downloaded,
+                totalBytes = total,
+                active = active,
+            )
+        }.getOrNull()
+    }
+
+/**
  * Parse a `sleeve_engine.progress` JSON payload for [taskId].
  * Throws when `state` is missing or blank so callers treat truncated/corrupt
  * replies as unreadable polls instead of silent errors.
@@ -60,6 +85,9 @@ internal fun parseEngineProgress(
         totalBytes = obj["total"]?.jsonPrimitive?.longOrNull ?: -1L,
         speedBps = obj["speedBps"]?.jsonPrimitive?.longOrNull ?: 0L,
         error = obj["error"]?.jsonPrimitive?.contentOrNull ?: "",
+        segments = parseSegments(obj),
+        engineName = obj["engine"]?.jsonPrimitive?.contentOrNull ?: "",
+        failoverReason = obj["failoverReason"]?.jsonPrimitive?.contentOrNull ?: "",
     )
 }
 

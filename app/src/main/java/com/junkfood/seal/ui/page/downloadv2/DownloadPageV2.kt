@@ -131,6 +131,7 @@ import com.junkfood.seal.download.Task.DownloadState.FetchingInfo
 import com.junkfood.seal.download.Task.DownloadState.Idle
 import com.junkfood.seal.download.Task.DownloadState.ReadyWithInfo
 import com.junkfood.seal.download.Task.DownloadState.Running
+import com.junkfood.seal.ghostengine.GhostEngine
 import com.junkfood.seal.ui.common.HapticFeedback.slightHapticFeedback
 import com.junkfood.seal.ui.common.LocalDarkTheme
 import com.junkfood.seal.ui.common.LocalFixedColorRoles
@@ -787,6 +788,26 @@ fun DownloadPageImplV2(
                                 // log lines after the last byte arrived.
                                 val converting =
                                     running != null && PostProcessing.inProgress(running.progressText)
+                                val engineProgress =
+                                    if (running != null && !converting) {
+                                        val flow =
+                                            remember(task.id) {
+                                                GhostEngine.observeProgressFor(task.id)
+                                            }
+                                        flow.collectAsStateWithLifecycle(
+                                                initialValue =
+                                                    GhostEngine.allProgressFlow.value[task.id]
+                                            )
+                                            .value
+                                    } else null
+                                val liveTelemetry =
+                                    if (running != null && !converting) {
+                                        buildTransferTelemetryUi(
+                                            progress = engineProgress,
+                                            fallbackProgressText = running.progressText,
+                                            fallbackProgress = running.progress,
+                                        )
+                                    } else null
                                 val meteredParked =
                                     NetworkPolicy.isMeteredParked(
                                         state = state.downloadState,
@@ -805,6 +826,7 @@ fun DownloadPageImplV2(
                                                 ?.progress
                                                 ?.takeIf { it >= 0f && !converting },
                                         postProcessing = converting,
+                                        liveTelemetry = liveTelemetry,
                                         statusLine = statusLine(state.downloadState),
                                         statusText =
                                             taskStatusText(
@@ -812,6 +834,7 @@ fun DownloadPageImplV2(
                                                 state = state,
                                                 converting = converting,
                                                 meteredParked = meteredParked,
+                                                suppressTransferLine = liveTelemetry != null,
                                             ),
                                         footerContent =
                                             taskFooterContent(
@@ -854,6 +877,26 @@ fun DownloadPageImplV2(
                                 val running = state.downloadState as? Running
                                 val converting =
                                     running != null && PostProcessing.inProgress(running.progressText)
+                                val engineProgress =
+                                    if (running != null && !converting) {
+                                        val flow =
+                                            remember(task.id) {
+                                                GhostEngine.observeProgressFor(task.id)
+                                            }
+                                        flow.collectAsStateWithLifecycle(
+                                                initialValue =
+                                                    GhostEngine.allProgressFlow.value[task.id]
+                                            )
+                                            .value
+                                    } else null
+                                val liveTelemetry =
+                                    if (running != null && !converting) {
+                                        buildTransferTelemetryUi(
+                                            progress = engineProgress,
+                                            fallbackProgressText = running.progressText,
+                                            fallbackProgress = running.progress,
+                                        )
+                                    } else null
                                 val meteredParked =
                                     NetworkPolicy.isMeteredParked(
                                         state = state.downloadState,
@@ -877,10 +920,12 @@ fun DownloadPageImplV2(
                                             state = state,
                                             converting = converting,
                                             meteredParked = meteredParked,
+                                            suppressTransferLine = liveTelemetry != null,
                                         ),
                                     progress =
                                         running?.progress?.takeIf { it >= 0f && !converting },
                                     postProcessing = converting,
+                                    liveTelemetry = liveTelemetry,
                                     footerContent =
                                         taskFooterContent(
                                             task = task,
@@ -1092,10 +1137,13 @@ private fun taskStatusText(
     state: Task.State,
     converting: Boolean,
     meteredParked: Boolean,
+    suppressTransferLine: Boolean = false,
 ): String? {
     val running = state.downloadState as? Running
     val transferLine =
-        if (running != null && !converting) runningTransferLine(running.progressText) else null
+        if (running != null && !converting && !suppressTransferLine) {
+            runningTransferLine(running.progressText)
+        } else null
     val liveNotice =
         state.notice?.takeIf {
             state.downloadState is Running || state.downloadState is ReadyWithInfo

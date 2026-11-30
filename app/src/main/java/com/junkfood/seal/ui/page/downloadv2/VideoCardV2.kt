@@ -116,6 +116,7 @@ fun VideoCardV2(
     actionButton: @Composable (BoxScope.() -> Unit)? = null,
     progress: Float? = null,
     postProcessing: Boolean = false,
+    liveTelemetry: TransferTelemetryUi? = null,
     footerContent: (@Composable () -> Unit)? = null,
     statusLine: Int? = null,
     statusText: String? = null,
@@ -133,6 +134,7 @@ fun VideoCardV2(
             actionButton = actionButton,
             progress = progress,
             postProcessing = postProcessing,
+            liveTelemetry = liveTelemetry,
             footerContent = footerContent,
             statusLine = statusLine,
             statusText = statusText,
@@ -150,6 +152,7 @@ fun VideoListItem(
     statusText: String? = null,
     progress: Float? = null,
     postProcessing: Boolean = false,
+    liveTelemetry: TransferTelemetryUi? = null,
     footerContent: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
     onButtonClick: () -> Unit,
@@ -167,6 +170,7 @@ fun VideoListItem(
             statusText = statusText,
             progress = progress,
             postProcessing = postProcessing,
+            liveTelemetry = liveTelemetry,
             footerContent = footerContent,
             actionButton = actionButton,
             onButtonClick = onButtonClick,
@@ -187,6 +191,7 @@ fun VideoListItem(
     statusText: String? = null,
     progress: Float? = null,
     postProcessing: Boolean = false,
+    liveTelemetry: TransferTelemetryUi? = null,
     footerContent: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
     onButtonClick: () -> Unit,
@@ -239,6 +244,13 @@ fun VideoListItem(
                     if (postProcessing) {
                         LinearWavyProgressIndicator(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        )
+                    } else if (liveTelemetry != null) {
+                        LiveTransferTelemetrySection(
+                            telemetry = liveTelemetry,
+                            fallbackProgress = progress,
+                            compact = true,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     } else if (progress != null && progress >= 0f) {
                         LinearWavyProgressIndicator(
@@ -326,6 +338,7 @@ fun VideoCardV2(
     actionButton: @Composable (BoxScope.() -> Unit)? = null,
     progress: Float? = null,
     postProcessing: Boolean = false,
+    liveTelemetry: TransferTelemetryUi? = null,
     footerContent: (@Composable () -> Unit)? = null,
     statusLine: Int? = null,
     statusText: String? = null,
@@ -338,6 +351,7 @@ fun VideoCardV2(
     val denseBottom =
         (progress != null && progress >= 0f) ||
             postProcessing ||
+            liveTelemetry != null ||
             footerContent != null ||
             statusLine != null ||
             statusText != null
@@ -404,6 +418,18 @@ fun VideoCardV2(
                     modifier =
                         Modifier.fillMaxWidth()
                             .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                )
+            } else if (liveTelemetry != null) {
+                LiveTransferTelemetrySection(
+                    telemetry = liveTelemetry,
+                    fallbackProgress = progress,
+                    compact = false,
+                    modifier =
+                        Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (footerContent != null) 8.dp else 12.dp,
+                        ),
                 )
             } else if (progress != null && progress >= 0f) {
                 val animatedProgress by

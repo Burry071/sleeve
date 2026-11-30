@@ -6,6 +6,7 @@ import com.junkfood.seal.pythonbridge.ChaquopyGateway
 import com.junkfood.seal.pythonbridge.GalleryBridge
 import com.junkfood.seal.pythonbridge.GhostSegmentedBridge
 import com.junkfood.seal.pythonbridge.SpotifyBridge
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -19,6 +20,22 @@ object GhostEngine {
     /** Mirrors sleeve_engine.py task states. */
     enum class TaskState { WAITING, RUNNING, COMPLETED, ERROR, CANCELLED }
 
+    /** Per-segment transfer telemetry emitted by the segmented HTTP engine. */
+    data class SegmentProgress(
+        val index: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val active: Boolean,
+    ) {
+        val fraction: Float
+            get() =
+                if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+                else 0f
+
+        val isCompleted: Boolean
+            get() = totalBytes > 0L && downloadedBytes >= totalBytes
+    }
+
     data class EngineProgress(
         val taskId: String,
         val state: TaskState,
@@ -26,6 +43,9 @@ object GhostEngine {
         val totalBytes: Long,
         val speedBps: Long,
         val error: String = "",
+        val segments: List<SegmentProgress> = emptyList(),
+        val engineName: String = "",
+        val failoverReason: String = "",
     )
 
     data class SelfTestResult(
@@ -62,9 +82,21 @@ object GhostEngine {
     fun progressFlowFor(taskId: String): StateFlow<EngineProgress?> =
         GhostSegmentedBridge.progressFlowFor(taskId)
 
+    /**
+     * Leak-free per-task telemetry stream derived from [allProgressFlow].
+     * Stays live across `clearProgress` + retry cycles without allocating slots.
+     */
+    fun observeProgressFor(taskId: String): Flow<EngineProgress?> =
+        GhostSegmentedBridge.observeProgressFor(taskId)
+
     /** Remove a finished or cancelled task from tracked progress flows. */
     fun clearProgress(taskId: String) {
         GhostSegmentedBridge.clearProgress(taskId)
+    }
+
+    /** Publish a live telemetry snapshot into the per-task progress registry. */
+    fun publishProgress(progress: EngineProgress) {
+        GhostSegmentedBridge.publishProgress(progress)
     }
 
     /** Enqueue a resolved direct URL. Returns the engine task id. */

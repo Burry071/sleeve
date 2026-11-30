@@ -20,3 +20,30 @@ internal fun selectedFormats(formatIdString: String, formats: List<Format>): Lis
 
 internal fun outputIsAudio(extractAudio: Boolean, selected: List<Format>): Boolean =
     extractAudio || (selected.isNotEmpty() && selected.all { it.isAudioOnly() })
+
+private val BYTE_SIZE_REGEX =
+    Regex("""^\s*([0-9]+(?:\.[0-9]+)?)\s*([KMGTP]?i?B)\s*$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Parse a human-formatted byte count such as `12.5MB`, `125.40MiB`, or `512KiB`
+ * into whole bytes. Returns null for blank or unrecognized strings.
+ */
+internal fun parseByteSize(raw: String): Long? {
+    val match = BYTE_SIZE_REGEX.matchEntire(raw) ?: return null
+    val amount = match.groupValues[1].toDoubleOrNull() ?: return null
+    if (amount < 0.0 || !amount.isFinite()) return null
+    val multiplier =
+        when (match.groupValues[2].lowercase()) {
+            "b" -> 1.0
+            "kb" -> 1_000.0
+            "kib" -> 1_024.0
+            "mb" -> 1_000_000.0
+            "mib" -> 1_048_576.0
+            "gb" -> 1_000_000_000.0
+            "gib" -> 1_073_741_824.0
+            "tb" -> 1_000_000_000_000.0
+            "tib" -> 1_099_511_627_776.0
+            else -> return null
+        }
+    return (amount * multiplier).toLong()
+}

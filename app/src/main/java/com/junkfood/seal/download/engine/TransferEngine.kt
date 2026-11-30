@@ -49,6 +49,7 @@ internal data class TransferJob(
     val m4bTagOverrides: com.junkfood.seal.util.M4bTagOverrides?,
     val onNote: (com.junkfood.seal.download.CompletedNote) -> Unit,
     val onLocalDurationMs: (Long) -> Unit,
+    val failoverReason: String = "",
 ) {
     val preferences: DownloadUtil.DownloadPreferences
         get() = settings.preferences

@@ -39,6 +39,10 @@ CANCELLED = "cancelled"
 _CHUNK = 65536
 _MAX_REDIRECTS = 6
 _SPEED_WINDOW = 3.0
+_FAILOVER_HTTP_STATUSES = frozenset({403, 429, 503})
+_DEFAULT_THROTTLE_BPS = 32 * 1024
+_DEFAULT_THROTTLE_GRACE_SECONDS = 12.0
+_DEFAULT_THROTTLE_MIN_BYTES = 256 * 1024
 _DIRECT_VIDEO_EXT = {
     ".mp4",
     ".m4v",
@@ -161,6 +165,33 @@ class Cancelled(Exception):
     pass
 
 
+class FailoverTrigger(IOError):
+    """Raised when a stream hits 403/429/503 or sustained throttling so the
+    caller can fail over cleanly to the fallback downloader."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def should_failover_to_fallback(error="", failover_reason=""):
+    """Return True when a Ghost failure indicates host refusal or throttling
+    that should automatically fall over to yt-dlp."""
+    if failover_reason and str(failover_reason).strip():
+        return True
+    lower = (error or "").lower()
+    return any(
+        token in lower
+        for token in (
+            "http 403",
+            "http 429",
+            "http 503",
+            "throttled",
+            "server ignored range",
+        )
+    )
+
+
 class SegmentedHttpStep:
     """One HTTP resource downloaded with parallel range requests, resumable.
 
@@ -168,7 +199,18 @@ class SegmentedHttpStep:
     fall back to a single stream when the server rejects ranges.
     """
 
-    def __init__(self, url, output_path, headers=None, user_agent=None, subworkers=8):
+    def __init__(
+        self,
+        url,
+        output_path,
+        headers=None,
+        user_agent=None,
+        subworkers=8,
+        throttle_bps=_DEFAULT_THROTTLE_BPS,
+        throttle_grace_seconds=_DEFAULT_THROTTLE_GRACE_SECONDS,
+        throttle_min_bytes=_DEFAULT_THROTTLE_MIN_BYTES,
+        on_failover=None,
+    ):
         self.url = url
         # Redirect-resolved GET target (set by probe). Range fetches must use
         # the FINAL url: the original can 302 on every request, and a raw
@@ -183,34 +225,122 @@ class SegmentedHttpStep:
         if user_agent:
             self.headers["User-Agent"] = user_agent
         self.subworkers = max(1, int(subworkers))
+        self._active_workers = self.subworkers
         self.state = WAITING
         self.error = ""
+        self.failover_reason = ""
         self._downloaded = 0
         self.total = -1
         self._lock = threading.RLock()
         self._samples = []
+        self._prev_sample = None
+        self._segments = []
+        self._tls = threading.local()
         self._cancel = threading.Event()
         # Live connections, so cancel() can close them and unblock a reader.
         self._conns = set()
         # Validator captured during probe() for segmented If-Range requests.
         self._if_range = None
+        # Auto-failover throttling guard.
+        self._throttle_bps = max(0, int(throttle_bps))
+        self._throttle_grace_seconds = max(0.0, float(throttle_grace_seconds))
+        self._throttle_min_bytes = max(0, int(throttle_min_bytes))
+        self._low_speed_since = None
+        self._on_failover = on_failover
+        self._failover_notified = False
 
     # -- progress bookkeeping -------------------------------------------------
 
-    def _add_bytes(self, n):
+    def _engine_name(self):
+        with self._lock:
+            workers = self._active_workers
+        return f"Ghost {workers}x" if workers > 1 else "Ghost"
+
+    def _notify_failover(self, reason):
+        callback = None
+        with self._lock:
+            if not self.failover_reason:
+                self.failover_reason = reason
+            if not self._failover_notified and self._on_failover is not None:
+                self._failover_notified = True
+                callback = self._on_failover
+        if callback is not None:
+            try:
+                callback(reason)
+            except Exception:
+                pass
+
+    def _trigger_failover(self, reason):
+        self._notify_failover(reason)
+        raise FailoverTrigger(reason)
+
+    def _check_throttle(self, now=None):
+        if self._throttle_bps <= 0 or self._throttle_grace_seconds <= 0.0:
+            return
+        if now is None:
+            now = time.monotonic()
+        trigger_reason = None
+        with self._lock:
+            if self.state != RUNNING or self._cancel.is_set():
+                return
+            if self.total >= 0 and self.total < self._throttle_min_bytes:
+                return
+            speed, elapsed = self._speed_and_window()
+            min_window = min(2.0, self._throttle_grace_seconds)
+            if elapsed < min_window:
+                return
+            if speed < self._throttle_bps:
+                if self._low_speed_since is None:
+                    self._low_speed_since = now
+                elif now - self._low_speed_since >= self._throttle_grace_seconds:
+                    trigger_reason = "throttled"
+            else:
+                self._low_speed_since = None
+        if trigger_reason is not None:
+            self._trigger_failover(trigger_reason)
+
+    def _add_bytes(self, n, segment_index=None):
         now = time.monotonic()
+        if segment_index is None:
+            segment_index = getattr(self._tls, "segment_index", None)
         with self._lock:
             self._downloaded += n
             self._samples.append((now, self._downloaded))
-            self._samples = [s for s in self._samples if now - s[0] <= _SPEED_WINDOW]
+            kept = []
+            for sample in self._samples:
+                if now - sample[0] <= _SPEED_WINDOW:
+                    kept.append(sample)
+                else:
+                    self._prev_sample = sample
+            self._samples = kept
+            if segment_index is not None and 0 <= segment_index < len(self._segments):
+                seg = self._segments[segment_index]
+                seg["downloaded"] += n
+                if seg["total"] > 0 and seg["downloaded"] > seg["total"]:
+                    seg["downloaded"] = seg["total"]
+
+    def _set_segment_active(self, segment_index, active, completed=False):
+        with self._lock:
+            if 0 <= segment_index < len(self._segments):
+                seg = self._segments[segment_index]
+                seg["active"] = bool(active)
+                if completed and seg["total"] > 0:
+                    seg["downloaded"] = seg["total"]
+
+    def _speed_and_window(self):
+        with self._lock:
+            if len(self._samples) >= 2:
+                (t0, b0), (t1, b1) = self._samples[0], self._samples[-1]
+            elif len(self._samples) == 1 and self._prev_sample is not None:
+                (t0, b0), (t1, b1) = self._prev_sample, self._samples[0]
+            else:
+                return 0, 0.0
+            dt = t1 - t0
+            return (int((b1 - b0) / dt) if dt > 0.2 else 0), dt
 
     def _speed(self):
-        with self._lock:
-            if len(self._samples) < 2:
-                return 0
-            (t0, b0), (t1, b1) = self._samples[0], self._samples[-1]
-            dt = t1 - t0
-            return int((b1 - b0) / dt) if dt > 0.2 else 0
+        speed, _ = self._speed_and_window()
+        return speed
 
     def snapshot(self):
         with self._lock:
@@ -220,6 +350,9 @@ class SegmentedHttpStep:
                 "total": self.total,
                 "speedBps": self._speed(),
                 "error": self.error,
+                "engine": self._engine_name(),
+                "segments": [dict(seg) for seg in self._segments],
+                "failoverReason": self.failover_reason,
             }
 
     # -- HTTP -----------------------------------------------------------------
@@ -326,6 +459,8 @@ class SegmentedHttpStep:
         if not accept_ranges or length is None:
             conn2, target2, url2, resp2 = self._request_range(url, 0, 0)
             try:
+                if resp2.status in _FAILOVER_HTTP_STATUSES:
+                    self._trigger_failover(f"HTTP {resp2.status}")
                 cr = resp2.getheader("Content-Range") or ""
                 probe_if_range = self._extract_if_range(resp2)
                 resp2.read(16)
@@ -384,6 +519,18 @@ class SegmentedHttpStep:
                 self._release(conn, resp)
                 raise
 
+    def _run_segment(self, index, url, start, end, part_path):
+        """Run one segment worker while maintaining per-segment telemetry."""
+        self._tls.segment_index = index
+        self._set_segment_active(index, True)
+        completed = False
+        try:
+            self._fetch_range(url, start, end, part_path)
+            completed = True
+        finally:
+            self._set_segment_active(index, False, completed=completed)
+            self._tls.segment_index = None
+
     def _fetch_range(self, url, start, end, part_path):
         """Fetch [start, end] into part_path; resume if a shorter part exists."""
         if self._cancel.is_set():
@@ -393,6 +540,8 @@ class SegmentedHttpStep:
         if done >= expected:
             self._add_bytes(expected)
             return
+        if done > 0:
+            self._add_bytes(done)
         pos = start + done
         conn, _, resolved, resp = self._request_range(url, pos, end)
         try:
@@ -400,6 +549,9 @@ class SegmentedHttpStep:
                 raise Cancelled()
             if resp.status == 200:
                 raise RuntimeError("server ignored Range (HTTP 200) or resource changed")
+            if resp.status in _FAILOVER_HTTP_STATUSES:
+                self._notify_failover(f"HTTP {resp.status}")
+                raise FailoverTrigger(f"HTTP {resp.status} for range {start}-{end}")
             if resp.status != 206:
                 raise IOError(f"HTTP {resp.status} for range {start}-{end}")
             cr = resp.getheader("Content-Range")
@@ -409,15 +561,17 @@ class SegmentedHttpStep:
                     raise RuntimeError(
                         f"Content-Range start mismatch: expected {pos}, got {cr!r}"
                     )
+            reader = getattr(resp, "read1", None) or resp.read
             with open(part_path, "ab") as fh:
                 while True:
                     if self._cancel.is_set():
                         raise Cancelled()
-                    chunk = resp.read(_CHUNK)
+                    chunk = reader(_CHUNK)
                     if not chunk:
                         break
                     fh.write(chunk)
                     self._add_bytes(len(chunk))
+                    self._check_throttle()
         finally:
             self._release(conn, resp)
         got = os.path.getsize(part_path)
@@ -425,25 +579,39 @@ class SegmentedHttpStep:
             raise IOError(f"segment truncated: {got}/{expected}")
 
     def _stream_single(self, url):
+        with self._lock:
+            self._active_workers = 1
+            self._segments = [
+                {"index": 0, "downloaded": 0, "total": self.total, "active": True}
+            ]
+        self._tls.segment_index = 0
+        completed = False
         conn, _, _, resp = self._request_range(url, 0, None)
         tmp = self.output_path + ".tmp"
         try:
+            if resp.status in _FAILOVER_HTTP_STATUSES:
+                self._trigger_failover(f"HTTP {resp.status}")
             if resp.status not in (200, 206):
                 raise IOError(f"HTTP {resp.status}")
+            reader = getattr(resp, "read1", None) or resp.read
             with open(tmp, "wb") as fh:
                 while True:
                     if self._cancel.is_set():
                         raise Cancelled()
-                    chunk = resp.read(_CHUNK)
+                    chunk = reader(_CHUNK)
                     if not chunk:
                         break
                     fh.write(chunk)
                     self._add_bytes(len(chunk))
+                    self._check_throttle()
             # Publish only a complete file: a leftover output from an earlier
             # install may be unwritable, while replacing it needs only a
             # writable directory.
             os.replace(tmp, self.output_path)
+            completed = True
         finally:
+            self._set_segment_active(0, False, completed=completed)
+            self._tls.segment_index = None
             self._release(conn, resp)
             if os.path.exists(tmp):
                 try:
@@ -479,11 +647,23 @@ class SegmentedHttpStep:
                             (i * span, (self.total - 1) if i == workers - 1 else ((i + 1) * span - 1))
                             for i in range(workers)
                         ]
+                        with self._lock:
+                            self._active_workers = workers
+                            self._segments = [
+                                {
+                                    "index": i,
+                                    "downloaded": 0,
+                                    "total": e - s + 1,
+                                    "active": False,
+                                }
+                                for i, (s, e) in enumerate(bounds)
+                            ]
                         pool = ThreadPoolExecutor(max_workers=workers)
                         try:
                             futures = [
                                 pool.submit(
-                                    self._fetch_range,
+                                    self._run_segment,
+                                    i,
                                     self._final_url,
                                     s,
                                     e,
@@ -599,6 +779,12 @@ class Task:
             headers=_java_to_dict(opts.get("headers")),
             user_agent=opts.get("userAgent"),
             subworkers=max(1, min(int(opts.get("subworkerCount") or 8), 16)),
+            throttle_bps=int(opts["throttleBps"]) if opts.get("throttleBps") is not None else _DEFAULT_THROTTLE_BPS,
+            throttle_grace_seconds=(
+                float(opts["throttleGraceSeconds"])
+                if opts.get("throttleGraceSeconds") is not None
+                else _DEFAULT_THROTTLE_GRACE_SECONDS
+            ),
         )
         self.thread = threading.Thread(target=self.step.run, daemon=True)
 
