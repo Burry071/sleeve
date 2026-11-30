@@ -586,6 +586,20 @@ fun DownloadPageImplV2(
         remember(activeFilter) {
             derivedStateOf { taskDownloadStateMap.filter { activeFilter.predict(it.toPair()) } }
         }
+    val sortedTasks by
+        remember(activeFilter) {
+            derivedStateOf {
+                filteredMap.entries
+                    .map { it.key to it.value }
+                    .sortedBy { (_, state) -> state.downloadState.displayRank }
+            }
+        }
+    val audioCount by
+        remember(activeFilter) {
+            derivedStateOf {
+                filteredMap.count { (task, state) -> TaskKind.isAudio(task, state) }
+            }
+        }
     val canStartDownloads by NetworkPolicy.canStartFlow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -617,6 +631,7 @@ fun DownloadPageImplV2(
         floatingActionButton = { FABs(modifier = Modifier, downloadCallback = downloadCallback) },
     ) { windowInsetsPadding ->
         val lazyListState = rememberLazyGridState()
+        val isScrolling by remember { derivedStateOf { lazyListState.isScrollInProgress } }
         val windowWidthSizeClass = LocalWindowWidthState.current
         val spacerHeight =
             with(LocalDensity.current) {
@@ -695,7 +710,7 @@ fun DownloadPageImplV2(
                     columns = GridCells.Adaptive(240.dp),
                     contentPadding =
                         windowInsetsPadding +
-                            PaddingValues(start = 20.dp, end = 20.dp, bottom = 80.dp),
+                            PaddingValues(start = 20.dp, end = 20.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     // A mixed All tab is the one place both kinds are visible;
@@ -720,12 +735,6 @@ fun DownloadPageImplV2(
 
                     if (activeFilter.showsTaskCards && filteredMap.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            // Count what the file is, not what formats the page
-                            // happened to list: an "Audio only" pick used to
-                            // arrive as a video because it also had video
-                            // formats to choose from.
-                            val audioCount =
-                                filteredMap.count { (task, state) -> TaskKind.isAudio(task, state) }
                             SubHeader(
                                 modifier = Modifier,
                                 videoCount = filteredMap.size - audioCount,
@@ -776,10 +785,7 @@ fun DownloadPageImplV2(
                     if (activeFilter.showsTaskCards) {
                         if (isGridView) {
                             items(
-                                items =
-                                    filteredMap.toList().sortedBy { (_, state) ->
-                                        state.downloadState.displayRank
-                                    },
+                                items = sortedTasks,
                                 key = { (task, _) -> task.uiKey },
                             ) { (task, state) ->
                                 val keptFile = retainedShareFile(state.downloadState)
@@ -814,12 +820,17 @@ fun DownloadPageImplV2(
                                         canStart =
                                             canStartDownloads && NetworkPolicy.canStartTask(task.id),
                                     )
+                                val hasThumb = hasVisualThumbnail(state.viewState.thumbnailUrl)
+                                val omitStatePill =
+                                    shouldOmitProgressPercentageInStatePill(
+                                        downloadState = state.downloadState,
+                                        hasLiveTelemetry = liveTelemetry != null,
+                                    )
                                 with(state.viewState) {
                                     VideoCardV2(
                                         modifier =
                                             Modifier.animateItem()
-                                                .padding(bottom = 20.dp)
-                                                .padding(),
+                                                .padding(bottom = 16.dp),
                                         viewState = this,
                                         progress =
                                             running
@@ -836,6 +847,8 @@ fun DownloadPageImplV2(
                                                 meteredParked = meteredParked,
                                                 suppressTransferLine = liveTelemetry != null,
                                             ),
+                                        isAudio = TaskKind.isAudio(task, state),
+                                        pauseMotion = isScrolling,
                                         footerContent =
                                             taskFooterContent(
                                                 task = task,
@@ -849,27 +862,37 @@ fun DownloadPageImplV2(
                                                 modifier = Modifier,
                                                 downloadState = state.downloadState,
                                                 matchPhase = state.match.phase,
+                                                compact = !hasThumb,
+                                                pauseMotion = isScrolling,
                                             ) {
                                                 onActionPost(task, it)
                                             }
                                         },
-                                        stateIndicator = {
-                                            CardStateIndicator(
-                                                modifier = Modifier,
-                                                downloadState = state.downloadState,
-                                                matchPhase = state.match.phase,
-                                            )
-                                        },
+                                        stateIndicator =
+                                            if (omitStatePill) null
+                                            else {
+                                                {
+                                                    CardStateIndicator(
+                                                        modifier = Modifier,
+                                                        downloadState = state.downloadState,
+                                                        matchPhase = state.match.phase,
+                                                        outerPadding =
+                                                            if (hasThumb)
+                                                                PaddingValues(
+                                                                    vertical = 12.dp,
+                                                                    horizontal = 10.dp,
+                                                                )
+                                                            else PaddingValues(0.dp),
+                                                    )
+                                                }
+                                            },
                                         onButtonClick = { showActionSheet(task) },
                                     )
                                 }
                             }
                         } else {
                             items(
-                                items =
-                                    filteredMap.toList().sortedBy { (_, state) ->
-                                        state.downloadState.displayRank
-                                    },
+                                items = sortedTasks,
                                 key = { (task, _) -> task.uiKey },
                                 span = { GridItemSpan(maxLineSpan) },
                             ) { (task, state) ->
@@ -926,6 +949,8 @@ fun DownloadPageImplV2(
                                         running?.progress?.takeIf { it >= 0f && !converting },
                                     postProcessing = converting,
                                     liveTelemetry = liveTelemetry,
+                                    isAudio = TaskKind.isAudio(task, state),
+                                    pauseMotion = isScrolling,
                                     footerContent =
                                         taskFooterContent(
                                             task = task,
@@ -939,6 +964,8 @@ fun DownloadPageImplV2(
                                             modifier = Modifier,
                                             downloadState = state.downloadState,
                                             matchPhase = state.match.phase,
+                                            compact = true,
+                                            pauseMotion = isScrolling,
                                         ) {
                                             onActionPost(task, it)
                                         }

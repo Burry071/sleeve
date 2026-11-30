@@ -5,8 +5,11 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DoneAll
@@ -14,6 +17,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NewLabel
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -27,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -105,6 +111,15 @@ fun DownloadDialog(
 ) {
     var showVideoPresetDialog by remember { mutableStateOf(false) }
     var showAudioPresetDialog by remember { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    // InputUrl is compact and often leaves the IME open; when transitioning to
+    // the taller Configure step, dismiss the keyboard so the sheet expands cleanly.
+    LaunchedEffect(state) {
+        if (state is Configure) {
+            keyboardController?.hide()
+        }
+    }
 
     SealModalBottomSheet(
         sheetState = sheetState,
@@ -162,7 +177,7 @@ private fun DownloadDialogContent(
         targetState = state,
         label = "",
         transitionSpec = {
-            materialSharedAxisX(initialOffsetX = { it / 4 }, targetOffsetX = { -it / 4 })
+            materialSharedAxisX(initialOffsetX = { it / 4 }, targetOffsetX = { -it / 4 }) using null
         },
     ) { targetState ->
         when (targetState) {
@@ -401,94 +416,105 @@ private fun ConfigurePage(
             templateList.find { it.id == TEMPLATE_ID.getInt() } ?: templateList.firstOrNull()
         }
 
-    Column {
-        Column(modifier = modifier.padding(horizontal = 20.dp)) {
-            Header(
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-                title = stringResource(R.string.settings_before_download),
-                icon = Icons.Outlined.DoneAll,
-            )
-            DrawerSheetSubtitle(text = stringResource(id = R.string.download_type))
-            DownloadTypeSelectionGroup(
-                typeEntries = config.typeEntries,
-                selectedType = selectedType,
-                onSelect = { type -> updateSession { it.selectType(type) } },
-            )
-            Column(modifier = Modifier.animateContentSize()) {
-                if (selectedType != Command) {
-                    DrawerSheetSubtitle(
-                        text = stringResource(id = R.string.format_selection),
-                        modifier = Modifier,
-                    )
-                    Preset(
-                        modifier = Modifier,
-                        preference = activeSession.basePreferences,
-                        selected = !useFormatSelection,
-                        downloadType = selectedType,
-                        onClick = { updateSession { it.setUseFormatSelection(false) } },
-                        showEditIcon = !useFormatSelection && selectedType != Playlist,
-                        onEdit = { onPresetEdit(selectedType) },
-                    )
-                    Custom(
-                        selected = useFormatSelection,
-                        enabled = selectedType != Playlist,
-                        onClick = { updateSession { it.setUseFormatSelection(true) } },
-                    )
-                } else {
-                    if (showTemplateSelectionDialog) {
-                        TemplatePickerDialog { showTemplateSelectionDialog = false }
-                    }
-                    if (showTemplateCreatorDialog) {
-                        CommandTemplateDialog(
-                            onDismissRequest = { showTemplateCreatorDialog = false },
-                            confirmationCallback = { scope.launch { TEMPLATE_ID.updateInt(it) } },
+    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Column(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+        ) {
+            Column(modifier = modifier.padding(horizontal = 20.dp)) {
+                Header(
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    title = stringResource(R.string.settings_before_download),
+                    icon = Icons.Outlined.DoneAll,
+                )
+                DrawerSheetSubtitle(text = stringResource(id = R.string.download_type))
+                DownloadTypeSelectionGroup(
+                    typeEntries = config.typeEntries,
+                    selectedType = selectedType,
+                    onSelect = { type -> updateSession { it.selectType(type) } },
+                )
+                Column(modifier = Modifier.animateContentSize()) {
+                    if (selectedType != Command) {
+                        DrawerSheetSubtitle(
+                            text = stringResource(id = R.string.format_selection),
+                            modifier = Modifier,
                         )
-                    }
-                    if (showTemplateEditorDialog && template != null) {
-                        CommandTemplateDialog(
-                            commandTemplate = template,
-                            onDismissRequest = { showTemplateEditorDialog = false },
+                        Preset(
+                            modifier = Modifier,
+                            preference = activeSession.basePreferences,
+                            selected = !useFormatSelection,
+                            downloadType = selectedType,
+                            onClick = { updateSession { it.setUseFormatSelection(false) } },
+                            showEditIcon = !useFormatSelection && selectedType != Playlist,
+                            onEdit = { onPresetEdit(selectedType) },
                         )
-                    }
-                    DrawerSheetSubtitle(
-                        text = stringResource(id = R.string.template_selection),
-                        modifier = Modifier,
-                    )
-                    LazyRow(modifier = Modifier) {
-                        item {
-                            ButtonChip(
-                                icon = Icons.Outlined.Code,
-                                label = template?.name.orEmpty(),
-                                onClick = { showTemplateSelectionDialog = true },
+                        Custom(
+                            selected = useFormatSelection,
+                            enabled = selectedType != Playlist,
+                            onClick = { updateSession { it.setUseFormatSelection(true) } },
+                        )
+                    } else {
+                        if (showTemplateSelectionDialog) {
+                            TemplatePickerDialog { showTemplateSelectionDialog = false }
+                        }
+                        if (showTemplateCreatorDialog) {
+                            CommandTemplateDialog(
+                                onDismissRequest = { showTemplateCreatorDialog = false },
+                                confirmationCallback = { scope.launch { TEMPLATE_ID.updateInt(it) } },
                             )
                         }
-                        item {
-                            ButtonChip(
-                                icon = Icons.Outlined.NewLabel,
-                                label = stringResource(id = R.string.new_template),
-                                onClick = { showTemplateCreatorDialog = true },
+                        if (showTemplateEditorDialog && template != null) {
+                            CommandTemplateDialog(
+                                commandTemplate = template,
+                                onDismissRequest = { showTemplateEditorDialog = false },
                             )
                         }
-                        item {
-                            ButtonChip(
-                                icon = Icons.Outlined.Edit,
-                                label =
-                                    stringResource(
-                                        id = R.string.edit_template,
-                                        template?.name.orEmpty(),
-                                    ),
-                                onClick = { showTemplateEditorDialog = true },
-                            )
+                        DrawerSheetSubtitle(
+                            text = stringResource(id = R.string.template_selection),
+                            modifier = Modifier,
+                        )
+                        LazyRow(modifier = Modifier) {
+                            item {
+                                ButtonChip(
+                                    icon = Icons.Outlined.Code,
+                                    label = template?.name.orEmpty(),
+                                    onClick = { showTemplateSelectionDialog = true },
+                                )
+                            }
+                            item {
+                                ButtonChip(
+                                    icon = Icons.Outlined.NewLabel,
+                                    label = stringResource(id = R.string.new_template),
+                                    onClick = { showTemplateCreatorDialog = true },
+                                )
+                            }
+                            item {
+                                ButtonChip(
+                                    icon = Icons.Outlined.Edit,
+                                    label =
+                                        stringResource(
+                                            id = R.string.edit_template,
+                                            template?.name.orEmpty(),
+                                        ),
+                                    onClick = { showTemplateEditorDialog = true },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        var expanded by remember { mutableStateOf(false) }
-        ExpandableTitle(expanded = expanded, onClick = { expanded = true }) {
-            settingChips(selectedType, session)
+            var expanded by remember { mutableStateOf(false) }
+            ExpandableTitle(expanded = expanded, onClick = { expanded = true }) {
+                settingChips(selectedType, session)
+            }
         }
 
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            modifier = Modifier.padding(top = 4.dp),
+        )
         ActionButtons(
             modifier = Modifier.padding(horizontal = 20.dp),
             canProceed = canProceed,
@@ -589,54 +615,65 @@ fun ConfigurePagePlaylistVariant(
         sessionState = sessionState.withBasePreferences(preferences)
     }
 
-    Column {
-        Column(modifier = modifier.padding(horizontal = 20.dp)) {
-            Header(
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-                title = stringResource(R.string.settings_before_download),
-                icon = Icons.Outlined.DoneAll,
-            )
-            DrawerSheetSubtitle(text = stringResource(id = R.string.download_type))
-            DownloadTypeSelectionGroup(
-                typeEntries = listOf(Video, Audio),
-                selectedType = sessionState.selectedType,
-                onSelect = { type -> sessionState = sessionState.selectType(type) },
-            )
-            DrawerSheetSubtitle(
-                text = stringResource(id = R.string.format_selection),
-                modifier = Modifier,
-            )
-            Preset(
-                modifier = Modifier,
-                preference = sessionState.sessionPreferences,
-                selected = true,
-                downloadType = sessionState.selectedType,
-                onClick = { onPresetEdit(sessionState.selectedType) },
-                showEditIcon = true,
-                onEdit = { onPresetEdit(sessionState.selectedType) },
-            )
-        }
-        var expanded by remember { mutableStateOf(false) }
-        ExpandableTitle(expanded = expanded, onClick = { expanded = true }) {
-            AdditionalSettings(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                isQuickDownload = false,
-                preference = sessionState.sessionPreferences,
-                selectedType = sessionState.selectedType,
-                convertAudio = sessionState.convertAudio,
-                onConvertAudioChange = { convert ->
-                    sessionState = sessionState.setConvertAudio(convert)
-                },
-                splitByChapter = sessionState.splitByChapter,
-                onSplitByChapterChange = { split ->
-                    sessionState = sessionState.toggleSplitByChapter(split)
-                },
-                onPreferencesChange = { updated ->
-                    sessionState = sessionState.updateSessionPreferences(updated)
-                },
-            )
+    Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Column(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+        ) {
+            Column(modifier = modifier.padding(horizontal = 20.dp)) {
+                Header(
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    title = stringResource(R.string.settings_before_download),
+                    icon = Icons.Outlined.DoneAll,
+                )
+                DrawerSheetSubtitle(text = stringResource(id = R.string.download_type))
+                DownloadTypeSelectionGroup(
+                    typeEntries = listOf(Video, Audio),
+                    selectedType = sessionState.selectedType,
+                    onSelect = { type -> sessionState = sessionState.selectType(type) },
+                )
+                DrawerSheetSubtitle(
+                    text = stringResource(id = R.string.format_selection),
+                    modifier = Modifier,
+                )
+                Preset(
+                    modifier = Modifier,
+                    preference = sessionState.sessionPreferences,
+                    selected = true,
+                    downloadType = sessionState.selectedType,
+                    onClick = { onPresetEdit(sessionState.selectedType) },
+                    showEditIcon = true,
+                    onEdit = { onPresetEdit(sessionState.selectedType) },
+                )
+            }
+            var expanded by remember { mutableStateOf(false) }
+            ExpandableTitle(expanded = expanded, onClick = { expanded = true }) {
+                AdditionalSettings(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    isQuickDownload = false,
+                    preference = sessionState.sessionPreferences,
+                    selectedType = sessionState.selectedType,
+                    convertAudio = sessionState.convertAudio,
+                    onConvertAudioChange = { convert ->
+                        sessionState = sessionState.setConvertAudio(convert)
+                    },
+                    splitByChapter = sessionState.splitByChapter,
+                    onSplitByChapterChange = { split ->
+                        sessionState = sessionState.toggleSplitByChapter(split)
+                    },
+                    onPreferencesChange = { updated ->
+                        sessionState = sessionState.updateSessionPreferences(updated)
+                    },
+                )
+            }
         }
 
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            modifier = Modifier.padding(top = 4.dp),
+        )
         ActionButtons(
             modifier = Modifier.padding(horizontal = 20.dp),
             canProceed = true,

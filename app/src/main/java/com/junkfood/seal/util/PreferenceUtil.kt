@@ -620,7 +620,7 @@ object PreferenceStrings {
     @Composable
     fun getVideoFormatLabel(videoFormatPreference: Int = PreferenceUtil.getVideoFormat()): String {
         return when (videoFormatPreference) {
-            FORMAT_COMPATIBILITY -> stringResource(id = R.string.legacy)
+            FORMAT_COMPATIBILITY -> stringResource(id = R.string.format_most_compatible_mp4)
             else -> stringResource(id = R.string.quality)
         }
     }
@@ -689,14 +689,14 @@ object PreferenceStrings {
 
                 else -> {
                     val preferredFormat =
-                        stringResource(
-                            id = R.string.prefer_placeholder,
+                        if (videoFormat == FORMAT_QUALITY) {
                             stringResource(
-                                id =
-                                    if (videoFormat == FORMAT_QUALITY) R.string.quality
-                                    else R.string.legacy
-                            ),
-                        )
+                                id = R.string.prefer_placeholder,
+                                stringResource(id = R.string.quality),
+                            )
+                        } else {
+                            stringResource(id = R.string.format_most_compatible_mp4)
+                        }
                     val preferredResolution = getVideoResolutionDesc(videoResolution)
                     listOf(preferredFormat, preferredResolution).joinToString(separator = ", ")
                 }

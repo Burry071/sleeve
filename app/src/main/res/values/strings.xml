@@ -606,4 +606,8 @@
     <string name="interrupted_downloads_title">Downloads may have been interrupted</string>
     <string name="interrupted_downloads_desc">Your device may be stopping background downloads. Allow Sleeve to run in the background to keep them going.</string>
     <string name="battery_settings">Battery settings</string>
+    <string name="format_most_compatible_mp4">Most compatible (MP4)</string>
+    <string name="quick_settings">Quick settings</string>
+    <string name="pick_match">Pick match</string>
+    <string name="review_match">Review match</string>
 </resources>

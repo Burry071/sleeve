@@ -20,7 +20,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -195,14 +197,28 @@ fun MediaImage(
     isAudio: Boolean = false,
     contentDescription: String? = null,
 ) {
-    AsyncImageImpl(
-        modifier =
-            modifier
-                .height(90.dp)
-                .aspectRatio(if (!isAudio) 16f / 9f else 1f, matchHeightConstraintsFirst = true)
-                .clip(MaterialTheme.shapes.medium),
-        model = imageModel,
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Crop,
-    )
+    val tileModifier =
+        modifier
+            .height(90.dp)
+            .aspectRatio(if (!isAudio) 16f / 9f else 1f, matchHeightConstraintsFirst = true)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+
+    if (imageModel.isBlank()) {
+        Box(modifier = tileModifier, contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.Movie,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+    } else {
+        AsyncImageImpl(
+            modifier = tileModifier,
+            model = imageModel,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+        )
+    }
 }
