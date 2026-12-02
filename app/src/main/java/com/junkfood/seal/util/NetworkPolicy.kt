@@ -10,6 +10,7 @@ import com.junkfood.seal.download.Task
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * One fail-open gate for "may a transfer start right now?".
@@ -40,6 +41,9 @@ object NetworkPolicy {
 
     private val mutableCanStartFlow = MutableStateFlow(true)
     val canStartFlow: StateFlow<Boolean> = mutableCanStartFlow.asStateFlow()
+
+    private val mutablePolicyRevisionFlow = MutableStateFlow(0L)
+    val policyRevisionFlow: StateFlow<Long> = mutablePolicyRevisionFlow.asStateFlow()
 
     /** `0` means no permit; anything else is an [SystemClock.elapsedRealtime] stamp. */
     @Volatile private var permitArmedAt = 0L
@@ -120,7 +124,8 @@ object NetworkPolicy {
      * Re-evaluates [canStartDownloads] and updates [canStartFlow] so Compose
      * screens recompose live on Wi-Fi ↔ cellular or `CELLULAR_DOWNLOAD` changes.
      */
-    fun refreshCanStart(): Boolean = canStartDownloads()
+    fun refreshCanStart(): Boolean =
+        canStartDownloads().also { mutablePolicyRevisionFlow.update { rev -> rev + 1L } }
 
     /**
      * Pure UI helper: true when a task is waiting in the scheduler solely
@@ -209,6 +214,7 @@ object NetworkPolicy {
         cellularAllowedProvider = { with(PreferenceUtil) { CELLULAR_DOWNLOAD.getBoolean() } }
         clockMsProvider = { SystemClock.elapsedRealtime() }
         mutableCanStartFlow.value = true
+        mutablePolicyRevisionFlow.value = 0L
     }
 
     /** Wakes a parked queue only when the new default network may carry it. */

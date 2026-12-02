@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -102,6 +105,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -582,25 +586,42 @@ fun DownloadPageImplV2(
                 BatchOps.activityOrder(BatchOps.groups(taskDownloadStateMap, dismissedBatches))
             }
         }
+    val hasAnySingleTasks by
+        remember(taskDownloadStateMap) {
+            derivedStateOf { taskDownloadStateMap.keys.any { it.batch == null } }
+        }
+    val tabCounts by
+        remember(taskDownloadStateMap, playlists) {
+            derivedStateOf { computeTabCounts(taskDownloadStateMap, playlists.size) }
+        }
     val filteredMap by
-        remember(activeFilter) {
+        remember(activeFilter, taskDownloadStateMap) {
             derivedStateOf { taskDownloadStateMap.filter { activeFilter.predict(it.toPair()) } }
         }
+    val canStartDownloads by NetworkPolicy.canStartFlow.collectAsStateWithLifecycle()
+    val policyRevision by NetworkPolicy.policyRevisionFlow.collectAsStateWithLifecycle()
+    val reducedMotion = rememberReducedMotion()
     val sortedTasks by
-        remember(activeFilter) {
+        remember(activeFilter, taskDownloadStateMap, canStartDownloads, policyRevision) {
             derivedStateOf {
-                filteredMap.entries
-                    .map { it.key to it.value }
-                    .sortedBy { (_, state) -> state.downloadState.displayRank }
+                sortTasksByUrgency(
+                    entries = filteredMap.entries.map { it.key to it.value },
+                    isMeteredParked = { task, state ->
+                        NetworkPolicy.isMeteredParked(
+                            state = state.downloadState,
+                            canStart =
+                                canStartDownloads && NetworkPolicy.canStartTask(task.id),
+                        )
+                    },
+                )
             }
         }
     val audioCount by
-        remember(activeFilter) {
+        remember(activeFilter, taskDownloadStateMap) {
             derivedStateOf {
                 filteredMap.count { (task, state) -> TaskKind.isAudio(task, state) }
             }
         }
-    val canStartDownloads by NetworkPolicy.canStartFlow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
@@ -668,7 +689,7 @@ fun DownloadPageImplV2(
                             Modifier.horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 20.dp)
                     ) {
-                        Filter.entries.forEach { filter ->
+                        FILTER_DISPLAY_ORDER.forEach { filter ->
                             SelectionGroupItem(
                                 colors =
                                     SelectionGroupDefaults.colors(
@@ -694,7 +715,7 @@ fun DownloadPageImplV2(
                                     }
                                 },
                             ) {
-                                Text(filter.label())
+                                Text(formatFilterChipLabel(filter.label(), filter, tabCounts))
                             }
                         }
                     }
@@ -735,6 +756,12 @@ fun DownloadPageImplV2(
 
                     if (activeFilter.showsTaskCards && filteredMap.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
+                            val retryableCanceled =
+                                if (activeFilter == Filter.Canceled) {
+                                    retryableCanceledTasks(filteredMap, ::shouldShowErrorRetry)
+                                } else {
+                                    emptyList()
+                                }
                             SubHeader(
                                 modifier = Modifier,
                                 videoCount = filteredMap.size - audioCount,
@@ -751,6 +778,25 @@ fun DownloadPageImplV2(
                                             }
                                         }
                                     } else null,
+                                onRetryCanceled =
+                                    if (
+                                        activeFilter == Filter.Canceled &&
+                                            retryableCanceled.isNotEmpty()
+                                    ) {
+                                        {
+                                            retryableCanceled.forEach {
+                                                onActionPost(it, UiAction.Resume)
+                                            }
+                                        }
+                                    } else null,
+                                onClearCanceled =
+                                    if (activeFilter == Filter.Canceled) {
+                                        {
+                                            filteredMap.keys.toList().forEach {
+                                                onActionPost(it, UiAction.Delete)
+                                            }
+                                        }
+                                    } else null,
                             )
                         }
                     }
@@ -762,7 +808,9 @@ fun DownloadPageImplV2(
                             span = { GridItemSpan(maxLineSpan) },
                         ) { group ->
                             PlaylistBatchCard(
-                                modifier = Modifier.animateItem().padding(bottom = 16.dp),
+                                modifier =
+                                    (if (reducedMotion) Modifier else Modifier.animateItem())
+                                        .padding(bottom = 16.dp),
                                 batch = group.batch,
                                 entries = group.entries,
                                 expanded = group.batch.id !in collapsedBatches,
@@ -815,11 +863,19 @@ fun DownloadPageImplV2(
                                         )
                                     } else null
                                 val meteredParked =
-                                    NetworkPolicy.isMeteredParked(
-                                        state = state.downloadState,
-                                        canStart =
-                                            canStartDownloads && NetworkPolicy.canStartTask(task.id),
-                                    )
+                                    remember(
+                                        task.id,
+                                        state.downloadState,
+                                        canStartDownloads,
+                                        policyRevision,
+                                    ) {
+                                        NetworkPolicy.isMeteredParked(
+                                            state = state.downloadState,
+                                            canStart =
+                                                canStartDownloads &&
+                                                    NetworkPolicy.canStartTask(task.id),
+                                        )
+                                    }
                                 val hasThumb = hasVisualThumbnail(state.viewState.thumbnailUrl)
                                 val omitStatePill =
                                     shouldOmitProgressPercentageInStatePill(
@@ -829,16 +885,19 @@ fun DownloadPageImplV2(
                                 with(state.viewState) {
                                     VideoCardV2(
                                         modifier =
-                                            Modifier.animateItem()
+                                            (if (reducedMotion) Modifier else Modifier.animateItem())
                                                 .padding(bottom = 16.dp),
                                         viewState = this,
+                                        fallbackUrl = task.url,
                                         progress =
                                             running
                                                 ?.progress
                                                 ?.takeIf { it >= 0f && !converting },
                                         postProcessing = converting,
                                         liveTelemetry = liveTelemetry,
-                                        statusLine = statusLine(state.downloadState),
+                                        statusLine =
+                                            if (state.downloadState is Error) null
+                                            else statusLine(state.downloadState),
                                         statusText =
                                             taskStatusText(
                                                 task = task,
@@ -847,6 +906,10 @@ fun DownloadPageImplV2(
                                                 meteredParked = meteredParked,
                                                 suppressTransferLine = liveTelemetry != null,
                                             ),
+                                        onStatusClick =
+                                            if (state.downloadState is Error) {
+                                                { showActionSheet(task) }
+                                            } else null,
                                         isAudio = TaskKind.isAudio(task, state),
                                         pauseMotion = isScrolling,
                                         footerContent =
@@ -864,6 +927,8 @@ fun DownloadPageImplV2(
                                                 matchPhase = state.match.phase,
                                                 compact = !hasThumb,
                                                 pauseMotion = isScrolling,
+                                                showErrorRetry =
+                                                    shouldShowErrorRetry(state.downloadState),
                                             ) {
                                                 onActionPost(task, it)
                                             }
@@ -921,14 +986,25 @@ fun DownloadPageImplV2(
                                         )
                                     } else null
                                 val meteredParked =
-                                    NetworkPolicy.isMeteredParked(
-                                        state = state.downloadState,
-                                        canStart =
-                                            canStartDownloads && NetworkPolicy.canStartTask(task.id),
-                                    )
+                                    remember(
+                                        task.id,
+                                        state.downloadState,
+                                        canStartDownloads,
+                                        policyRevision,
+                                    ) {
+                                        NetworkPolicy.isMeteredParked(
+                                            state = state.downloadState,
+                                            canStart =
+                                                canStartDownloads &&
+                                                    NetworkPolicy.canStartTask(task.id),
+                                        )
+                                    }
                                 VideoListItem(
-                                    modifier = Modifier.animateItem().padding(bottom = 16.dp),
+                                    modifier =
+                                        (if (reducedMotion) Modifier else Modifier.animateItem())
+                                            .padding(bottom = 16.dp),
                                     viewState = state.viewState,
+                                    fallbackUrl = task.url,
                                     stateIndicator = {
                                         ListItemStateText(
                                             modifier = Modifier.padding(top = 3.dp),
@@ -936,7 +1012,9 @@ fun DownloadPageImplV2(
                                             matchPhase = state.match.phase,
                                         )
                                     },
-                                    statusLine = statusLine(state.downloadState),
+                                    statusLine =
+                                        if (state.downloadState is Error) null
+                                        else statusLine(state.downloadState),
                                     statusText =
                                         taskStatusText(
                                             task = task,
@@ -945,6 +1023,10 @@ fun DownloadPageImplV2(
                                             meteredParked = meteredParked,
                                             suppressTransferLine = liveTelemetry != null,
                                         ),
+                                    onStatusClick =
+                                        if (state.downloadState is Error) {
+                                            { showActionSheet(task) }
+                                        } else null,
                                     progress =
                                         running?.progress?.takeIf { it >= 0f && !converting },
                                     postProcessing = converting,
@@ -966,6 +1048,8 @@ fun DownloadPageImplV2(
                                             matchPhase = state.match.phase,
                                             compact = true,
                                             pauseMotion = isScrolling,
+                                            showErrorRetry =
+                                                shouldShowErrorRetry(state.downloadState),
                                         ) {
                                             onActionPost(task, it)
                                         }
@@ -981,8 +1065,15 @@ fun DownloadPageImplV2(
         // Tabs never mix kinds: All is the single-download inbox, Playlist holds
         // playlists and books, state tabs filter singles. The empty states are the
         // only place a tab points at another one.
-        when {
-            activeFilter == Filter.Playlist && playlists.isEmpty() -> {
+        val emptyState =
+            resolveEmptyState(
+                activeFilter = activeFilter,
+                filteredEmpty = filteredMap.isEmpty(),
+                hasAnySingleTasks = hasAnySingleTasks,
+                hasPlaylists = playlists.isNotEmpty(),
+            )
+        when (emptyState) {
+            EmptyStateKind.PLAYLIST_EMPTY -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
@@ -992,6 +1083,7 @@ fun DownloadPageImplV2(
                             text = stringResource(R.string.no_playlists_yet),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
                         Text(
                             text = stringResource(R.string.no_playlists_hint),
@@ -1000,12 +1092,24 @@ fun DownloadPageImplV2(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
+                        FilledTonalButton(
+                            onClick = downloadCallback,
+                            modifier = Modifier.padding(top = 16.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.paste_playlist_link))
+                        }
                     }
                 }
             }
             // An empty All must not read as "nothing is downloading" while a
             // playlist or book runs under Playlist.
-            activeFilter == Filter.All && filteredMap.isEmpty() && playlists.isNotEmpty() -> {
+            EmptyStateKind.ALL_ONLY_PLAYLISTS -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
@@ -1026,9 +1130,7 @@ fun DownloadPageImplV2(
                     }
                 }
             }
-            activeFilter.showsTaskCards &&
-                filteredMap.isEmpty() &&
-                playlists.isEmpty() -> {
+            EmptyStateKind.FIRST_TIME_EMPTY -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     // The empty state is also the only place a first-time user
                     // can start without the FAB; keep the action under the copy.
@@ -1058,17 +1160,57 @@ fun DownloadPageImplV2(
                     }
                 }
             }
-            // A state tab never lists batch songs, so an empty state tab can
-            // still have visible downloads under Playlist. Say where they are
-            // instead of leaving the screen blank.
-            activeFilter.showsTaskCards && filteredMap.isEmpty() -> {
+            EmptyStateKind.DOWNLOADING_EMPTY -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = stringResource(R.string.no_single_downloads),
+                            text = stringResource(R.string.empty_downloading_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = stringResource(R.string.empty_downloading_hint),
+                            modifier = Modifier.padding(top = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (playlists.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.batches_live_in_playlist),
+                                modifier = Modifier.padding(top = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = downloadCallback,
+                            modifier = Modifier.padding(top = 16.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.paste_link))
+                        }
+                    }
+                }
+            }
+            EmptyStateKind.FINISHED_EMPTY -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.empty_finished_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -1085,6 +1227,31 @@ fun DownloadPageImplV2(
                     }
                 }
             }
+            EmptyStateKind.CANCELED_EMPTY -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.empty_canceled_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (playlists.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.batches_live_in_playlist),
+                                modifier = Modifier.padding(top = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+            null -> Unit
         }
     }
     // A nullable let, not an early return: a task removed while its sheet is
@@ -1181,9 +1348,16 @@ private fun taskStatusText(
             liveNotice != null -> liveNotice
             else -> transferLine
         }
+    val error = state.downloadState as? Error
+    if (error != null) {
+        return when (val display = resolveCardErrorDisplay(error)) {
+            is CardErrorDisplay.Resource -> stringResource(display.resId)
+            is CardErrorDisplay.Text -> display.message
+            null -> null
+        }
+    }
     return (if (converting) stringResource(R.string.post_processing_running) else null)
         ?: (if (meteredParked) stringResource(R.string.download_waiting_wifi) else null)
-        ?: statusText(state.downloadState)
         ?: (state.downloadState as? Completed)?.warning?.takeIf { it.isNotBlank() }
         ?: completedNoteLine(state.downloadState)
         ?: runningSummary
@@ -1199,18 +1373,25 @@ private fun taskFooterContent(
 ): (@Composable () -> Unit)? =
     when {
         state.downloadState is Error -> {
-            {
-                ErrorFooter(
-                    onRetry = { onActionPost(task, UiAction.Resume) },
-                    onRetryWithCookies =
-                        if (hasCookieAction(state.downloadState)) {
-                            { onActionPost(task, UiAction.RetryWithCookies(task.url)) }
-                        } else null,
-                    onShareKeptFile =
-                        keptFile?.let { path ->
-                            { onActionPost(task, UiAction.ShareRetainedFile(path)) }
-                        },
-                )
+            val showRetry = shouldShowErrorRetry(state.downloadState)
+            val showCookies = hasCardCookieAction(state.downloadState)
+            if (!showRetry && !showCookies && keptFile == null) {
+                null
+            } else {
+                {
+                    ErrorFooter(
+                        showRetry = showRetry,
+                        onRetry = { onActionPost(task, UiAction.Resume) },
+                        onRetryWithCookies =
+                            if (showCookies) {
+                                { onActionPost(task, UiAction.RetryWithCookies(task.url)) }
+                            } else null,
+                        onShareKeptFile =
+                            keptFile?.let { path ->
+                                { onActionPost(task, UiAction.ShareRetainedFile(path)) }
+                            },
+                    )
+                }
             }
         }
         // Parked on a metered network: the one-off permit names this task, so
@@ -1309,18 +1490,25 @@ fun FABs(modifier: Modifier = Modifier, downloadCallback: () -> Unit = {}) {
 @Preview
 private fun DownloadQueuePlaceholder(modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier = modifier) {
-        val floatTransition = rememberInfiniteTransition(label = "waveFloat")
-        val floatY by
-            floatTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = -6f,
-                animationSpec =
-                    infiniteRepeatable(
-                        animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                label = "waveFloatY",
-            )
+        val reducedMotion = rememberReducedMotion()
+        val floatY =
+            if (reducedMotion) {
+                0f
+            } else {
+                val floatTransition = rememberInfiniteTransition(label = "waveFloat")
+                floatTransition
+                    .animateFloat(
+                        initialValue = 0f,
+                        targetValue = -6f,
+                        animationSpec =
+                            infiniteRepeatable(
+                                animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                        label = "waveFloatY",
+                    )
+                    .value
+            }
         var revealed by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             delay(180)
@@ -1382,6 +1570,7 @@ private fun DownloadQueuePlaceholder(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SubHeader(
     modifier: Modifier = Modifier,
@@ -1395,6 +1584,10 @@ fun SubHeader(
     onToggleView: () -> Unit,
     /** Removes finished cards, never their files. Null hides the action. */
     onClearFinished: (() -> Unit)? = null,
+    /** Removes canceled/errored cards, never their files. Null hides the action. */
+    onClearCanceled: (() -> Unit)? = null,
+    /** Restarts retryable canceled/errored cards. Null hides the action. */
+    onRetryCanceled: (() -> Unit)? = null,
 ) {
     val text = buildString {
         if (videoCount > 0) {
@@ -1408,39 +1601,83 @@ fun SubHeader(
         }
     }
 
-    Row(
-        modifier = modifier.padding(top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        modifier = modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Text(
+            text = text,
+            modifier =
+                Modifier.padding(start = 8.dp, end = 8.dp).align(Alignment.CenterVertically),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        FlowRow(
+            modifier = Modifier.align(Alignment.CenterVertically),
+            horizontalArrangement = Arrangement.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(text = text, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.width(4.dp))
-        }
+            if (onClearFinished != null) {
+                TextButton(
+                    onClick = onClearFinished,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.clear_finished),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
 
-        Spacer(modifier = Modifier.weight(1f))
+            if (onRetryCanceled != null) {
+                TextButton(
+                    onClick = onRetryCanceled,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.retry_all),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
 
-        if (onClearFinished != null) {
-            TextButton(onClick = onClearFinished, modifier = Modifier) {
-                Text(text = stringResource(R.string.clear_finished))
+            if (onClearCanceled != null) {
+                TextButton(
+                    onClick = onClearCanceled,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.clear_canceled),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            FilledIconButton(
+                onClick = onToggleView,
+                modifier =
+                    Modifier.align(Alignment.CenterVertically)
+                        .clearAndSetSemantics {}
+                        .size(32.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = containerColor),
+            ) {
+                Icon(
+                    imageVector =
+                        if (isGridView) Icons.AutoMirrored.Outlined.List else Icons.Outlined.GridView,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
-
-        FilledIconButton(
-            onClick = onToggleView,
-            modifier = Modifier.clearAndSetSemantics {}.size(32.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = containerColor),
-        ) {
-            Icon(
-                imageVector =
-                    if (isGridView) Icons.AutoMirrored.Outlined.List else Icons.Outlined.GridView,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-
     }
 }
 

@@ -145,6 +145,8 @@ fun VideoCardV2(
     statusText: String? = null,
     isAudio: Boolean = false,
     pauseMotion: Boolean = false,
+    fallbackUrl: String = "",
+    onStatusClick: (() -> Unit)? = null,
     onButtonClick: () -> Unit,
 ) {
     with(viewState) {
@@ -165,6 +167,9 @@ fun VideoCardV2(
             statusText = statusText,
             isAudio = isAudio,
             pauseMotion = pauseMotion,
+            fallbackUrl =
+                fallbackUrl.ifBlank { url.takeUnless { it == "https://www.example.com" }.orEmpty() },
+            onStatusClick = onStatusClick,
             onButtonClick = onButtonClick,
         )
     }
@@ -184,6 +189,8 @@ fun VideoListItem(
     actionButton: (@Composable () -> Unit)? = null,
     isAudio: Boolean = false,
     pauseMotion: Boolean = false,
+    fallbackUrl: String = "",
+    onStatusClick: (() -> Unit)? = null,
     onButtonClick: () -> Unit,
 ) {
     with(viewState) {
@@ -204,6 +211,9 @@ fun VideoListItem(
             actionButton = actionButton,
             isAudio = isAudio,
             pauseMotion = pauseMotion,
+            fallbackUrl =
+                fallbackUrl.ifBlank { url.takeUnless { it == "https://www.example.com" }.orEmpty() },
+            onStatusClick = onStatusClick,
             onButtonClick = onButtonClick,
         )
     }
@@ -227,18 +237,23 @@ fun VideoListItem(
     actionButton: (@Composable () -> Unit)? = null,
     isAudio: Boolean = false,
     pauseMotion: Boolean = false,
+    fallbackUrl: String = "",
+    onStatusClick: (() -> Unit)? = null,
     onButtonClick: () -> Unit,
 ) {
+    val displayTitle =
+        remember(title, uploader, fallbackUrl) { formatDisplayTitle(title, uploader, fallbackUrl) }
+    val resolvedUploader = displayTitle.subtitle.orEmpty()
     val hasThumbnail = hasVisualThumbnail(thumbnailModel)
     val staticProgress = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
     val sizeText = if (!hasThumbnail && fileSizeApprox > 0) fileSizeApprox.toFileSizeText() else null
     val inlineMeta =
-        remember(uploader, duration, sizeText, hasThumbnail) {
+        remember(resolvedUploader, duration, sizeText, hasThumbnail) {
             if (hasThumbnail) {
-                uploader
+                resolvedUploader
             } else {
                 buildList {
-                    uploader.takeIf { it.isNotBlank() }?.let(::add)
+                    resolvedUploader.takeIf { it.isNotBlank() }?.let(::add)
                     sizeText?.let(::add)
                     if (duration > 0) add(duration.toDurationText())
                 }
@@ -291,7 +306,7 @@ fun VideoListItem(
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 TitleText(
                     modifier = Modifier,
-                    title = title,
+                    title = displayTitle.title,
                     uploader = inlineMeta,
                     contentPadding = PaddingValues(),
                 )
@@ -300,9 +315,19 @@ fun VideoListItem(
                 // The same one-line status the card shows: a list row that
                 // only said "Error" hid which error it was.
                 if (statusText != null || statusLine != null) {
+                    val statusModifier =
+                        Modifier.padding(top = 2.dp).let { base ->
+                            if (onStatusClick != null) {
+                                base.clip(MaterialTheme.shapes.extraSmall)
+                                    .clickable(onClick = onStatusClick)
+                                    .padding(vertical = 2.dp)
+                            } else {
+                                base
+                            }
+                        }
                     Text(
                         text = statusText ?: stringResource(statusLine!!),
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = statusModifier,
                         style =
                             MaterialTheme.typography.bodySmall.copy(
                                 fontFeatureSettings = "tnum"
@@ -428,12 +453,17 @@ fun VideoCardV2(
     statusText: String? = null,
     isAudio: Boolean = false,
     pauseMotion: Boolean = false,
+    fallbackUrl: String = "",
+    onStatusClick: (() -> Unit)? = null,
     onButtonClick: () -> Unit,
 ) {
     val containerColor =
         MaterialTheme.colorScheme.run {
             if (LocalDarkTheme.current.isDarkTheme()) surfaceContainer else surfaceContainerLowest
         }
+    val displayTitle =
+        remember(title, uploader, fallbackUrl) { formatDisplayTitle(title, uploader, fallbackUrl) }
+    val resolvedUploader = displayTitle.subtitle.orEmpty()
     val hasThumbnail = hasVisualThumbnail(thumbnailModel)
     val staticProgress = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
     val denseBottom =
@@ -465,8 +495,8 @@ fun VideoCardV2(
                 Row(modifier = Modifier.fillMaxWidth()) {
                     TitleText(
                         modifier = Modifier.weight(1f),
-                        title = title,
-                        uploader = uploader,
+                        title = displayTitle.title,
+                        uploader = resolvedUploader,
                         contentPadding =
                             if (denseBottom)
                                 PaddingValues(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 8.dp)
@@ -488,9 +518,9 @@ fun VideoCardV2(
                 // gray slab with a compact tonal media tile + inline controls.
                 val sizeText = if (fileSizeApprox > 0) fileSizeApprox.toFileSizeText() else null
                 val compactSubtitle =
-                    remember(uploader, sizeText, duration) {
+                    remember(resolvedUploader, sizeText, duration) {
                         buildList {
-                            uploader.takeIf { it.isNotBlank() }?.let(::add)
+                            resolvedUploader.takeIf { it.isNotBlank() }?.let(::add)
                             sizeText?.let(::add)
                             if (duration > 0) add(duration.toDurationText())
                         }
@@ -525,7 +555,7 @@ fun VideoCardV2(
                     Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
                         TitleText(
                             modifier = Modifier,
-                            title = title,
+                            title = displayTitle.title,
                             uploader = compactSubtitle,
                             contentPadding = PaddingValues(),
                         )
@@ -546,14 +576,24 @@ fun VideoCardV2(
                 }
             }
             if (statusText != null || statusLine != null) {
+                val statusModifier =
+                    Modifier.padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = if (footerContent != null) 6.dp else 12.dp,
+                    )
+                        .let { base ->
+                            if (onStatusClick != null) {
+                                base.clip(MaterialTheme.shapes.extraSmall)
+                                    .clickable(onClick = onStatusClick)
+                                    .padding(vertical = 2.dp)
+                            } else {
+                                base
+                            }
+                        }
                 Text(
                     text = statusText ?: stringResource(statusLine!!),
-                    modifier =
-                        Modifier.padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = if (footerContent != null) 6.dp else 12.dp,
-                        ),
+                    modifier = statusModifier,
                     style =
                         MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -974,26 +1014,29 @@ fun ErrorFooter(
     onRetry: () -> Unit,
     onRetryWithCookies: (() -> Unit)? = null,
     onShareKeptFile: (() -> Unit)? = null,
+    showRetry: Boolean = true,
 ) {
     // No verticalScroll here: the card hosts this footer inside a Row, which
     // measures children with unbounded height, and a vertical scroller throws.
     Column(modifier = modifier) {
-        FilledTonalButton(
-            onClick = onRetry,
-            modifier = Modifier,
-            colors =
-                ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.RestartAlt,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(text = stringResource(R.string.retry))
+        if (showRetry) {
+            FilledTonalButton(
+                onClick = onRetry,
+                modifier = Modifier,
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(text = stringResource(R.string.retry))
+            }
         }
         onRetryWithCookies?.let {
             TextButton(onClick = it, modifier = Modifier) {
@@ -1015,14 +1058,17 @@ fun ActionButton(
     matchPhase: MatchPhase = MatchPhase.None,
     compact: Boolean = false,
     pauseMotion: Boolean = false,
+    showErrorRetry: Boolean = true,
     onActionPost: (UiAction) -> Unit,
 ) {
+    if (downloadState is Error && !showErrorRetry) return
     val staticMotion = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
     if (compact) {
         CompactActionButton(
             modifier = modifier,
             downloadState = downloadState,
             matchPhase = matchPhase,
+            showErrorRetry = showErrorRetry,
             onActionPost = onActionPost,
         )
         return
@@ -1072,8 +1118,10 @@ private fun CompactActionButton(
     modifier: Modifier = Modifier,
     downloadState: Task.DownloadState,
     matchPhase: MatchPhase,
+    showErrorRetry: Boolean = true,
     onActionPost: (UiAction) -> Unit,
 ) {
+    if (downloadState is Error && !showErrorRetry) return
     val (icon, description, enabled, action) =
         when (downloadState) {
             is Error ->
