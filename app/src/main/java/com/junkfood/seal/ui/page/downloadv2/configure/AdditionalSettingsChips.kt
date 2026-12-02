@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.junkfood.seal.R
+import com.junkfood.seal.ui.component.SingleChoiceChip
 import com.junkfood.seal.ui.component.VideoFilterChip
 import com.junkfood.seal.ui.page.downloadv2.cookieRowRes
 import com.junkfood.seal.ui.page.settings.format.AudioQuickSettingsDialog
@@ -59,6 +60,19 @@ import com.junkfood.seal.util.VIDEO_QUALITY
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal val LIVE_RECORD_LIMIT_OPTIONS = listOf(0, 1800, 3600, 7200)
+
+internal fun isLiveOrManifestUrl(url: String): Boolean {
+    if (url.isBlank()) return false
+    val lower = url.lowercase()
+    return lower.contains(".m3u8") ||
+        lower.contains(".mpd") ||
+        lower.contains("/live") ||
+        lower.contains("twitch.tv") ||
+        lower.contains("kick.com") ||
+        lower.contains("manifest")
+}
+
 /**
  * Per-download chip strip for the configure sheet. Every toggle here mutates
  * the active sheet session only; global MMKV Settings remain untouched.
@@ -67,6 +81,7 @@ import kotlinx.coroutines.withContext
 internal fun AdditionalSettings(
     modifier: Modifier = Modifier,
     isQuickDownload: Boolean,
+    url: String = "",
     selectedType: DownloadType?,
     preference: DownloadUtil.DownloadPreferences,
     convertAudio: Boolean,
@@ -145,6 +160,44 @@ internal fun AdditionalSettings(
                 onClick = { onSplitByChapterChange(!splitByChapter) },
                 label = stringResource(FormatSelectionPolicy.splitToggleLabel(selectedType)),
             )
+        }
+
+        if (isLiveOrManifestUrl(url) && selectedType != Command) {
+            Text(
+                text = stringResource(R.string.live_record_limit),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 2.dp),
+            )
+            Row(modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                LIVE_RECORD_LIMIT_OPTIONS.forEach { seconds ->
+                    val labelRes =
+                        when (seconds) {
+                            1800 -> R.string.live_record_limit_30m
+                            3600 -> R.string.live_record_limit_1h
+                            7200 -> R.string.live_record_limit_2h
+                            else -> R.string.live_record_limit_off
+                        }
+                    SingleChoiceChip(
+                        selected = liveRecordLimitSeconds == seconds,
+                        onClick = {
+                            onPreferencesChange(preference.copy(liveRecordLimitSeconds = seconds))
+                        },
+                        label = stringResource(labelRes),
+                    )
+                }
+            }
+            Row(modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                VideoFilterChip(
+                    selected = keepAllAudioTracks,
+                    onClick = {
+                        onPreferencesChange(
+                            preference.copy(keepAllAudioTracks = !keepAllAudioTracks)
+                        )
+                    },
+                    label = stringResource(R.string.keep_all_audio_tracks),
+                )
+            }
         }
 
         cookieStatus?.let { status ->

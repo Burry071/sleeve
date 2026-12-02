@@ -16,6 +16,12 @@ import com.junkfood.seal.download.Task.DownloadState.Running
 import com.junkfood.seal.download.Task.RestartableAction.Download
 import com.junkfood.seal.download.Task.RestartableAction.FetchInfo
 import com.junkfood.seal.download.Task.TypeInfo
+import com.junkfood.seal.download.engine.DRM_UNSUPPORTED_MESSAGE
+import com.junkfood.seal.download.engine.DirectMedia
+import com.junkfood.seal.download.engine.DrmProtectedStreamException
+import com.junkfood.seal.download.engine.PreferredEngine
+import com.junkfood.seal.download.engine.StreamClassifier
+import com.junkfood.seal.download.engine.routeForClassification
 import com.junkfood.seal.util.AudioVerify
 import com.junkfood.seal.util.DownloadErrorMessages
 import com.junkfood.seal.util.DownloadUtil
@@ -207,67 +213,50 @@ internal class TaskWorker(
             }
             return
         }
+        if (
+            task.type is TypeInfo.URL &&
+                !task.preferences.downloadPlaylist &&
+                !task.preferences.proxy &&
+                !task.preferences.forceIpv4 &&
+                !task.preferences.cookies &&
+                StreamClassifier.shouldPreflightUrl(task.url)
+        ) {
+            preflightAndPrepare(task)
+            return
+        }
         fetchInfo(task)
     }
 
-    fun fetchInfo(task: Task) {
-        if (store.downloadStateOf(task) != Idle) return
-        val taskInfo = task.type
-        val playlistIndex = if (taskInfo is TypeInfo.Playlist) taskInfo.index else null
+    private fun preflightAndPrepare(task: Task) {
         val job =
             scope.launch(Dispatchers.IO, CoroutineStart.LAZY) {
                 val runJob = coroutineContext[Job]
                 val isThisAttempt = { state: DownloadState ->
                     state is FetchingInfo && state.job === runJob
                 }
-                App.enginesReady.await()
-                DownloadUtil.fetchVideoInfoFromUrl(
-                        url = task.url,
-                        playlistIndex = playlistIndex,
-                        preferences = task.preferences,
-                        taskKey = task.id,
+                val classification = StreamClassifier.classify(task.url)
+                if (!isThisAttempt(store.downloadStateOf(task))) return@launch
+                if (classification.blockedBySsrf) {
+                    val throwable = IllegalArgumentException("Blocked unsafe direct URL")
+                    val friendly = DownloadErrorMessages.asFriendly(throwable)
+                    store.applyTransition(
+                        task,
+                        Error(
+                            throwable = friendly,
+                            action = FetchInfo,
+                            message = errorText(appContext, throwable, friendly),
+                            reason = DownloadErrorMessages.errorReasonOf(friendly),
+                        ),
+                        isThisAttempt,
                     )
-                    // Ahead of onSuccess on purpose: a throw inside onSuccess
-                    // escapes the chain without reaching the chained onFailure.
-                    .mapCatching { info ->
-                        PlaylistPin.verify(store.stateOf(task).expectedVideoId, info.id)
-                        info
-                    }
-                    .onSuccess { fetchedInfo ->
-                        store.setVideoInfo(task, fetchedInfo)
-                        store.setViewState(task, Task.ViewState.fromVideoInfo(fetchedInfo))
-                        val refusal = liveRefusal(appContext, fetchedInfo.liveStatus)
-                        if (refusal != null) {
-                            store.applyTransition(task, refusal, isThisAttempt)
-                        } else {
-                            setLiveNotice(appContext, store, task, fetchedInfo.liveStatus)
-                            // A cancel can land while extraction is finishing; the
-                            // cancel wins and the late result is dropped.
-                            store.applyTransition(task, ReadyWithInfo, isThisAttempt)
-                        }
-                    }
-                    .onFailure { throwable ->
-                        if (throwable is YoutubeDL.CanceledException) {
-                            return@onFailure
-                        }
-                        if (task.preferences.galleryDirect) {
-                            // gallery-dl/sniffed item: skip extraction, feed the
-                            // raw media URL to the engine handoff pipeline.
-                            val synth =
-                                DownloadUtil.buildDirectVideoInfo(
-                                    url = task.url,
-                                    title = task.preferences.newTitle,
-                                )
-                            if (synth != null) {
-                                store.setVideoInfo(task, synth)
-                                store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
-                                // Same rule as prepare(): the ReadyWithInfo
-                                // write is the trigger — doYourWork starts the
-                                // download exactly once.
-                                store.applyTransition(task, ReadyWithInfo, isThisAttempt)
-                                return@onFailure
-                            }
-                        }
+                    return@launch
+                }
+                when (routeForClassification(classification)) {
+                    PreferredEngine.REJECT_DRM -> {
+                        val throwable =
+                            DrmProtectedStreamException(
+                                classification.drmMessage ?: DRM_UNSUPPORTED_MESSAGE,
+                            )
                         val friendly = DownloadErrorMessages.asFriendly(throwable)
                         store.applyTransition(
                             task,
@@ -280,10 +269,131 @@ internal class TaskWorker(
                             isThisAttempt,
                         )
                     }
+                    PreferredEngine.NM3U8,
+                    PreferredEngine.GHOST -> {
+                        if (
+                            task.preferences.extractAudio &&
+                                !classification.contentType.startsWith("image/", ignoreCase = true)
+                        ) {
+                            runFetchInfo(task, runJob)
+                            return@launch
+                        }
+                        val synth =
+                            runCatching {
+                                DirectMedia.buildVideoInfoFromClassification(
+                                    classification = classification,
+                                    title = task.preferences.newTitle,
+                                )
+                            }.getOrElse { throwable ->
+                                val friendly = DownloadErrorMessages.asFriendly(throwable)
+                                store.applyTransition(
+                                    task,
+                                    Error(
+                                        throwable = friendly,
+                                        action = FetchInfo,
+                                        message = errorText(appContext, throwable, friendly),
+                                        reason = DownloadErrorMessages.errorReasonOf(friendly),
+                                    ),
+                                    isThisAttempt,
+                                )
+                                return@launch
+                            }
+                        if (synth != null) {
+                            store.setVideoInfo(task, synth)
+                            store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
+                            setLiveNotice(appContext, store, task, synth.liveStatus)
+                            store.applyTransition(task, ReadyWithInfo, isThisAttempt)
+                        } else {
+                            runFetchInfo(task, runJob)
+                        }
+                    }
+                    PreferredEngine.YTDLP -> {
+                        runFetchInfo(task, runJob)
+                    }
+                }
             }
         if (store.applyTransition(task, FetchingInfo(job = job, taskId = task.id)) { it == Idle }) {
             job.start()
         }
+    }
+
+    fun fetchInfo(task: Task) {
+        if (store.downloadStateOf(task) != Idle) return
+        val job =
+            scope.launch(Dispatchers.IO, CoroutineStart.LAZY) {
+                runFetchInfo(task, coroutineContext[Job])
+            }
+        if (store.applyTransition(task, FetchingInfo(job = job, taskId = task.id)) { it == Idle }) {
+            job.start()
+        }
+    }
+
+    private suspend fun runFetchInfo(task: Task, runJob: Job?) {
+        val taskInfo = task.type
+        val playlistIndex = if (taskInfo is TypeInfo.Playlist) taskInfo.index else null
+        val isThisAttempt = { state: DownloadState ->
+            state is FetchingInfo && state.job === runJob
+        }
+        App.enginesReady.await()
+        DownloadUtil.fetchVideoInfoFromUrl(
+                url = task.url,
+                playlistIndex = playlistIndex,
+                preferences = task.preferences,
+                taskKey = task.id,
+            )
+            // Ahead of onSuccess on purpose: a throw inside onSuccess
+            // escapes the chain without reaching the chained onFailure.
+            .mapCatching { info ->
+                PlaylistPin.verify(store.stateOf(task).expectedVideoId, info.id)
+                info
+            }
+            .onSuccess { fetchedInfo ->
+                store.setVideoInfo(task, fetchedInfo)
+                store.setViewState(task, Task.ViewState.fromVideoInfo(fetchedInfo))
+                val refusal = liveRefusal(appContext, fetchedInfo.liveStatus)
+                if (refusal != null) {
+                    store.applyTransition(task, refusal, isThisAttempt)
+                } else {
+                    setLiveNotice(appContext, store, task, fetchedInfo.liveStatus)
+                    // A cancel can land while extraction is finishing; the
+                    // cancel wins and the late result is dropped.
+                    store.applyTransition(task, ReadyWithInfo, isThisAttempt)
+                }
+            }
+            .onFailure { throwable ->
+                if (throwable is YoutubeDL.CanceledException) {
+                    return@onFailure
+                }
+                if (task.preferences.galleryDirect) {
+                    // gallery-dl/sniffed item: skip extraction, feed the
+                    // raw media URL to the engine handoff pipeline.
+                    val synth =
+                        DownloadUtil.buildDirectVideoInfo(
+                            url = task.url,
+                            title = task.preferences.newTitle,
+                        )
+                    if (synth != null) {
+                        store.setVideoInfo(task, synth)
+                        store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
+                        // Same rule as prepare(): the ReadyWithInfo
+                        // write is the trigger — doYourWork starts the
+                        // download exactly once.
+                        store.applyTransition(task, ReadyWithInfo, isThisAttempt)
+                        return@onFailure
+                    }
+                }
+                val friendly = DownloadErrorMessages.asFriendly(throwable)
+                store.applyTransition(
+                    task,
+                    Error(
+                        throwable = friendly,
+                        action = FetchInfo,
+                        message = errorText(appContext, throwable, friendly),
+                        reason = DownloadErrorMessages.errorReasonOf(friendly),
+                    ),
+                    isThisAttempt,
+                )
+            }
     }
 
     /**

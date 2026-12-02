@@ -184,8 +184,9 @@ private fun DownloadDialogContent(
             is Configure -> {
                 check(targetState.urlList.isNotEmpty())
                 if (targetState.urlList.size == 1) {
+                    val singleUrl = targetState.urlList.first()
                     ConfigurePage(
-                        url = targetState.urlList.first(),
+                        url = singleUrl,
                         config = config,
                         preferences = preferences,
                         configureSession = configureSession,
@@ -198,6 +199,7 @@ private fun DownloadDialogContent(
                             AdditionalSettings(
                                 modifier = Modifier.padding(horizontal = 16.dp),
                                 isQuickDownload = false,
+                                url = singleUrl,
                                 preference = session.preferences,
                                 selectedType = selectedType,
                                 convertAudio = session.convertAudio,

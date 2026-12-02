@@ -773,6 +773,24 @@ data class ConfigureSessionState(
                     } else {
                         newBasePreferences.audioConvertFormat
                     },
+                liveRecordLimitSeconds =
+                    if (
+                        sessionPreferences.liveRecordLimitSeconds !=
+                            basePreferences.liveRecordLimitSeconds
+                    ) {
+                        sessionPreferences.liveRecordLimitSeconds
+                    } else {
+                        newBasePreferences.liveRecordLimitSeconds
+                    },
+                keepAllAudioTracks =
+                    if (
+                        sessionPreferences.keepAllAudioTracks !=
+                            basePreferences.keepAllAudioTracks
+                    ) {
+                        sessionPreferences.keepAllAudioTracks
+                    } else {
+                        newBasePreferences.keepAllAudioTracks
+                    },
             )
         return copy(
             basePreferences = newBasePreferences,

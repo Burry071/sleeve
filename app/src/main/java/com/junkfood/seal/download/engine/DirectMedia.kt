@@ -88,13 +88,16 @@ internal object DirectMedia {
         title: String,
         contentLength: Long? = null,
         isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        fallbackExt: String? = null,
     ): VideoInfo? {
         if (!isAllowedInitialUrl(url)) return null
         val resolvedLength = contentLength ?: fetchContentLength(url, isAllowedInitialUrl)
         if (resolvedLength == BLOCKED_REDIRECT_LENGTH) return null
         val cleanUrl = url.substringBefore('#').substringBefore('?').substringBefore('？')
         val path = cleanUrl.substringBefore('?').substringAfterLast('/')
-        val ext = path.substringAfterLast('.', "").lowercase().takeIf { it.length in 1..5 }
+        val ext =
+            path.substringAfterLast('.', "").lowercase().takeIf { it.length in 1..5 }
+                ?: fallbackExt?.lowercase()?.takeIf { it.length in 1..5 }
         // Format.isAudioOnly() treats a null vcodec as audio-only, which would
         // file every direct image/video under the audio dir; classify by the
         // file extension instead.
@@ -130,5 +133,100 @@ internal object DirectMedia {
             // size is never invented.
             fileSizeApprox = if (resolvedLength > 0) resolvedLength.toDouble() else .0,
         )
+    }
+
+    /**
+     * Synthesizes a [VideoInfo] from a pre-flight [StreamClassification] so
+     * HLS/DASH manifests hand off to N_m3u8DL-RE and direct progressive media
+     * hands off to Ghost without running yt-dlp extraction first.
+     *
+     * @throws DrmProtectedStreamException when the stream is DRM-protected.
+     */
+    fun buildVideoInfoFromClassification(
+        classification: StreamClassification,
+        title: String,
+    ): VideoInfo? {
+        if (classification.blockedBySsrf) return null
+        return when (classification.kind) {
+            StreamKind.DRM_PROTECTED ->
+                throw DrmProtectedStreamException(
+                    classification.drmMessage ?: DRM_UNSUPPORTED_MESSAGE,
+                )
+            StreamKind.HLS_MANIFEST,
+            StreamKind.DASH_MANIFEST -> {
+                if (!isSafeRemoteUrl(classification.finalUrl)) return null
+                val manifestExt =
+                    if (classification.kind == StreamKind.HLS_MANIFEST) "m3u8" else "mpd"
+                val cleanUrl =
+                    classification.finalUrl
+                        .substringBefore('#')
+                        .substringBefore('?')
+                        .substringBefore('？')
+                val pathSegment = cleanUrl.substringAfterLast('/')
+                val strippedPath =
+                    pathSegment.substringBeforeLast('.', pathSegment).ifBlank { pathSegment }
+                val baseName =
+                    title.ifBlank { strippedPath }.ifBlank { cleanUrl }.let { sanitizeSegment(it) }
+                val manifestFormat =
+                    Format(
+                        formatId = "manifest",
+                        ext = manifestExt,
+                        url = classification.finalUrl,
+                        vcodec = "h264",
+                        acodec = "aac",
+                    )
+                VideoInfo(
+                    id = Integer.toHexString(classification.finalUrl.hashCode()),
+                    title = baseName,
+                    webpageUrl = classification.finalUrl,
+                    originalUrl = classification.finalUrl,
+                    extractor = "sleeve-manifest",
+                    extractorKey = "SleeveManifest",
+                    ext = manifestExt,
+                    filename = baseName,
+                    formats = listOf(manifestFormat),
+                    requestedFormats = listOf(manifestFormat),
+                    liveStatus = if (classification.isLive) "is_live" else null,
+                )
+            }
+            StreamKind.DIRECT_PROGRESSIVE ->
+                buildDirectVideoInfo(
+                    url = classification.finalUrl,
+                    title = title,
+                    contentLength = classification.contentLength,
+                    isAllowedInitialUrl = ::isSafeRemoteUrl,
+                    fallbackExt = inferExtFromContentType(classification.contentType),
+                )
+            StreamKind.FALLBACK_YTDLP -> null
+        }
+    }
+
+    private fun inferExtFromContentType(contentType: String): String? {
+        val mime = contentType.substringBefore(';').trim().lowercase()
+        return when (mime) {
+            "video/mp4" -> "mp4"
+            "video/webm" -> "webm"
+            "video/x-matroska" -> "mkv"
+            "video/quicktime" -> "mov"
+            "video/mp2t" -> "ts"
+            "video/x-flv" -> "flv"
+            "video/3gpp" -> "3gp"
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            "audio/mp4", "audio/x-m4a" -> "m4a"
+            "audio/aac" -> "aac"
+            "audio/ogg" -> "ogg"
+            "audio/opus" -> "opus"
+            "audio/flac", "audio/x-flac" -> "flac"
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/webm" -> "weba"
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/avif" -> "avif"
+            "image/heic" -> "heic"
+            "image/heif" -> "heif"
+            else -> null
+        }
     }
 }
