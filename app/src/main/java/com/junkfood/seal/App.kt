@@ -27,6 +27,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.download.DownloaderV2Impl
+import com.junkfood.seal.download.engine.Nm3u8TransferEngine
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.junkfood.seal.ui.page.settings.directory.Directory
 import com.junkfood.seal.ui.page.settings.network.CookiesViewModel
@@ -124,6 +125,7 @@ class App : Application(), ImageLoaderFactory {
 
         applicationScope.launch((Dispatchers.IO)) {
             FileUtil.purgeStagedShareFiles()
+            Nm3u8TransferEngine.sweepStaleWorkDirs(cacheDir)
             try {
                 YoutubeDL.init(this@App)
                 FFmpeg.init(this@App)

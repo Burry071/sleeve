@@ -11,6 +11,7 @@ import com.junkfood.seal.ghostengine.GhostEngine
 import com.junkfood.seal.ghostengine.GhostEngine.TaskState
 import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.FileUtil.getSdcardTempDir
+import com.junkfood.seal.util.Format
 import com.junkfood.seal.util.RedditResolver
 import com.junkfood.seal.util.sanitizeSegment
 import com.yausername.youtubedl_android.YoutubeDLException
@@ -66,6 +67,19 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 videoClips.isNotEmpty() ||
                 splitByChapter)
         }
+
+    /**
+     * True when [format] represents a segmented HLS/DASH manifest (by synthetic
+     * extractor key, manifest extension, or URL hint) that Ghost must decline
+     * so N_m3u8DL-RE or yt-dlp handles segment assembly instead of downloading
+     * the raw playlist text.
+     */
+    internal fun isManifestCandidate(format: Format, extractorKey: String? = null): Boolean {
+        if (extractorKey.equals("SleeveManifest", ignoreCase = true)) return true
+        if (format.ext?.lowercase() in setOf("m3u8", "mpd")) return true
+        val lower = format.url.orEmpty().lowercase()
+        return listOf("m3u8", "mpd", "manifest", "hls", "dash").any { it in lower }
+    }
 
     /** @return null when this download was NOT handled (caller falls back). */
     override suspend fun transfer(job: TransferJob): Result<List<String>>? {
@@ -129,8 +143,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
                     Log.d(TRANSFER_TAG, "Ghost handoff skipped: unsafe url")
                     return null
                 }
-                val lower = url.lowercase()
-                if (listOf("m3u8", "mpd", "manifest", "hls", "dash").any { it in lower }) {
+                if (isManifestCandidate(candidate, videoInfo.extractorKey)) {
                     Log.d(TRANSFER_TAG, "Ghost handoff skipped: segmented manifest url")
                     return null
                 }

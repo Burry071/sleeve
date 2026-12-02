@@ -47,3 +47,26 @@ internal fun parseByteSize(raw: String): Long? {
         }
     return (amount * multiplier).toLong()
 }
+
+internal enum class PreferredEngine {
+    GHOST,
+    NM3U8,
+    YTDLP,
+    REJECT_DRM,
+}
+
+/**
+ * Selects the transfer engine from a pre-flight [StreamClassification].
+ * DRM-protected streams fail fast, HLS/DASH manifests route to N_m3u8DL-RE,
+ * range-capable progressive media routes to Ghost, and everything else falls
+ * back to yt-dlp.
+ */
+internal fun routeForClassification(classification: StreamClassification): PreferredEngine =
+    when (classification.kind) {
+        StreamKind.DRM_PROTECTED -> PreferredEngine.REJECT_DRM
+        StreamKind.HLS_MANIFEST,
+        StreamKind.DASH_MANIFEST -> PreferredEngine.NM3U8
+        StreamKind.DIRECT_PROGRESSIVE ->
+            if (classification.acceptRanges) PreferredEngine.GHOST else PreferredEngine.YTDLP
+        StreamKind.FALLBACK_YTDLP -> PreferredEngine.YTDLP
+    }

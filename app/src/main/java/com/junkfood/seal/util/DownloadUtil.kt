@@ -240,6 +240,12 @@ object DownloadUtil {
         // Chaptered audio becomes one .m4b beside the audio switch. Defaulted
         // so backups written before this field still decode.
         val exportM4b: Boolean = false,
+        // Timed DVR cap in seconds for live streams via N_m3u8DL-RE (0 = off).
+        // Defaulted so backups written before this field still decode.
+        val liveRecordLimitSeconds: Int = 0,
+        // Keep all audio tracks when N_m3u8DL-RE downloads a multi-track manifest.
+        // Defaulted so backups written before this field still decode.
+        val keepAllAudioTracks: Boolean = false,
     ) {
         companion object {
             val EMPTY: DownloadPreferences = DownloadPreferencesFactory.EMPTY

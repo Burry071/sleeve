@@ -1,5 +1,8 @@
 package com.junkfood.seal.download.engine
 
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.junkfood.seal.App
 import com.junkfood.seal.App.Companion.audioDownloadDir
@@ -9,8 +12,11 @@ import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.RedditResolver
 import com.junkfood.seal.util.sanitizeSegment
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * HLS/DASH handoff to the bundled N_m3u8DL-RE (Ghost-Downloader's binary,
@@ -19,12 +25,141 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal object Nm3u8TransferEngine : TransferEngine {
 
+    internal const val MIN_FREE_DISK_BYTES = 500L * 1024L * 1024L
+    private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024L * 1024L * 1024L
+    private const val DISK_CHECK_INTERVAL_MS = 5_000L
+
     /** Live N_m3u8DL-RE processes by task id, so cancel can kill them. */
     private val processes = ConcurrentHashMap<String, Process>()
 
     /** @return true when a running N_m3u8DL-RE process was terminated. */
     fun cancel(taskId: String): Boolean =
         (processes.remove(taskId)?.also { it.destroy() }) != null
+
+    /** RAM-aware thread budget for N_m3u8DL-RE segment workers. */
+    internal fun nm3u8ThreadsForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
+        if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+            4
+        } else {
+            8
+        }
+
+    private fun resolveThreadCount(appContext: Context): Int {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return 8
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        return nm3u8ThreadsForRam(memInfo.totalMem, am.isLowRamDevice)
+    }
+
+    /** Stream selection flags: keep all audio tracks or let N_m3u8DL-RE auto-select. */
+    internal fun selectNm3u8TrackArgs(keepAllAudioTracks: Boolean): List<String> =
+        if (keepAllAudioTracks) {
+            listOf("-sv", "best", "-sa", "all")
+        } else {
+            listOf("--auto-select")
+        }
+
+    /**
+     * Picks the output container for N_m3u8DL-RE muxing: `.mkv` when requested or
+     * when codecs (VP9/AV1/Opus) do not safely copy into `.mp4`; otherwise `.mp4`
+     * so Android Gallery playback stays intact with stream-copy (`-c copy`).
+     */
+    internal fun chooseNm3u8Container(
+        vcodec: String?,
+        acodec: String?,
+        mergeOutputMkv: Boolean,
+    ): String {
+        if (mergeOutputMkv) return "mkv"
+        val lowerVideo = vcodec?.lowercase().orEmpty()
+        val lowerAudio = acodec?.lowercase().orEmpty()
+        val mkvVideo =
+            lowerVideo.contains("vp9") ||
+                lowerVideo.contains("vp09") ||
+                lowerVideo.contains("av01") ||
+                lowerVideo.contains("av1")
+        val mkvAudio = lowerAudio.contains("opus")
+        return if (mkvVideo || mkvAudio) "mkv" else "mp4"
+    }
+
+    /** Formats a positive DVR recording duration in seconds as `HH:mm:ss`. */
+    internal fun formatLiveRecordLimit(seconds: Int): String? {
+        if (seconds <= 0) return null
+        val h = seconds / 3600
+        val m = (seconds % 3600) / 60
+        val s = seconds % 60
+        return "%02d:%02d:%02d".format(Locale.US, h, m, s)
+    }
+
+    /** Builds timed live-recording (DVR) CLI flags when a limit is configured. */
+    internal fun buildLiveDvrArgs(liveRecordLimitSeconds: Int): List<String> {
+        val formatted = formatLiveRecordLimit(liveRecordLimitSeconds) ?: return emptyList()
+        return listOf("--live-record-limit", formatted, "--live-real-time-merge")
+    }
+
+    /** Checks whether usable storage meets the minimum headroom floor. */
+    internal fun hasSufficientDiskSpace(
+        usableBytes: Long,
+        minBytes: Long = MIN_FREE_DISK_BYTES,
+    ): Boolean = usableBytes >= minBytes
+
+    /**
+     * Picks the destination filename when salvaging a partial live recording so an
+     * unmuxed stream (such as `.ts`) keeps its real extension instead of being
+     * mislabeled as [defaultContainer].
+     */
+    internal fun salvageTargetFileName(
+        baseName: String,
+        producedExtension: String,
+        defaultContainer: String,
+    ): String {
+        val ext =
+            producedExtension.trim().trimStart('.').lowercase().ifBlank {
+                defaultContainer.trim().trimStart('.').lowercase().ifBlank { "mp4" }
+            }
+        return "$baseName.$ext"
+    }
+
+    /**
+     * Removes orphaned `nm3re_*` scratch directories under [cacheDir] older than
+     * [maxAgeMs], safely constrained inside [cacheDir].
+     */
+    internal fun sweepStaleWorkDirs(
+        cacheDir: File,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = 24L * 60 * 60 * 1000L,
+    ): Int =
+        runCatching {
+            if (!cacheDir.isDirectory) return 0
+            val base =
+                cacheDir.canonicalPath.let {
+                    if (it.endsWith(File.separator)) it else it + File.separator
+                }
+            val children = cacheDir.listFiles() ?: return 0
+            var deleted = 0
+            for (child in children) {
+                if (!child.isDirectory) continue
+                if (!child.name.startsWith("nm3re_")) continue
+                val canonical = runCatching { child.canonicalPath }.getOrNull() ?: continue
+                if (!canonical.startsWith(base)) continue
+                if (nowMs - child.lastModified() < maxAgeMs) continue
+                if (runCatching { child.deleteRecursively() }.getOrDefault(false)) {
+                    deleted++
+                }
+            }
+            deleted
+        }.getOrDefault(0)
+
+    private fun usableSpaceFor(dir: File): Long {
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        var cur: File? = dir
+        while (cur != null && !cur.exists()) {
+            cur = cur.parentFile
+        }
+        return cur?.usableSpace ?: 0L
+    }
 
     /**
      * Derives an isolated scratch directory under [cacheDir] by SHA-256 hashing
@@ -153,7 +288,9 @@ internal object Nm3u8TransferEngine : TransferEngine {
                         .filter { !it.url.isNullOrBlank() }
                         .filter {
                             val lower = it.url!!.lowercase()
-                            listOf("m3u8", "mpd", "manifest").any { k -> k in lower }
+                            val ext = it.ext?.lowercase()
+                            ext in setOf("m3u8", "mpd") ||
+                                listOf("m3u8", "mpd", "manifest").any { k -> k in lower }
                         }
                 val pick =
                     if (formatIdString.isNotEmpty())
@@ -161,11 +298,11 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     else
                         manifestish.maxByOrNull { it.tbr ?: it.fileSizeApprox ?: 0.0 }
                 if (pick == null) return null
-                // N_m3u8DL-RE writes one stream and cannot mux: a silent video
-                // strand would land without audio, and an .mkv remux is
-                // unreachable.
-                if (!singleFormatHandOffAllowed(pick, job.settings.mergeOutputMkv)) {
-                    Log.d(TRANSFER_TAG, "N_m3u8DL-RE skipped: silent video or mkv remux")
+                // N_m3u8DL-RE can mux to MKV via ffmpeg and select all audio tracks
+                // from a multi-track manifest; reject silent video strands unless
+                // multi-track audio selection is requested.
+                if (pick.isVideoOnly() && !keepAllAudioTracks) {
+                    Log.d(TRANSFER_TAG, "N_m3u8DL-RE skipped: silent video strand")
                     return null
                 }
                 (pick.url ?: return null) to pick
@@ -175,10 +312,18 @@ internal object Nm3u8TransferEngine : TransferEngine {
             return null
         }
 
-        val baseName =
+        val rawBaseName =
             preferences.newTitle.ifEmpty { videoInfo.filename ?: videoInfo.title }
                 .ifBlank { "download" }
                 .let { sanitizeSegment(it) }
+        val baseName =
+            when {
+                rawBaseName.endsWith(".m3u8", ignoreCase = true) ->
+                    rawBaseName.dropLast(5).ifBlank { "download" }
+                rawBaseName.endsWith(".mpd", ignoreCase = true) ->
+                    rawBaseName.dropLast(4).ifBlank { "download" }
+                else -> rawBaseName
+            }
         val downloadDir =
             when {
                 preferences.privateDirectory -> App.privateDownloadDir
@@ -188,6 +333,12 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     audioDownloadDir
                 else -> videoDownloadDir
             }
+        val container =
+            chooseNm3u8Container(
+                vcodec = manifestFormat.vcodec,
+                acodec = manifestFormat.acodec,
+                mergeOutputMkv = job.settings.mergeOutputMkv || preferences.mergeToMkv,
+            )
         // The copy below overwrites, but Scoped Storage refuses a replace that
         // crosses app ownership (a file left by another install): copyTo then
         // throws EPERM and the lane falls back to yt-dlp for nothing. Land
@@ -195,14 +346,26 @@ internal object Nm3u8TransferEngine : TransferEngine {
         val fileName =
             uniqueFileName(
                 downloadDir,
-                "$baseName.mp4", // N_m3u8DL-RE muxes to mp4 when ffmpeg is present
+                "$baseName.$container", // N_m3u8DL-RE muxes to container when ffmpeg is present
             )
 
-        val target = File(downloadDir, fileName)
+        val downloadDirFile = File(downloadDir)
+        if (
+            !hasSufficientDiskSpace(usableSpaceFor(downloadDirFile)) ||
+                !hasSufficientDiskSpace(usableSpaceFor(App.context.cacheDir))
+        ) {
+            Log.w(TRANSFER_TAG, "N_m3u8DL-RE aborted: insufficient free storage")
+            return Result.failure(
+                IOException("Not enough free storage (at least 500 MB required)")
+            )
+        }
+
+        var finalTarget = File(downloadDir, fileName)
         val workDir = workDirForTask(App.context.cacheDir, taskId).apply { mkdirs() }
         var process: Process? = null
         var nreStartedAtMs = System.currentTimeMillis()
         try {
+            val threadCount = resolveThreadCount(App.context)
             val args =
                 mutableListOf(
                     bin.absolutePath,
@@ -210,7 +373,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     "--save-dir=${workDir.absolutePath}",
                     "--save-name=media",
                     "--tmp-dir=${File(workDir, "tmp").apply { mkdirs() }.absolutePath}",
-                    "--thread-count=8",
+                    "--thread-count=$threadCount",
                     "--download-retry-count=3",
                     "--http-request-timeout=30",
                     "--concurrent-download=true",
@@ -220,10 +383,13 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     "--no-ansi-color=true",
                     "--disable-update-check=true",
                     "--use-system-proxy=false",
-                    "--auto-selection",
                 )
+            args.addAll(selectNm3u8TrackArgs(preferences.keepAllAudioTracks))
+            args.addAll(buildLiveDvrArgs(preferences.liveRecordLimitSeconds))
             nativeBinary("libffmpeg.so")?.let {
                 args.add("--ffmpeg-binary-path=${it.absolutePath}")
+                args.add("-M")
+                args.add("format=$container")
             }
             val pageReferer =
                 listOfNotNull(videoInfo.webpageUrl, videoInfo.originalUrl)
@@ -275,37 +441,117 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 )
             )
 
-            // Stream-copy done; the produced file is the largest under workDir.
-            val produced =
-                process.inputStream.bufferedReader().useLines { lines ->
-                    lines.forEach { line ->
-                        val percent = Regex("\\[(\\d{1,3}(?:\\.\\d+)?)%").find(line)
-                        if (percent != null) {
-                            val pct = percent.groupValues[1].toFloatOrNull() ?: 0f
-                            GhostEngine.publishProgress(parseNm3u8LineProgress(taskId, line, pct))
-                            job.progressCallback?.invoke(
-                                pct,
-                                0,
-                                "N_m3u8DL-RE: ${line.takeLast(80)}",
-                            )
+            val isLiveRecording =
+                preferences.liveRecordLimitSeconds > 0 || videoInfo.liveStatus == "is_live"
+            var lastDiskCheckMs = System.currentTimeMillis()
+            var abortedLowDisk = false
+
+            process.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    val percent = Regex("\\[(\\d{1,3}(?:\\.\\d+)?)%").find(line)
+                    if (percent != null) {
+                        val pct = percent.groupValues[1].toFloatOrNull() ?: 0f
+                        GhostEngine.publishProgress(parseNm3u8LineProgress(taskId, line, pct))
+                        job.progressCallback?.invoke(
+                            pct,
+                            0,
+                            "N_m3u8DL-RE: ${line.takeLast(80)}",
+                        )
+                    }
+                    if (isLiveRecording) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastDiskCheckMs >= DISK_CHECK_INTERVAL_MS) {
+                            lastDiskCheckMs = now
+                            if (
+                                !hasSufficientDiskSpace(usableSpaceFor(downloadDirFile)) ||
+                                    !hasSufficientDiskSpace(usableSpaceFor(App.context.cacheDir))
+                            ) {
+                                abortedLowDisk = true
+                                Log.w(
+                                    TRANSFER_TAG,
+                                    "N_m3u8DL-RE live recording stopping: free storage below 500 MB",
+                                )
+                                process.destroy()
+                                break
+                            }
                         }
                     }
-                    workDir
-                        .walkTopDown()
-                        .filter { it.isFile && !it.relativeTo(workDir).path.startsWith("tmp") }
-                        .maxByOrNull { it.length() }
                 }
-            val code = runCatching { process.waitFor() }.getOrDefault(-1)
-            if (code != 0 || produced == null || produced.length() == 0L) {
-                Log.w(TRANSFER_TAG, "N_m3u8DL-RE failed (exit $code), falling back to yt-dlp")
-                return null
             }
+            val code =
+                if (abortedLowDisk) {
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            if (!process.waitFor(3, TimeUnit.SECONDS)) {
+                                process.destroyForcibly()
+                            }
+                            process.exitValue()
+                        } else {
+                            process.waitFor()
+                        }
+                    }.getOrDefault(-1)
+                } else {
+                    runCatching { process.waitFor() }.getOrDefault(-1)
+                }
+            // Stream-copy done; the produced file is the largest under workDir.
+            val produced =
+                workDir
+                    .walkTopDown()
+                    .filter { it.isFile && !it.relativeTo(workDir).path.startsWith("tmp") }
+                    .maxByOrNull { it.length() }
 
-            if (!copyAtomically(produced, target)) {
-                Log.w(TRANSFER_TAG, "N_m3u8DL-RE atomic copy failed, falling back to yt-dlp")
-                return null
+            if (abortedLowDisk) {
+                val salvageTarget =
+                    produced?.let {
+                        val salvageName =
+                            uniqueFileName(
+                                downloadDir,
+                                salvageTargetFileName(
+                                    baseName = baseName,
+                                    producedExtension = it.extension,
+                                    defaultContainer = container,
+                                ),
+                            )
+                        File(downloadDir, salvageName)
+                    }
+                if (
+                    produced != null &&
+                        produced.length() > 0L &&
+                        salvageTarget != null &&
+                        copyAtomically(produced, salvageTarget)
+                ) {
+                    finalTarget = salvageTarget
+                    produced.delete()
+                    Log.w(
+                        TRANSFER_TAG,
+                        "N_m3u8DL-RE live recording salvaged after low storage: ${salvageTarget.name}",
+                    )
+                    job.progressCallback?.invoke(
+                        100f,
+                        0,
+                        "N_m3u8DL-RE: low storage, salvaged partial recording",
+                    )
+                } else {
+                    Log.w(
+                        TRANSFER_TAG,
+                        "N_m3u8DL-RE live recording stopped on low storage with no salvageable file",
+                    )
+                    return Result.failure(
+                        IOException("Recording stopped: not enough free storage (at least 500 MB required)")
+                    )
+                }
+            } else {
+                if (code != 0 || produced == null || produced.length() == 0L) {
+                    Log.w(TRANSFER_TAG, "N_m3u8DL-RE failed (exit $code), falling back to yt-dlp")
+                    return null
+                }
+
+                if (!copyAtomically(produced, finalTarget)) {
+                    Log.w(TRANSFER_TAG, "N_m3u8DL-RE atomic copy failed, falling back to yt-dlp")
+                    return null
+                }
+                produced.delete()
             }
-            produced.delete()
         } finally {
             processes.remove(taskId)
             process?.let { proc ->
@@ -318,7 +564,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
 
         if (preferences.embedMetadata) {
             embedMetadataWithFfmpeg(
-                filePath = target.absolutePath,
+                filePath = finalTarget.absolutePath,
                 videoInfo = videoInfo,
                 preferences = preferences,
             )
@@ -329,7 +575,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
             downloadPath = downloadDir,
             sdcardUri = preferences.sdcardUri,
             startedAtMs = nreStartedAtMs,
-            produced = target,
+            produced = finalTarget,
             isActive = job.isActive,
             onNote = job.onNote,
             onLocalDurationMs = job.onLocalDurationMs,
