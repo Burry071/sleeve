@@ -387,16 +387,18 @@ fun LazyListScope.ActionButtons(
             }
         }
         is Error -> {
-            item(key = "ResumeButton") {
-                ResumeButton(modifier = Modifier.animateItem()) {
-                    onActionPost(task, UiAction.Resume)
-                    onDismissRequest()
+            if (shouldShowErrorRetry(downloadState)) {
+                item(key = "ResumeButton") {
+                    ResumeButton(modifier = Modifier.animateItem()) {
+                        onActionPost(task, UiAction.Resume)
+                        onDismissRequest()
+                    }
                 }
             }
             // Two gates: the error type says cookies could help, the file says
             // they can. Without the second, a user with no cookie file is
             // offered an action that cannot work.
-            if (hasCookieAction(downloadState) && cookieStatus?.usable == true) {
+            if (hasCardCookieAction(downloadState) && cookieStatus?.usable == true) {
                 val retryUrl =
                     viewState.url.ifBlank { task.url }.takeIf { !it.startsWith("metadata://") }
                 if (retryUrl != null) {
