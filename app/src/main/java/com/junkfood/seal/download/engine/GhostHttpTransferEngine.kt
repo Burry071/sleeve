@@ -1,8 +1,11 @@
 package com.junkfood.seal.download.engine
 
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.junkfood.seal.App
 import com.junkfood.seal.App.Companion.audioDownloadDir
 import com.junkfood.seal.App.Companion.context
@@ -16,6 +19,7 @@ import com.junkfood.seal.util.RedditResolver
 import com.junkfood.seal.util.sanitizeSegment
 import com.yausername.youtubedl_android.YoutubeDLException
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,9 +38,246 @@ internal object GhostHttpTransferEngine : TransferEngine {
     /** processId -> embedded-engine task id, for cancellation routing. */
     private val ghostTasks = ConcurrentHashMap<String, String>()
 
-    /** @return true when an engine task was registered for this id and cancelled. */
-    fun cancel(taskId: String): Boolean =
-        ghostTasks.remove(taskId)?.also { GhostEngine.cancel(it) } != null
+    /** Bounded map of active and recently-errored Ghost task artifact targets. */
+    private val taskArtifactsLock = Any()
+    private val taskArtifacts = LinkedHashMap<String, TaskArtifactTarget>()
+
+    internal fun recordTaskArtifact(taskId: String, downloadDir: String, fileName: String) {
+        synchronized(taskArtifactsLock) {
+            taskArtifacts.remove(taskId)
+            taskArtifacts[taskId] = TaskArtifactTarget(downloadDir, fileName)
+            while (taskArtifacts.size > MAX_TRACKED_TASK_ARTIFACTS) {
+                val oldestKey = taskArtifacts.keys.firstOrNull() ?: break
+                taskArtifacts.remove(oldestKey)
+            }
+        }
+    }
+
+    private fun removeTaskArtifact(taskId: String): TaskArtifactTarget? =
+        synchronized(taskArtifactsLock) { taskArtifacts.remove(taskId) }
+
+    /**
+     * Cancel an active Ghost engine task if running and always purge any tracked
+     * checkpoint artifacts for [taskId] so explicit Cancel never leaves a stale
+     * resume journal behind.
+     *
+     * @return true when an engine task was cancelled or tracked artifacts were removed.
+     */
+    fun cancel(taskId: String): Boolean {
+        val cancelledEngine = ghostTasks.remove(taskId)?.also { GhostEngine.cancel(it) } != null
+        val artifact = removeTaskArtifact(taskId)
+        val clearedArtifacts =
+            if (artifact != null) {
+                clearGhostArtifactsForFile(File(artifact.downloadDir), artifact.fileName) > 0
+            } else {
+                false
+            }
+        return cancelledEngine || clearedArtifacts
+    }
+
+    /**
+     * True when a non-completed Ghost transfer outcome represents an unexpected
+     * error that should keep its on-disk checkpoint journal for Resume rather
+     * than wiping it (cancelled transfers and yt-dlp failovers always wipe).
+     */
+    internal fun shouldPreserveCheckpointOnOutcome(
+        outcome: GhostEngine.EngineProgress?,
+        failoverReason: String?,
+    ): Boolean =
+        outcome != null && outcome.state == TaskState.ERROR && failoverReason == null
+
+    /**
+     * Matches only Ghost engine checkpoint/staging artifacts and never completed
+     * media files or unrelated directories.
+     */
+    internal fun isGhostOrphanArtifact(file: File): Boolean {
+        val name = file.name
+        if (file.isDirectory) {
+            return GHOST_PARTS_DIR_REGEX.matches(name)
+        }
+        if (file.isFile) {
+            return name.endsWith(".sleeve.meta.json") ||
+                name.endsWith(".sleeve.meta.json.tmp") ||
+                name.endsWith(".tmp")
+        }
+        return false
+    }
+
+    /**
+     * Removes orphaned Ghost checkpoint/staging artifacts under [dir] older than
+     * [maxAgeMs], strictly guarded against symlinks and canonical-path escapes.
+     *
+     * For `.parts-*` directories, age is computed from the newest `lastModified()`
+     * across the directory and its non-symlink nested entries so recently resumed
+     * downloads are never swept.
+     *
+     * @return count of top-level orphan artifacts deleted.
+     */
+    internal fun sweepStaleGhostArtifacts(
+        dir: File,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = GHOST_ORPHAN_MAX_AGE_MS,
+    ): Int =
+        runCatching {
+            if (!dir.isDirectory || maxAgeMs < 0L) return 0
+            val base = canonicalDirPrefix(dir) ?: return 0
+            val children = dir.listFiles() ?: return 0
+            var deleted = 0
+            for (child in children) {
+                if (isSymbolicLinkSafe(child)) continue
+                val canonical = runCatching { child.canonicalPath }.getOrNull() ?: continue
+                if (!canonical.startsWith(base)) continue
+                if (!isGhostOrphanArtifact(child)) continue
+
+                val newestModified =
+                    if (child.isDirectory) {
+                        newestModifiedInSubtree(child, base)
+                    } else {
+                        child.lastModified()
+                    }
+                if (newestModified <= 0L || nowMs - newestModified < maxAgeMs) continue
+
+                val removed =
+                    if (child.isDirectory) {
+                        deleteSafeRecursively(child, base)
+                    } else {
+                        runCatching { child.delete() }.getOrDefault(false)
+                    }
+                if (removed) {
+                    deleted++
+                }
+            }
+            deleted
+        }.getOrDefault(0)
+
+    /**
+     * Deletes only Ghost checkpoint/staging artifacts belonging to [fileName]
+     * inside [downloadDir], rejecting symlinks, path escapes, and unsafe names.
+     *
+     * @return count of top-level artifacts deleted.
+     */
+    internal fun clearGhostArtifactsForFile(downloadDir: File, fileName: String): Int =
+        runCatching {
+            if (!downloadDir.isDirectory) return 0
+            if (fileName.isBlank() ||
+                fileName.contains('/') ||
+                fileName.contains('\\') ||
+                fileName.contains("..")
+            ) {
+                return 0
+            }
+            val base = canonicalDirPrefix(downloadDir) ?: return 0
+            val children = downloadDir.listFiles() ?: return 0
+            val metaName = "$fileName.sleeve.meta.json"
+            val metaTmpName = "$fileName.sleeve.meta.json.tmp"
+            val tmpName = "$fileName.tmp"
+            val partsPrefix = "$fileName.parts-"
+            var deleted = 0
+            for (child in children) {
+                val name = child.name
+                val matches =
+                    if (child.isDirectory) {
+                        name.startsWith(partsPrefix) && GHOST_PARTS_DIR_REGEX.matches(name)
+                    } else {
+                        name == metaName || name == metaTmpName || name == tmpName
+                    }
+                if (!matches) continue
+                if (isSymbolicLinkSafe(child)) continue
+                val canonical = runCatching { child.canonicalPath }.getOrNull() ?: continue
+                if (!canonical.startsWith(base)) continue
+
+                val removed =
+                    if (child.isDirectory) {
+                        deleteSafeRecursively(child, base)
+                    } else {
+                        runCatching { child.delete() }.getOrDefault(false)
+                    }
+                if (removed) {
+                    deleted++
+                }
+            }
+            deleted
+        }.getOrDefault(0)
+
+    private fun canonicalDirPrefix(dir: File): String? =
+        runCatching {
+            dir.canonicalFile.path.let {
+                if (it.endsWith(File.separator)) it else it + File.separator
+            }
+        }.getOrNull()
+
+    private object Api26SymlinkHelper {
+        @RequiresApi(Build.VERSION_CODES.O)
+        fun isSymbolicLink(file: File): Boolean = Files.isSymbolicLink(file.toPath())
+    }
+
+    @SuppressLint("NewApi")
+    private fun isSymbolicLinkSafe(file: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) {
+            val nioSymlink = runCatching { Api26SymlinkHelper.isSymbolicLink(file) }.getOrNull()
+            if (nioSymlink == true) return true
+        }
+        return runCatching {
+            val abs = file.absoluteFile
+            val parentCanonical = abs.parentFile?.canonicalFile ?: return true
+            val expected = File(parentCanonical, abs.name).path
+            abs.canonicalPath != expected
+        }.getOrDefault(true)
+    }
+
+    private fun newestModifiedInSubtree(root: File, base: String): Long {
+        var newest = root.lastModified()
+        val stack = ArrayDeque<File>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val entries = current.listFiles() ?: continue
+            for (entry in entries) {
+                if (isSymbolicLinkSafe(entry)) continue
+                val canonical = runCatching { entry.canonicalPath }.getOrNull() ?: continue
+                if (!canonical.startsWith(base)) continue
+                val mtime = entry.lastModified()
+                if (mtime > newest) newest = mtime
+                if (entry.isDirectory) {
+                    stack.addLast(entry)
+                }
+            }
+        }
+        return newest
+    }
+
+    private fun deleteSafeRecursively(entry: File, base: String, depth: Int = 0): Boolean {
+        if (depth > MAX_SWEEP_RECURSION_DEPTH) return false
+        if (isSymbolicLinkSafe(entry)) return false
+        val canonical = runCatching { entry.canonicalPath }.getOrNull() ?: return false
+        if (!canonical.startsWith(base)) return false
+        if (entry.isDirectory) {
+            val children = entry.listFiles() ?: return false
+            var allChildrenDeleted = true
+            for (child in children) {
+                if (!deleteSafeRecursively(child, base, depth + 1)) {
+                    allChildrenDeleted = false
+                }
+            }
+            if (!allChildrenDeleted) return false
+        }
+        return runCatching { entry.delete() }.getOrDefault(false)
+    }
+
+    private fun deleteSafeRegularFileInDir(dir: File, name: String): Boolean =
+        runCatching {
+            if (!dir.isDirectory) return false
+            if (name.isBlank() || name.contains('/') || name.contains('\\') || name.contains("..")) {
+                return false
+            }
+            val base = canonicalDirPrefix(dir) ?: return false
+            val target = File(dir, name)
+            if (!target.exists() || target.isDirectory) return false
+            if (isSymbolicLinkSafe(target)) return false
+            val canonical = runCatching { target.canonicalPath }.getOrNull() ?: return false
+            if (!canonical.startsWith(base)) return false
+            target.delete()
+        }.getOrDefault(false)
 
     /**
      * Preference-level eligibility for Ghost HTTP transfer. Anything requiring
@@ -228,6 +469,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 return null
             }
         ghostTasks[taskId] = engineTaskId
+        recordTaskArtifact(taskId, downloadDir, fileName)
         Log.i(TRANSFER_TAG, "Ghost engine took over $taskId -> $engineTaskId ($fileName)")
         val engineStartedAtMs = System.currentTimeMillis()
         val defaultEngineName = if (subworkerCount > 1) "Ghost ${subworkerCount}x" else "Ghost"
@@ -277,6 +519,10 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 }
             } catch (ce: CancellationException) {
                 GhostEngine.cancel(engineTaskId)
+                removeTaskArtifact(taskId)
+                val downloadDirFile = File(downloadDir)
+                clearGhostArtifactsForFile(downloadDirFile, fileName)
+                deleteSafeRegularFileInDir(downloadDirFile, fileName)
                 GhostEngine.clearProgress(taskId)
                 throw ce
             } finally {
@@ -285,6 +531,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
             }
 
         if (outcome?.state == TaskState.COMPLETED) {
+            removeTaskArtifact(taskId)
             // The engine reporting COMPLETED is not proof of a file: verify the
             // exact output exists and is non-empty before history/UI claim it.
             val produced = File(downloadDir, fileName)
@@ -318,13 +565,19 @@ internal object GhostHttpTransferEngine : TransferEngine {
             outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown"
         val failover = classifyFailoverReason(outcome)
         Log.w(TRANSFER_TAG, "Ghost engine failed for $taskId: $reason")
-        // A failed transfer leaves either a single-stream partial, the
-        // staging file, or the segment directory; none is media, and a
-        // later retry would scan them as output. Drop them now.
-        File(downloadDir).listFiles()?.forEach { file ->
-            if (file.name == fileName || file.name.startsWith("$fileName.")) {
-                file.deleteRecursively()
-            }
+        val downloadDirFile = File(downloadDir)
+        if (shouldPreserveCheckpointOnOutcome(outcome, failover)) {
+            // Keep `$fileName.sleeve.meta.json` and `$fileName.parts-*` intact so
+            // Resume picks up where the transfer dropped, while removing any
+            // partial output or `.tmp` staging file so retries resolve to the
+            // same file name. Keep `taskArtifacts[taskId]` recorded so explicit
+            // Cancel/Delete can still wipe the preserved journal.
+            deleteSafeRegularFileInDir(downloadDirFile, fileName)
+            deleteSafeRegularFileInDir(downloadDirFile, "$fileName.tmp")
+        } else {
+            removeTaskArtifact(taskId)
+            clearGhostArtifactsForFile(downloadDirFile, fileName)
+            deleteSafeRegularFileInDir(downloadDirFile, fileName)
         }
         if (failover != null) {
             return Result.failure(GhostFailoverException(failover, "Ghost engine: $reason"))
@@ -341,7 +594,13 @@ internal object GhostHttpTransferEngine : TransferEngine {
     }
 }
 
+internal const val GHOST_ORPHAN_MAX_AGE_MS: Long = 7L * 24L * 60L * 60L * 1000L
+private val GHOST_PARTS_DIR_REGEX = Regex("^.+\\.parts-[0-9a-fA-F]{4,}$")
+private const val MAX_TRACKED_TASK_ARTIFACTS = 64
+private const val MAX_SWEEP_RECURSION_DEPTH = 32
 private const val GHOST_LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
+
+internal data class TaskArtifactTarget(val downloadDir: String, val fileName: String)
 
 /**
  * Typed failure returned when Ghost hits an upstream refusal (403/429/503) or
