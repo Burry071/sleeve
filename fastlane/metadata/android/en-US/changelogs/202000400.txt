@@ -1,0 +1,19 @@
+2.2.0
+
+In-App Sniff & Grab Mini-Browser
+• Open public web pages directly from the Top App Bar globe icon or Navigation Drawer to detect public, unencrypted video and audio streams (HLS, DASH, MP4, audio).
+• Hardened WebView enforces http and https navigation only, blocks subresource SSRF and dangerous schemes, includes a built-in Shield ad-blocker, and destroys WebView memory cleanly on exit.
+• Pick streams in one tap from the ranked Detected streams sheet (with a collapsed Other detected files section for small clips and pre-rolls). Session cookies and auth headers stay strictly in memory per task and are never saved to disk or logs.
+
+Stream Classifier, Multi-Track Audio & Timed Live DVR
+• Pre-flight stream classifier inspects unknown links with a bounded 1 KB range peek, routes progressive files to Ghost and HLS/DASH manifests to N_m3u8DL-RE, fails fast on DRM-protected streams, and falls back to yt-dlp on slow-host timeouts.
+• N_m3u8DL-RE supports keeping all audio tracks (-sv best -sa all), smart MP4/MKV muxing, timed live DVR recording (30m, 1h, or 2h limits), and a 500 MB free-space safety guard.
+
+Checkpoint Resume & Adaptive Ghost Engine
+• Ghost writes atomic .sleeve.meta.json checkpoints (no headers or query tokens stored) and resumes strictly when Content-Length and strong ETag or Last-Modified match, preventing corrupted files.
+• On HTTP 429, HTTP 503, or throttling, Ghost steps worker concurrency down monotonically (8 -> 4 -> 2 -> 1) before failing over to yt-dlp, and sweeps orphaned temp files older than 7 days on startup.
+
+Daily UX & M3 Expressive Polish
+• Reordered filter chips to All | Downloading | Finished | Playlist | Canceled with live counts and smooth auto-scroll when selected.
+• All tab sorts by urgency (Active, Needs Action, Finished, Canceled), Canceled adds Clear canceled and Retry all, and Playlist adds Clear inactive with cleaner Unmatched, Review, and Retry actions.
+• Unfetched or failed URLs render readable fallback titles, cards show concise 1-line error messages with tap-to-inspect details, and Active Downloads keeps a single Download FAB.
