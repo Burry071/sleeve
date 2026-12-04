@@ -1,0 +1,828 @@
+package com.junkfood.seal.ui.page.browser
+
+import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.provider.Settings
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.junkfood.seal.R
+import com.junkfood.seal.download.DownloaderV2
+import com.junkfood.seal.download.engine.SniffAdBlocker
+import com.junkfood.seal.download.engine.StreamCapture
+import com.junkfood.seal.download.engine.StreamCaptureRanker
+import com.junkfood.seal.download.engine.enqueueCapturedStream
+import com.junkfood.seal.download.engine.formatBrowserDisplayHost
+import com.junkfood.seal.download.engine.isAllowedBrowserNavigationUrl
+import com.junkfood.seal.download.engine.isAllowedBrowserSubresourceUrl
+import com.junkfood.seal.download.engine.normalizeUserAddressInput
+import com.junkfood.seal.ui.common.HapticFeedback.slightHapticFeedback
+import java.io.ByteArrayInputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
+
+private const val MAX_CAPTURED_STREAMS_PER_PAGE = 60
+private const val MAX_AUTH_HEADER_ENTRIES = 64
+
+/**
+ * Only collapse the editable URL field back to the compact domain host after
+ * the field actually gained focus and later blurred (never on initial Inactive
+ * attachment before FocusRequester.requestFocus runs).
+ */
+internal fun shouldCollapseUrlBarOnBlur(
+    isFocused: Boolean,
+    hadFocus: Boolean,
+    currentPageUrl: String,
+): Boolean = !isFocused && hadFocus && currentPageUrl.isNotBlank()
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun SniffBrowserPage(
+    onNavigateBack: () -> Unit,
+    initialUrl: String = "",
+    downloader: DownloaderV2 = koinInject(),
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val reducedMotion = rememberBrowserReducedMotion()
+
+    val initialTarget =
+        remember(initialUrl) {
+            initialUrl.takeIf { it.isNotBlank() }?.let { normalizeUserAddressInput(it) }
+        }
+
+    var addressText by rememberSaveable { mutableStateOf(initialTarget ?: initialUrl) }
+    var currentPageUrl by rememberSaveable { mutableStateOf(initialTarget.orEmpty()) }
+    var urlFieldFocused by remember { mutableStateOf(false) }
+    val urlFocusRequester = remember { FocusRequester() }
+    val currentPageUrlRef = remember {
+        AtomicReference(currentPageUrl.ifBlank { initialTarget.orEmpty() })
+    }
+    val pageGeneration = remember { AtomicLong(0L) }
+
+    var adBlockEnabled by rememberSaveable { mutableStateOf(true) }
+    val adBlockEnabledRef = remember { AtomicBoolean(true) }
+    SideEffect { adBlockEnabledRef.set(adBlockEnabled) }
+
+    var canGoBack by remember { mutableStateOf(false) }
+    var loadingProgress by remember { mutableIntStateOf(0) }
+    var isLoading by remember { mutableStateOf(false) }
+    var capturedStreams by remember { mutableStateOf<List<StreamCapture>>(emptyList()) }
+    var showStreamSheet by remember { mutableStateOf(false) }
+
+    val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    val webViewUaRef = remember { AtomicReference("") }
+    // Ephemeral in-memory storage for per-request Authorization headers only; never logged or persisted.
+    val capturedAuthHeaders = remember { ConcurrentHashMap<String, Map<String, String>>() }
+
+    val rankedBuckets =
+        remember(capturedStreams) { StreamCaptureRanker.rankAndPartition(capturedStreams) }
+    val totalStreams = rankedBuckets.primary.size + rankedBuckets.other.size
+    val displayHost = remember(currentPageUrl) { formatBrowserDisplayHost(currentPageUrl) }
+    var previousStreamCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(totalStreams, reducedMotion) {
+        if (!reducedMotion && previousStreamCount == 0 && totalStreams >= 1) {
+            view.slightHapticFeedback()
+        }
+        previousStreamCount = totalStreams
+    }
+
+    LaunchedEffect(urlFieldFocused) {
+        if (urlFieldFocused) {
+            runCatching { urlFocusRequester.requestFocus() }
+        }
+    }
+
+    fun navigateToAddress(raw: String) {
+        val target = normalizeUserAddressInput(raw)
+        if (target == null) {
+            scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    message = context.getString(R.string.browser_blocked_scheme),
+                    duration = SnackbarDuration.Short,
+                )
+            }
+            return
+        }
+        focusManager.clearFocus()
+        urlFieldFocused = false
+        keyboardController?.hide()
+        addressText = target
+        currentPageUrl = target
+        currentPageUrlRef.set(target)
+        pageGeneration.incrementAndGet()
+        capturedStreams = emptyList()
+        capturedAuthHeaders.clear()
+        webViewRef.value?.loadUrl(target)
+    }
+
+    BackHandler(enabled = canGoBack) { webViewRef.value?.goBack() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pageGeneration.incrementAndGet()
+            capturedAuthHeaders.clear()
+            val wv = webViewRef.value
+            webViewRef.value = null
+            if (wv != null) {
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.clearHistory()
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.removeAllViews()
+                wv.destroy()
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.close),
+                            )
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.weight(1f).height(40.dp),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier.fillMaxSize()
+                                        .clickable(
+                                            enabled = !urlFieldFocused && displayHost.isNotBlank()
+                                        ) {
+                                            urlFieldFocused = true
+                                        }
+                                        .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (!urlFieldFocused && displayHost.isNotBlank()) {
+                                    Text(
+                                        text = displayHost,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    var textFieldHadFocus by remember { mutableStateOf(false) }
+                                    BasicTextField(
+                                        value = addressText,
+                                        onValueChange = { addressText = it },
+                                        singleLine = true,
+                                        textStyle =
+                                            MaterialTheme.typography.bodyMedium.copy(
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions =
+                                            KeyboardOptions(
+                                                keyboardType = KeyboardType.Uri,
+                                                imeAction = ImeAction.Go,
+                                            ),
+                                        keyboardActions =
+                                            KeyboardActions(
+                                                onGo = { navigateToAddress(addressText) }
+                                            ),
+                                        modifier =
+                                            Modifier.fillMaxWidth()
+                                                .focusRequester(urlFocusRequester)
+                                                .onFocusChanged { focusState ->
+                                                    if (focusState.isFocused) {
+                                                        textFieldHadFocus = true
+                                                    } else if (
+                                                        shouldCollapseUrlBarOnBlur(
+                                                            isFocused = focusState.isFocused,
+                                                            hadFocus = textFieldHadFocus,
+                                                            currentPageUrl = currentPageUrl,
+                                                        )
+                                                    ) {
+                                                        urlFieldFocused = false
+                                                    }
+                                                },
+                                        decorationBox = { innerTextField ->
+                                            if (addressText.isEmpty()) {
+                                                Text(
+                                                    text =
+                                                        stringResource(
+                                                            R.string.browser_url_placeholder
+                                                        ),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color =
+                                                        MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            innerTextField()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { webViewRef.value?.goBack() },
+                            enabled = canGoBack,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.browser_back),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                val wv = webViewRef.value
+                                if (isLoading) {
+                                    wv?.stopLoading()
+                                    isLoading = false
+                                } else if (currentPageUrl.isNotBlank()) {
+                                    wv?.reload()
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector =
+                                    if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                                contentDescription =
+                                    stringResource(
+                                        if (isLoading) R.string.browser_stop
+                                        else R.string.browser_refresh
+                                    ),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = {
+                                view.slightHapticFeedback()
+                                adBlockEnabled = !adBlockEnabled
+                            }
+                        ) {
+                            Icon(
+                                imageVector =
+                                    if (adBlockEnabled) Icons.Rounded.Shield
+                                    else Icons.Outlined.Shield,
+                                contentDescription =
+                                    stringResource(
+                                        if (adBlockEnabled) R.string.browser_adblock_on
+                                        else R.string.browser_adblock_off
+                                    ),
+                                tint =
+                                    if (adBlockEnabled) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (isLoading && loadingProgress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { loadingProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams =
+                            ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            allowUniversalAccessFromFileURLs = false
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            javaScriptCanOpenWindowsAutomatically = false
+                            setSupportMultipleWindows(false)
+                            mediaPlaybackRequiresUserGesture = true
+                        }
+                        webViewUaRef.set(settings.userAgentString.orEmpty())
+
+                        webViewClient =
+                            object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val target = request?.url?.toString()
+                                    return !isAllowedBrowserNavigationUrl(target)
+                                }
+
+                                override fun onPageStarted(
+                                    view: WebView?,
+                                    url: String?,
+                                    favicon: Bitmap?,
+                                ) {
+                                    if (webViewRef.value !== view) return
+                                    isLoading = true
+                                    canGoBack = view?.canGoBack() == true
+                                    if (isAllowedBrowserNavigationUrl(url)) {
+                                        val safeUrl = url.orEmpty()
+                                        val previousUrl = currentPageUrlRef.getAndSet(safeUrl)
+                                        currentPageUrl = safeUrl
+                                        addressText = safeUrl
+                                        if (previousUrl != safeUrl) {
+                                            pageGeneration.incrementAndGet()
+                                            capturedStreams = emptyList()
+                                            capturedAuthHeaders.clear()
+                                        }
+                                    }
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    if (webViewRef.value !== view) return
+                                    isLoading = false
+                                    canGoBack = view?.canGoBack() == true
+                                }
+
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): WebResourceResponse? {
+                                    val reqUrl = request?.url?.toString() ?: return null
+                                    if (!isAllowedBrowserSubresourceUrl(reqUrl)) {
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "utf-8",
+                                            403,
+                                            "Forbidden",
+                                            emptyMap(),
+                                            ByteArrayInputStream(ByteArray(0)),
+                                        )
+                                    }
+                                    if (
+                                        adBlockEnabledRef.get() &&
+                                            SniffAdBlocker.isBlockedAdOrTrackerUrl(reqUrl)
+                                    ) {
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "utf-8",
+                                            ByteArrayInputStream(ByteArray(0)),
+                                        )
+                                    }
+                                    val gen = pageGeneration.get()
+                                    val reqHeaders = request.requestHeaders ?: emptyMap()
+                                    val capture =
+                                        StreamCaptureRanker.classifyInterceptedStream(
+                                            url = reqUrl,
+                                            requestHeaders = reqHeaders,
+                                            pageUrl = currentPageUrlRef.get(),
+                                            userAgent = webViewUaRef.get(),
+                                        )
+                                    if (capture != null && pageGeneration.get() == gen) {
+                                        val authHeaders = extractAuthHeaders(reqHeaders)
+                                        if (authHeaders.isNotEmpty()) {
+                                            val authKey =
+                                                StreamCaptureRanker.normalizeUrlKey(capture.url)
+                                            if (
+                                                capturedAuthHeaders.size >=
+                                                    MAX_AUTH_HEADER_ENTRIES &&
+                                                    !capturedAuthHeaders.containsKey(authKey)
+                                            ) {
+                                                capturedAuthHeaders.keys.firstOrNull()?.let {
+                                                    capturedAuthHeaders.remove(it)
+                                                }
+                                            }
+                                            capturedAuthHeaders[authKey] = authHeaders
+                                        }
+                                        view?.post {
+                                            if (
+                                                webViewRef.value !== view ||
+                                                    pageGeneration.get() != gen
+                                            ) {
+                                                return@post
+                                            }
+                                            capturedStreams =
+                                                mergeCapturedStream(capturedStreams, capture)
+                                        }
+                                    }
+                                    return null
+                                }
+                            }
+
+                        webChromeClient =
+                            object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    if (webViewRef.value !== view) return
+                                    loadingProgress = newProgress.coerceIn(0, 100)
+                                    canGoBack = view?.canGoBack() == true
+                                }
+                            }
+
+                        webViewRef.value = this
+                        val resumeTarget = currentPageUrl.ifBlank { initialTarget.orEmpty() }
+                        if (isAllowedBrowserNavigationUrl(resumeTarget)) {
+                            currentPageUrlRef.set(resumeTarget)
+                            loadUrl(resumeTarget)
+                        }
+                    }
+                },
+            )
+
+            if (currentPageUrl.isBlank()) {
+                BrowserEmptyOverlay(
+                    adBlockEnabled = adBlockEnabled,
+                    onToggleAdBlock = {
+                        view.slightHapticFeedback()
+                        adBlockEnabled = !adBlockEnabled
+                    },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = totalStreams >= 1,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
+                enter =
+                    if (reducedMotion) {
+                        fadeIn()
+                    } else {
+                        slideInVertically(
+                            initialOffsetY = { it },
+                            animationSpec =
+                                spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                        ) + fadeIn()
+                    },
+                exit =
+                    if (reducedMotion) {
+                        fadeOut()
+                    } else {
+                        slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                    },
+            ) {
+                Surface(
+                    onClick = {
+                        if (!reducedMotion) view.slightHapticFeedback()
+                        showStreamSheet = true
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shadowElevation = 6.dp,
+                    tonalElevation = 4.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text =
+                                if (totalStreams == 1) {
+                                    stringResource(R.string.browser_streams_found_one)
+                                } else {
+                                    stringResource(R.string.browser_streams_found_many, totalStreams)
+                                },
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showStreamSheet) {
+        SniffStreamSheet(
+            buckets = rankedBuckets,
+            onGrabStream = { capture ->
+                view.slightHapticFeedback()
+                showStreamSheet = false
+                val sessionHeaders = buildMap {
+                    if (isAllowedBrowserNavigationUrl(capture.url)) {
+                        runCatching { CookieManager.getInstance().getCookie(capture.url) }
+                            .getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { put("Cookie", it) }
+                        capturedAuthHeaders[StreamCaptureRanker.normalizeUrlKey(capture.url)]?.let {
+                            putAll(it)
+                        }
+                    }
+                }
+                val task =
+                    enqueueCapturedStream(
+                        downloader = downloader,
+                        capture = capture,
+                        sessionHeaders = sessionHeaders,
+                    )
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    if (task != null) {
+                        val result =
+                            snackbarHostState.showSnackbar(
+                                message = context.getString(R.string.browser_added_to_downloads),
+                                actionLabel = context.getString(R.string.browser_view_downloads),
+                                duration = SnackbarDuration.Short,
+                            )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            onNavigateBack()
+                        }
+                    } else {
+                        snackbarHostState.showSnackbar(
+                            message = context.getString(R.string.browser_stream_blocked),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+            },
+            onDismissRequest = { showStreamSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrowserEmptyOverlay(
+    adBlockEnabled: Boolean,
+    onToggleAdBlock: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(64.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Language,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(R.string.browser_empty_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+
+                Text(
+                    text = stringResource(R.string.browser_empty_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+
+                FlowRow(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Surface(
+                        onClick = onToggleAdBlock,
+                        shape = CircleShape,
+                        color =
+                            if (adBlockEnabled) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector =
+                                    if (adBlockEnabled) Icons.Rounded.Shield
+                                    else Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint =
+                                    if (adBlockEnabled)
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (adBlockEnabled) R.string.browser_adblock_on
+                                        else R.string.browser_adblock_off
+                                    ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color =
+                                    if (adBlockEnabled)
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.browser_non_drm_note),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun extractAuthHeaders(requestHeaders: Map<String, String>?): Map<String, String> {
+    if (requestHeaders.isNullOrEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, String>(2)
+    for ((key, value) in requestHeaders) {
+        if (value.isBlank()) continue
+        if (
+            key.equals("Authorization", ignoreCase = true) ||
+                key.equals("Proxy-Authorization", ignoreCase = true)
+        ) {
+            result[key] = value
+        }
+    }
+    return result
+}
+
+private fun mergeCapturedStream(
+    existing: List<StreamCapture>,
+    incoming: StreamCapture,
+): List<StreamCapture> {
+    val incomingKey = StreamCaptureRanker.normalizeUrlKey(incoming.url)
+    val existingIndex =
+        existing.indexOfFirst { StreamCaptureRanker.normalizeUrlKey(it.url) == incomingKey }
+    if (existingIndex >= 0) {
+        val current = existing[existingIndex]
+        val updated =
+            if (incoming.estimatedSizeBytes > current.estimatedSizeBytes) incoming else current
+        if (updated === current) return existing
+        return existing.toMutableList().apply { set(existingIndex, updated) }
+    }
+    val next =
+        if (existing.size >= MAX_CAPTURED_STREAMS_PER_PAGE) {
+            existing.drop(existing.size - MAX_CAPTURED_STREAMS_PER_PAGE + 1) + incoming
+        } else {
+            existing + incoming
+        }
+    return next
+}
+
+@Composable
+private fun rememberBrowserReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        val scale =
+            runCatching {
+                    Settings.Global.getFloat(
+                        context.contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f,
+                    )
+                }
+                .getOrDefault(1f)
+        val lowRam =
+            runCatching {
+                    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    am?.isLowRamDevice == true
+                }
+                .getOrDefault(false)
+        scale <= 0f || lowRam
+    }
+}

@@ -443,13 +443,12 @@ internal object GhostHttpTransferEngine : TransferEngine {
         // yt-dlp completes. Present as the browser the device claims to be.
         val userAgent = preferences.userAgentString.ifBlank { RedditResolver.BROWSER_UA }
         val engineHeaders =
-            if (referer.isNullOrBlank()) {
-                mapOf("User-Agent" to userAgent)
-            } else {
-                mapOf(
-                    "User-Agent" to userAgent,
-                    "Referer" to referer,
-                )
+            buildMap {
+                put("User-Agent", userAgent)
+                if (!referer.isNullOrBlank()) {
+                    put("Referer", referer)
+                }
+                putAll(SessionHeaderVault.headersForTarget(taskId, mediaUrl))
             }
         val subworkerCount = resolveSubworkerCount(context)
         val enqueued =

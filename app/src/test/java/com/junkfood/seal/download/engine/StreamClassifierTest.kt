@@ -879,4 +879,38 @@ class StreamClassifierTest {
         assertTrue(mp4Octet.acceptRanges)
         assertEquals(2048L, mp4Octet.contentLength)
     }
+
+    @Test
+    fun `slow server exceeding read timeout falls back to ytdlp without ssrf block`() {
+        val serverSocket = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val serverThread =
+            Thread {
+                    runCatching {
+                        serverSocket.accept().use { client ->
+                            Thread.sleep(500L)
+                            client.close()
+                        }
+                    }
+                }
+                .apply {
+                    isDaemon = true
+                    start()
+                }
+        try {
+            val url = "http://127.0.0.1:${serverSocket.localPort}/slow-archive-video.mp4"
+            val result =
+                StreamClassifier.classify(
+                    url = url,
+                    isAllowedInitialUrl = { true },
+                    connectTimeoutMs = 200,
+                    readTimeoutMs = 150,
+                )
+            assertEquals(StreamKind.FALLBACK_YTDLP, result.kind)
+            assertFalse(result.blockedBySsrf)
+            assertEquals(PreferredEngine.YTDLP, routeForClassification(result))
+        } finally {
+            runCatching { serverSocket.close() }
+            serverThread.join(1_000L)
+        }
+    }
 }

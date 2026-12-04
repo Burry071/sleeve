@@ -18,7 +18,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,18 +38,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
@@ -142,9 +145,8 @@ import com.junkfood.seal.ui.common.LocalFixedColorRoles
 import com.junkfood.seal.ui.common.LocalWindowWidthState
 import com.junkfood.seal.ui.common.rememberBatterySettings
 import com.junkfood.seal.ui.component.SealModalBottomSheet
+import com.junkfood.seal.ui.component.SelectionGroupChip
 import com.junkfood.seal.ui.component.SelectionGroupDefaults
-import com.junkfood.seal.ui.component.SelectionGroupItem
-import com.junkfood.seal.ui.component.SelectionGroupRow
 import com.junkfood.seal.ui.component.UpdateBanner
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import com.junkfood.seal.ui.page.downloadv2.configure.Config
@@ -295,6 +297,7 @@ sealed interface UiAction {
 fun DownloadPageV2(
     modifier: Modifier = Modifier,
     onMenuOpen: (() -> Unit) = {},
+    onOpenBrowser: () -> Unit = {},
     dialogViewModel: DownloadDialogViewModel,
     downloader: DownloaderV2 = koinInject(),
 ) {
@@ -372,6 +375,10 @@ fun DownloadPageV2(
             dialogViewModel.postAction(Action.ShowSheet())
         },
         onMenuOpen = onMenuOpen,
+        onOpenBrowser = {
+            view.slightHapticFeedback()
+            onOpenBrowser()
+        },
         onBatchStop = { batchId -> downloader.cancelBatch(batchId) },
         onBatchResume = { batchId -> downloader.resumeBatch(batchId) },
         onBatchAllowMetered = { taskIds -> downloader.allowMeteredOnce(taskIds) },
@@ -545,6 +552,7 @@ fun DownloadPageImplV2(
     taskDownloadStateMap: SnapshotStateMap<Task, Task.State>,
     downloadCallback: () -> Unit = {},
     onMenuOpen: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
     onBatchStop: (String) -> Unit = {},
     onBatchResume: (String) -> Unit = {},
     onBatchAllowMetered: (Set<String>) -> Unit = {},
@@ -649,10 +657,26 @@ fun DownloadPageImplV2(
     Scaffold(
         modifier = modifier.fillMaxSize().statusBarsPadding(),
         containerColor = MaterialTheme.colorScheme.surface,
-        floatingActionButton = { FABs(modifier = Modifier, downloadCallback = downloadCallback) },
+        floatingActionButton = {
+            FABs(
+                modifier = Modifier,
+                downloadCallback = downloadCallback,
+            )
+        },
     ) { windowInsetsPadding ->
         val lazyListState = rememberLazyGridState()
+        val chipListState = rememberLazyListState()
         val isScrolling by remember { derivedStateOf { lazyListState.isScrollInProgress } }
+        LaunchedEffect(activeFilter) {
+            val selectedIdx = FILTER_DISPLAY_ORDER.indexOf(activeFilter)
+            if (selectedIdx >= 0) {
+                if (reducedMotion) {
+                    chipListState.scrollToItem(selectedIdx)
+                } else {
+                    chipListState.animateScrollToItem(selectedIdx)
+                }
+            }
+        }
         val windowWidthSizeClass = LocalWindowWidthState.current
         val spacerHeight =
             with(LocalDensity.current) {
@@ -683,14 +707,22 @@ fun DownloadPageImplV2(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(Modifier.height(with(LocalDensity.current) { headerOffset.toDp() }))
                     UpdateBanner(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                    Header(onMenuOpen = onMenuOpen, modifier = Modifier.padding(horizontal = 16.dp))
-                    SelectionGroupRow(
-                        modifier =
-                            Modifier.horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 20.dp)
+                    Header(
+                        onMenuOpen = onMenuOpen,
+                        onOpenBrowser = onOpenBrowser,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    LazyRow(
+                        state = chipListState,
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FILTER_DISPLAY_ORDER.forEach { filter ->
-                            SelectionGroupItem(
+                        itemsIndexed(
+                            items = FILTER_DISPLAY_ORDER,
+                            key = { _, filter -> filter.name },
+                        ) { idx, filter ->
+                            SelectionGroupChip(
                                 colors =
                                     SelectionGroupDefaults.colors(
                                         activeContainerColor =
@@ -712,6 +744,13 @@ fun DownloadPageImplV2(
                                         }
                                     } else {
                                         activeFilter = filter
+                                        scope.launch {
+                                            if (reducedMotion) {
+                                                chipListState.scrollToItem(idx)
+                                            } else {
+                                                chipListState.animateScrollToItem(idx)
+                                            }
+                                        }
                                     }
                                 },
                             ) {
@@ -734,23 +773,40 @@ fun DownloadPageImplV2(
                             PaddingValues(start = 20.dp, end = 20.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    // A mixed All tab is the one place both kinds are visible;
-                    // point at Playlist in one line instead of hiding the batches.
-                    if (
-                        activeFilter == Filter.All &&
-                            playlists.isNotEmpty() &&
-                            filteredMap.isNotEmpty()
-                    ) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            BatchInPlaylistBanner(onClick = { activeFilter = Filter.Playlist })
-                        }
-                    }
-
                     // Restored as cancelled, not by the user: something stopped
                     // the service, and the exemption is the likely fix.
                     if (showInterruptedRestore) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             InterruptedRestoreHint(onDismiss = onDismissInterruptedRestore)
+                        }
+                    }
+
+                    if (activeFilter == Filter.Playlist && playlists.isNotEmpty()) {
+                        val inactiveBatchIds = inactivePlaylistBatchIds(playlists)
+                        if (inactiveBatchIds.isNotEmpty()) {
+                            item(
+                                key = "playlist_clear_inactive_header",
+                                span = { GridItemSpan(maxLineSpan) },
+                            ) {
+                                Row(
+                                    modifier =
+                                        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            inactiveBatchIds.forEach { batchId ->
+                                                onBatchDismiss(batchId)
+                                                PreferenceUtil.dismissBatch(batchId, liveBatchIds)
+                                            }
+                                            dismissedBatches = dismissedBatches + inactiveBatchIds
+                                        }
+                                    ) {
+                                        Text(stringResource(R.string.clear_inactive))
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1411,22 +1467,36 @@ private fun taskFooterContent(
     }
 
 @Composable
-fun Header(modifier: Modifier = Modifier, onMenuOpen: () -> Unit = {}) {
+fun Header(
+    modifier: Modifier = Modifier,
+    onMenuOpen: () -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
+) {
     val windowWidthSizeClass = LocalWindowWidthState.current
     when (windowWidthSizeClass) {
         WindowWidthSizeClass.Expanded -> {
-            HeaderExpanded(modifier = modifier)
+            HeaderExpanded(modifier = modifier, onOpenBrowser = onOpenBrowser)
         }
         else -> {
-            HeaderCompact(modifier = modifier, onMenuOpen = onMenuOpen)
+            HeaderCompact(
+                modifier = modifier,
+                onMenuOpen = onMenuOpen,
+                onOpenBrowser = onOpenBrowser,
+            )
         }
     }
 }
 
 @Composable
-private fun HeaderCompact(modifier: Modifier = Modifier, onMenuOpen: () -> Unit) {
-
-    Row(modifier = modifier.height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun HeaderCompact(
+    modifier: Modifier = Modifier,
+    onMenuOpen: () -> Unit,
+    onOpenBrowser: () -> Unit,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         IconButton(onClick = onMenuOpen, modifier = Modifier) {
             Icon(
                 imageVector = Icons.Outlined.Menu,
@@ -1442,26 +1512,53 @@ private fun HeaderCompact(modifier: Modifier = Modifier, onMenuOpen: () -> Unit)
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Medium,
                 ),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        IconButton(onClick = onOpenBrowser) {
+            Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = stringResource(R.string.browse_and_grab),
+            )
+        }
     }
 }
 
 @Composable
-private fun HeaderExpanded(modifier: Modifier = Modifier) {
-    Row(modifier = modifier.height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun HeaderExpanded(modifier: Modifier = Modifier, onOpenBrowser: () -> Unit) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             stringResource(R.string.nav_active_downloads),
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        IconButton(onClick = onOpenBrowser) {
+            Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = stringResource(R.string.browse_and_grab),
+            )
+        }
     }
     Spacer(Modifier.height(4.dp))
 }
 
 @Composable
-fun FABs(modifier: Modifier = Modifier, downloadCallback: () -> Unit = {}) {
+fun FABs(
+    modifier: Modifier = Modifier,
+    downloadCallback: () -> Unit = {},
+) {
     val expanded = LocalWindowWidthState.current != WindowWidthSizeClass.Compact
-    Column(modifier = modifier.padding(6.dp), horizontalAlignment = Alignment.End) {
+    Column(
+        modifier = modifier.padding(6.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
         FloatingActionButton(
             onClick = downloadCallback,
             content = {
@@ -1677,35 +1774,6 @@ fun SubHeader(
                     modifier = Modifier.size(16.dp),
                 )
             }
-        }
-    }
-}
-
-/** One line over the All list: the batches are one tap away in Playlist. */
-@Composable
-private fun BatchInPlaylistBanner(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.batches_live_in_playlist),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.show_playlists),
-                modifier = Modifier.padding(start = 8.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
     }
 }

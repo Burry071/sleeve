@@ -211,10 +211,15 @@ internal object Nm3u8TransferEngine : TransferEngine {
     }
 
     /**
-     * Formats Referer and User-Agent headers for N_m3u8DL-RE `--header` flags,
-     * stripping CR/LF characters and omitting blank values.
+     * Formats Referer, User-Agent, and any extra same-origin session headers
+     * for N_m3u8DL-RE `--header` flags, stripping CR/LF characters and omitting
+     * blank values.
      */
-    internal fun buildHeaderArgs(referer: String, userAgent: String): List<String> =
+    internal fun buildHeaderArgs(
+        referer: String,
+        userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): List<String> =
         buildList {
             val cleanReferer = referer.replace("\r", "").replace("\n", "").trim()
             if (cleanReferer.isNotEmpty()) {
@@ -225,6 +230,14 @@ internal object Nm3u8TransferEngine : TransferEngine {
             if (cleanUserAgent.isNotEmpty()) {
                 add("--header")
                 add("User-Agent: $cleanUserAgent")
+            }
+            for ((rawKey, rawValue) in extraHeaders) {
+                val cleanKey = rawKey.replace("\r", "").replace("\n", "").trim()
+                val cleanValue = rawValue.replace("\r", "").replace("\n", "").trim()
+                if (cleanKey.isNotEmpty() && cleanValue.isNotEmpty()) {
+                    add("--header")
+                    add("$cleanKey: $cleanValue")
+                }
             }
         }
 
@@ -403,7 +416,14 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     }
                 }
             val userAgent = preferences.userAgentString.ifBlank { RedditResolver.BROWSER_UA }
-            args.addAll(buildHeaderArgs(referer = referer, userAgent = userAgent))
+            val sessionHeaders = SessionHeaderVault.headersForTarget(taskId, manifestUrl)
+            args.addAll(
+                buildHeaderArgs(
+                    referer = referer,
+                    userAgent = userAgent,
+                    extraHeaders = sessionHeaders,
+                )
+            )
 
             Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over $taskId -> $manifestUrl")
             process =

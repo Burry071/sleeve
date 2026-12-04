@@ -11,6 +11,7 @@ import com.junkfood.seal.download.Task.DownloadState.FetchingInfo
 import com.junkfood.seal.download.Task.DownloadState.Idle
 import com.junkfood.seal.download.Task.DownloadState.Running
 import com.junkfood.seal.download.Task.TypeInfo
+import com.junkfood.seal.download.engine.SessionHeaderVault
 import com.junkfood.seal.util.ArchiveIndex
 import com.junkfood.seal.util.FileUtil
 import com.junkfood.seal.util.NetworkPolicy
@@ -287,6 +288,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             }
             store.remove(task)
             TaskAuditLog.clear(task.id)
+            SessionHeaderVault.evict(task.id)
             searchOverrides.remove(task.id)
             swapCoordinator.deleteOrphanedSwapAsync(task.id)
             task.batch?.let { notificationSync.updateBatchNotification(it) }

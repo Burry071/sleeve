@@ -20,6 +20,7 @@ import com.junkfood.seal.download.engine.DRM_UNSUPPORTED_MESSAGE
 import com.junkfood.seal.download.engine.DirectMedia
 import com.junkfood.seal.download.engine.DrmProtectedStreamException
 import com.junkfood.seal.download.engine.PreferredEngine
+import com.junkfood.seal.download.engine.SessionHeaderVault
 import com.junkfood.seal.download.engine.StreamClassifier
 import com.junkfood.seal.download.engine.routeForClassification
 import com.junkfood.seal.util.AudioVerify
@@ -200,6 +201,7 @@ internal class TaskWorker(
                                 reason = DownloadErrorMessages.errorReasonOf(friendly),
                             ),
                         ) { it is FetchingInfo && it.job === runJob }
+                        SessionHeaderVault.evict(task.id)
                     }
                 }
             // Only a task still waiting for its info may begin fetching;
@@ -249,6 +251,7 @@ internal class TaskWorker(
                         ),
                         isThisAttempt,
                     )
+                    SessionHeaderVault.evict(task.id)
                     return@launch
                 }
                 when (routeForClassification(classification)) {
@@ -268,6 +271,7 @@ internal class TaskWorker(
                             ),
                             isThisAttempt,
                         )
+                        SessionHeaderVault.evict(task.id)
                     }
                     PreferredEngine.NM3U8,
                     PreferredEngine.GHOST -> {
@@ -296,6 +300,9 @@ internal class TaskWorker(
                                     ),
                                     isThisAttempt,
                                 )
+                                if (throwable is DrmProtectedStreamException) {
+                                    SessionHeaderVault.evict(task.id)
+                                }
                                 return@launch
                             }
                         if (synth != null) {
@@ -619,6 +626,7 @@ internal class TaskWorker(
                                     notes = completedNotes.distinct(),
                                 ),
                             ) { it is Running && it.job === runJob }
+                            SessionHeaderVault.evict(task.id)
                         } else {
                             swapCoordinator.cleanupSwappedFile(task.id, newPath)
                             val warning =
@@ -639,6 +647,7 @@ internal class TaskWorker(
                                     notes = completedNotes.distinct(),
                                 ),
                             ) { it is Running && it.job === runJob }
+                            SessionHeaderVault.evict(task.id)
                         }
                     }
                     .onFailure { throwable ->
@@ -679,6 +688,7 @@ internal class TaskWorker(
                                     notes = completedNotes.distinct(),
                                 ),
                             ) { it is Running && it.job === runJob }
+                            SessionHeaderVault.evict(task.id)
                         } else {
                             store.applyTransition(
                                 task,
@@ -775,6 +785,7 @@ internal class TaskWorker(
                             .takeIf { it.isNotEmpty() }
                             ?.let { FileUtil.scanDownloadDirectoryToMediaLibrary(it) }
                         store.applyTransition(task, Completed(null), isThisAttempt)
+                        SessionHeaderVault.evict(task.id)
                     }
             }
         // State before start: the worker only acts while this attempt is the
@@ -810,6 +821,7 @@ internal class TaskWorker(
                 else -> false
             }
         }
+        SessionHeaderVault.evict(task.id)
         return true
     }
 

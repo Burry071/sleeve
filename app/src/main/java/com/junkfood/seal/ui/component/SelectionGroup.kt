@@ -63,6 +63,31 @@ fun SelectionGroupScope.SelectionGroupItem(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
+    SelectionGroupChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        interactionSource = interactionSource,
+        contentPadding = contentPadding,
+        content = content,
+    )
+}
+
+@Composable
+fun SelectionGroupChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = SelectionGroupDefaults.shape(selected),
+    colors: SelectionGroupItemColors = SelectionGroupDefaults.colors(),
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
     val containerColor by animateColorAsState(colors.containerColor(enabled, selected))
     val contentColor by animateColorAsState(colors.contentColor(enabled, selected))
 
