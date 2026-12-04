@@ -1,5 +1,6 @@
 package com.junkfood.seal.ui.page.downloadv2
 
+import com.junkfood.seal.download.BatchGroup
 import com.junkfood.seal.download.BatchInfo
 import com.junkfood.seal.download.MatchResult
 import com.junkfood.seal.download.Task
@@ -15,6 +16,7 @@ import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.NetworkPolicy
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -387,5 +389,69 @@ class DailyUxTabsSortTest {
         } finally {
             NetworkPolicy.resetForTest()
         }
+    }
+
+    @Test
+    fun inactivePlaylistBatchIds_selectsOnlyInactiveFailedCanceledOrUnmatchedBatches() {
+        val activeBatch = BatchInfo(id = "b-active", title = "Active", provider = "Audible")
+        val doneBatch = BatchInfo(id = "b-done", title = "Done", provider = "Audible")
+        val failedBatch = BatchInfo(id = "b-err", title = "Errored", provider = "Audible")
+        val heldBatch = BatchInfo(id = "b-held", title = "Unmatched", provider = "Audible")
+
+        val groups =
+            listOf(
+                BatchGroup(
+                    batch = activeBatch,
+                    entries =
+                        listOf(
+                            taskWithDistinctTime("a1", batch = activeBatch) to
+                                state(Running(Job(), "a1", 0.5f))
+                        ),
+                ),
+                BatchGroup(
+                    batch = doneBatch,
+                    entries =
+                        listOf(
+                            taskWithDistinctTime("d1", batch = doneBatch) to
+                                state(Completed("/tmp/d1.mp3"))
+                        ),
+                ),
+                BatchGroup(
+                    batch = failedBatch,
+                    entries =
+                        listOf(
+                            taskWithDistinctTime("e1", batch = failedBatch) to
+                                state(Error(RuntimeException("boom"), RestartableAction.Download))
+                        ),
+                ),
+                BatchGroup(
+                    batch = heldBatch,
+                    entries =
+                        listOf(
+                            taskWithDistinctTime("h1", batch = heldBatch) to
+                                state(
+                                    Canceled(RestartableAction.Download),
+                                    match = MatchResult(flagged = true, held = true),
+                                )
+                        ),
+                ),
+            )
+
+        assertEquals(listOf("b-err", "b-held"), inactivePlaylistBatchIds(groups))
+    }
+
+    @Test
+    fun batchResumeActionIsRetry_trueOnlyWhenAllResumableEntriesAreErrors() {
+        val errorEntry =
+            taskWithDistinctTime("e1") to
+                state(Error(RuntimeException("fail"), RestartableAction.Download))
+        val canceledEntry = taskWithDistinctTime("c1") to state(Canceled(RestartableAction.Download))
+        val doneEntry = taskWithDistinctTime("d1") to state(Completed("/tmp/d1.mp3"))
+
+        assertTrue(batchResumeActionIsRetry(listOf(errorEntry)))
+        assertTrue(batchResumeActionIsRetry(listOf(errorEntry, doneEntry)))
+        assertFalse(batchResumeActionIsRetry(listOf(canceledEntry)))
+        assertFalse(batchResumeActionIsRetry(listOf(errorEntry, canceledEntry)))
+        assertFalse(batchResumeActionIsRetry(listOf(doneEntry)))
     }
 }

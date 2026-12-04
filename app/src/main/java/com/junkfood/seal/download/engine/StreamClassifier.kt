@@ -2,6 +2,7 @@ package com.junkfood.seal.download.engine
 
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
 
@@ -282,6 +283,13 @@ internal object StreamClassifier {
                     contentRangeHeader = contentRangeHeader,
                     contentLengthHeader = contentLengthHeader,
                     bodyPrefixBytes = bodyPrefixBytes,
+                )
+            } catch (_: SocketTimeoutException) {
+                // Slow hosts (e.g., archive.org) can exceed the 3s pre-flight
+                // probe budget; fail open to yt-dlp rather than failing the task.
+                return StreamClassification(
+                    kind = StreamKind.FALLBACK_YTDLP,
+                    finalUrl = currentUrl,
                 )
             } catch (_: Exception) {
                 return StreamClassification(

@@ -1,5 +1,8 @@
 package com.junkfood.seal.ui.page.downloadv2
 
+import com.junkfood.seal.download.BatchGroup
+import com.junkfood.seal.download.BatchOps
+import com.junkfood.seal.download.MatchOps
 import com.junkfood.seal.download.MatchPhase
 import com.junkfood.seal.download.Task
 import com.junkfood.seal.download.phase
@@ -162,3 +165,16 @@ internal fun resolveEmptyState(
         Filter.Playlist -> null
     }
 }
+
+/**
+ * Returns batch ids eligible for one-tap "Clear inactive" in the Playlist tab:
+ * batches with zero active/queued work that hold failed, canceled, or unmatched
+ * review entries. Active downloads and clean finished playlists are untouched.
+ */
+internal fun inactivePlaylistBatchIds(groups: List<BatchGroup>): List<String> =
+    groups.mapNotNull { group ->
+        val summary = BatchOps.summary(group.entries)
+        val hasInactiveEntries =
+            summary.failed > 0 || summary.canceled > 0 || MatchOps.reviewVisible(group.entries)
+        group.batch.id.takeIf { summary.unfinished == 0 && hasInactiveEntries }
+    }

@@ -46,6 +46,7 @@ import com.junkfood.seal.ui.common.animatedComposableVariant
 import com.junkfood.seal.ui.common.arg
 import com.junkfood.seal.ui.common.id
 import com.junkfood.seal.ui.common.slideInVerticallyComposable
+import com.junkfood.seal.ui.page.browser.SniffBrowserPage
 import com.junkfood.seal.ui.page.command.TaskListPage
 import com.junkfood.seal.ui.page.command.TaskLogPage
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
@@ -165,7 +166,13 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
                             view.slightHapticFeedback()
                             scope.launch { drawerState.open() }
                         },
+                        onOpenBrowser = {
+                            navController.navigate(Route.SNIFF_BROWSER) { launchSingleTop = true }
+                        },
                     )
+                }
+                animatedComposable(Route.SNIFF_BROWSER) {
+                    SniffBrowserPage(onNavigateBack = onNavigateBack)
                 }
                 animatedComposable(Route.DOWNLOADS) { VideoListPage { onNavigateBack() } }
                 animatedComposableVariant(Route.TASK_LIST) {

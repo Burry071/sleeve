@@ -509,8 +509,8 @@
     <string name="dismiss_playlist">Dismiss playlist</string>
     <string name="dismiss_playlist_message">Stop unfinished songs and remove this playlist from Downloads? Downloaded files are kept.</string>
     <string name="match_badge">%1$d%% match · needs review</string>
-    <string name="match_badge_short">Review</string>
-    <string name="match_held_badge">Needs a pick</string>
+    <string name="match_badge_short">Low match</string>
+    <string name="match_held_badge">Unmatched</string>
     <string name="match_paste_link_hint">Found a full-book upload the search missed? Paste its YouTube link.</string>
     <string name="match_use_link">Use link</string>
     <string name="match_split_title">Complete set — %1$d parts</string>
@@ -523,7 +523,7 @@
     <string name="match_swap_fetch_failed">Couldn\'t start</string>
     <string name="match_swap_refused">Not ready to download yet</string>
     <string name="match_accept_all_hint">Accept all is off while picks differ — apply them, or pick the original again.</string>
-    <string name="review_matches">Review matches (%1$d)</string>
+    <string name="review_matches">Review (%1$d)</string>
     <string name="batch_notification_review">%1$d pick(s) need a review</string>
     <string name="match_review_title">Review matches</string>
     <string name="match_review_hint">Some songs were matched with low confidence. Pick a different version to re-download just that song.</string>
@@ -608,8 +608,9 @@
     <string name="battery_settings">Battery settings</string>
     <string name="format_most_compatible_mp4">Most compatible (MP4)</string>
     <string name="quick_settings">Quick settings</string>
-    <string name="pick_match">Pick match</string>
-    <string name="review_match">Review match</string>
+    <string name="pick_match">Review</string>
+    <string name="review_match">Review</string>
+    <string name="clear_inactive">Clear inactive</string>
     <string name="live_record_limit">Live record limit</string>
     <string name="live_record_limit_off">Off</string>
     <string name="live_record_limit_30m">30m</string>
@@ -628,4 +629,26 @@
     <string name="card_error_network">Connection lost — check network and retry</string>
     <string name="card_error_rate_limited">Site temporarily rate-limited — try again shortly</string>
     <string name="card_error_low_storage">Not enough storage space</string>
+    <string name="browse_and_grab">Browse &amp; grab</string>
+    <string name="browser_url_placeholder">Search or enter website URL</string>
+    <string name="browser_blocked_scheme">Only http and https links are allowed</string>
+    <string name="browser_adblock_on">Ad blocker enabled</string>
+    <string name="browser_adblock_off">Ad blocker disabled</string>
+    <string name="browser_back">Go back</string>
+    <string name="browser_refresh">Refresh</string>
+    <string name="browser_stop">Stop loading</string>
+    <string name="browser_empty_title">Browse &amp; grab public streams</string>
+    <string name="browser_empty_hint">Open a website above and start playback. Sleeve detects public, unencrypted video and audio streams automatically.</string>
+    <string name="browser_streams_found_one">1 stream found</string>
+    <string name="browser_streams_found_many">%1$d streams found</string>
+    <string name="browser_detected_streams">Detected streams</string>
+    <string name="browser_non_drm_note">Public, unencrypted streams only</string>
+    <string name="browser_other_detected_files">Other detected files (%1$d)</string>
+    <string name="browser_added_to_downloads">Added to Active downloads</string>
+    <string name="browser_view_downloads">View</string>
+    <string name="browser_stream_blocked">Stream URL is not supported</string>
+    <string name="browser_badge_stream">Stream</string>
+    <string name="browser_badge_hls" translatable="false">HLS</string>
+    <string name="browser_badge_dash" translatable="false">DASH</string>
+    <string name="browser_badge_mp4" translatable="false">MP4</string>
 </resources>

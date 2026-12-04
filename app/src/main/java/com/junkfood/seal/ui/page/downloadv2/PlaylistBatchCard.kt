@@ -109,6 +109,18 @@ internal fun hasResumableBatchEntries(entries: List<Pair<Task, Task.State>>): Bo
     BatchOps.resumeTargets(entries).isNotEmpty()
 
 /**
+ * True when every resumable entry in this batch is an [Task.DownloadState.Error],
+ * so the primary recovery label reads "Retry" rather than "Resume".
+ */
+internal fun batchResumeActionIsRetry(entries: List<Pair<Task, Task.State>>): Boolean {
+    val targetIds = BatchOps.resumeTargets(entries).mapTo(mutableSetOf()) { it.id }
+    if (targetIds.isEmpty()) return false
+    return entries
+        .filter { (task, _) -> task.id in targetIds }
+        .all { (_, state) -> state.downloadState is Task.DownloadState.Error }
+}
+
+/**
  * Single-book / single-track batches collapse into one unified card so the book
  * title and status badge are never repeated in both a header and a child row.
  */
@@ -146,6 +158,7 @@ fun PlaylistBatchCard(
 ) {
     val summary = remember(entries) { BatchOps.summary(entries) }
     val canResume = remember(entries) { hasResumableBatchEntries(entries) }
+    val useRetryLabel = remember(entries) { batchResumeActionIsRetry(entries) }
     val reviewCount = remember(entries) { MatchOps.reviewCount(entries) }
     val canStartDownloads by NetworkPolicy.canStartFlow.collectAsStateWithLifecycle()
     // Rows the metered gate parked (both Idle and ReadyWithInfo). Empty on Wi-Fi,
@@ -299,7 +312,11 @@ fun PlaylistBatchCard(
                         }
                         canResume -> {
                             FilledTonalButton(onClick = onResume) {
-                                Text(stringResource(R.string.resume))
+                                Text(
+                                    stringResource(
+                                        if (useRetryLabel) R.string.retry else R.string.resume
+                                    )
+                                )
                             }
                         }
                         shouldShowRowActionButton(state.downloadState, phase) -> {
@@ -412,7 +429,9 @@ fun PlaylistBatchCard(
                     TextButton(onClick = onStop) { Text(stringResource(R.string.stop)) }
                 }
                 if (canResume) {
-                    TextButton(onClick = onResume) { Text(stringResource(R.string.resume)) }
+                    TextButton(onClick = onResume) {
+                        Text(stringResource(if (useRetryLabel) R.string.retry else R.string.resume))
+                    }
                 }
                 // The single review entry: only after the batch finishes and
                 // only while at least one flagged pick is still unacknowledged.
