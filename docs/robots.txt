@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://burry071.github.io/sleeve/sitemap.xml
