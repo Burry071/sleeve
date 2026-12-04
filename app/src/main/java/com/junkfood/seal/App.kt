@@ -27,6 +27,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.download.DownloaderV2Impl
+import com.junkfood.seal.download.engine.GhostHttpTransferEngine
 import com.junkfood.seal.download.engine.Nm3u8TransferEngine
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.junkfood.seal.ui.page.settings.directory.Directory
@@ -145,6 +146,19 @@ class App : Application(), ImageLoaderFactory {
         audioDownloadDir = AUDIO_DIRECTORY.getString(File(videoDownloadDir, "Audio").absolutePath)
         if (!PreferenceUtil.containsKey(COMMAND_DIRECTORY)) {
             COMMAND_DIRECTORY.updateString(videoDownloadDir)
+        }
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching {
+                val privateDir = runCatching { privateDownloadDir }.getOrNull()
+                val ghostSweepDirs =
+                    (listOfNotNull(videoDownloadDir, audioDownloadDir, privateDir)
+                        .distinct()
+                        .map(::File) + cacheDir)
+                        .distinctBy { it.path }
+                ghostSweepDirs.forEach { dir ->
+                    GhostHttpTransferEngine.sweepStaleGhostArtifacts(dir)
+                }
+            }
         }
         // Downloads completed before the history-insert fix landed live only on
         // disk; restore their rows once the directories are resolved.

@@ -1417,5 +1417,820 @@ class SegmentTelemetryAndFailoverTest(unittest.TestCase):
         self.assertEqual([], os.listdir(tmp))
 
 
+class CheckpointResumeJournalTest(unittest.TestCase):
+    def _start_checkpoint_server(
+        self,
+        payload,
+        etag=None,
+        last_modified=None,
+        drop_rule=None,
+        recorded_ranges=None,
+        on_get=None,
+    ):
+        import http.server
+
+        lock = threading.Lock()
+
+        class CheckpointHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send_validators(self):
+                if etag is not None:
+                    self.send_header("ETag", etag)
+                if last_modified is not None:
+                    self.send_header("Last-Modified", last_modified)
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self._send_validators()
+                self.end_headers()
+
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    spec = rng[6:]
+                    s_str, _, e_str = spec.partition("-")
+                    start = int(s_str)
+                    end = int(e_str) if e_str else len(payload) - 1
+                    if recorded_ranges is not None:
+                        with lock:
+                            recorded_ranges.append((start, end, self.headers.get("If-Range")))
+                    if on_get is not None:
+                        on_get(start, end)
+                    chunk = payload[start : end + 1]
+                    cutoff = drop_rule(start, end) if drop_rule is not None else None
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self._send_validators()
+                    self.end_headers()
+                    if cutoff is not None:
+                        if cutoff > 0:
+                            self.wfile.write(chunk[:cutoff])
+                            self.wfile.flush()
+                        self.close_connection = True
+                        return
+                    self.wfile.write(chunk)
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self._send_validators()
+                    self.end_headers()
+                    self.wfile.write(payload)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CheckpointHandler)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
+    def _make_payload(self, size=16384, seed=37):
+        return bytes(((i * seed) + (i // 251) + 11) % 256 for i in range(size))
+
+    def test_interrupted_download_preserves_journal_and_resumes_from_exact_offsets(self):
+        payload = self._make_payload(16384)
+        etag = '"v1-strong-checkpoint"'
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "video.bin")
+        meta_path = out + ".sleeve.meta.json"
+
+        seg01_done = threading.Barrier(2)
+
+        def drop_rule(start, end):
+            # Let segments 0 and 1 complete; drop segment 2 midway and segment 3 midway.
+            if start < 8192:
+                return None
+            # Small pause so segments 0/1 finish cleanly before segment 2 triggers drop.
+            try:
+                seg01_done.wait(timeout=0.5)
+            except threading.BrokenBarrierError:
+                pass
+            return 2048 if start == 8192 else 1024
+
+        port1 = self._start_checkpoint_server(payload, etag=etag, drop_rule=drop_rule)
+        step1 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port1}/video.bin", out, subworkers=4
+        )
+        step1.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step1.state)
+        self.assertEqual("", step1.failover_reason)
+        self.assertTrue(os.path.isfile(meta_path))
+        self.assertFalse(os.path.exists(meta_path + ".tmp"))
+        self.assertFalse(os.path.exists(out + ".tmp"))
+
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            journal = json.load(fh)
+        self.assertEqual(1, journal["version"])
+        self.assertEqual(etag, journal["etag"])
+        self.assertEqual(len(payload), journal["contentLength"])
+        part_dir = os.path.join(tmp, journal["partDir"])
+        self.assertTrue(os.path.isdir(part_dir))
+        saved_segments = journal["segments"]
+        self.assertEqual(4, len(saved_segments))
+        resumed_total = sum(s["downloaded"] for s in saved_segments)
+        self.assertGreater(resumed_total, 0)
+        self.assertLess(resumed_total, len(payload))
+        # Ensure at least one segment has partial (>0 and <len) progress to prove offset resume.
+        partial_segs = [
+            s for s in saved_segments if 0 < s["downloaded"] < (s["end"] - s["start"] + 1)
+        ]
+        self.assertGreaterEqual(len(partial_segs), 1)
+
+        # Second run resumes from exact saved byte offsets.
+        run2_ranges = []
+        first_snap = []
+
+        def capture_first_snap(start, end):
+            if not first_snap:
+                first_snap.append(step2.snapshot())
+
+        port2 = self._start_checkpoint_server(
+            payload,
+            etag=etag,
+            recorded_ranges=run2_ranges,
+            on_get=capture_first_snap,
+        )
+        step2 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port2}/video.bin", out, subworkers=4
+        )
+        step2.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step2.state, step2.error)
+        self.assertEqual(1, len(first_snap))
+        # Resumed snapshot immediately reflects pre-existing progress without double-counting.
+        self.assertGreaterEqual(first_snap[0]["downloaded"], resumed_total)
+        self.assertLessEqual(first_snap[0]["downloaded"], len(payload))
+
+        # Verify Range headers only fetched remaining bytes past saved offsets.
+        expected_ranges = {
+            (s["start"] + s["downloaded"], s["end"])
+            for s in saved_segments
+            if s["downloaded"] < (s["end"] - s["start"] + 1)
+        }
+        actual_ranges = {(s, e) for s, e, _ in run2_ranges}
+        self.assertEqual(expected_ranges, actual_ranges)
+        for _, _, if_range in run2_ranges:
+            self.assertEqual(etag, if_range)
+
+        # Final file matches byte-for-byte and telemetry shows exact total.
+        final_snap = step2.snapshot()
+        self.assertEqual(len(payload), final_snap["downloaded"])
+        for seg in final_snap["segments"]:
+            self.assertEqual(seg["total"], seg["downloaded"])
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(["video.bin"], os.listdir(tmp))
+
+    def test_last_modified_only_checkpoint_resumes_cleanly(self):
+        payload = self._make_payload(8192, seed=53)
+        last_mod = "Wed, 21 Oct 2015 07:28:00 GMT"
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "lm.bin")
+        meta_path = out + ".sleeve.meta.json"
+
+        port1 = self._start_checkpoint_server(
+            payload,
+            etag=None,
+            last_modified=last_mod,
+            drop_rule=lambda s, e: 512 if s >= 4096 else None,
+        )
+        step1 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port1}/lm.bin", out, subworkers=4
+        )
+        step1.run()
+        self.assertEqual(sleeve_engine.ERROR, step1.state)
+        self.assertTrue(os.path.isfile(meta_path))
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            journal = json.load(fh)
+        self.assertIsNone(journal["etag"])
+        self.assertEqual(last_mod, journal["lastModified"])
+
+        run2_ranges = []
+        port2 = self._start_checkpoint_server(
+            payload, etag=None, last_modified=last_mod, recorded_ranges=run2_ranges
+        )
+        step2 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port2}/lm.bin", out, subworkers=4
+        )
+        step2.run()
+        self.assertEqual(sleeve_engine.COMPLETED, step2.state, step2.error)
+        self.assertTrue(any(s > 0 and s % 2048 != 0 for s, _, _ in run2_ranges))
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(["lm.bin"], os.listdir(tmp))
+
+    def test_unjournaled_trailing_bytes_truncated_to_checkpoint_offset_on_resume(self):
+        payload = self._make_payload(8192, seed=71)
+        etag = '"v1-trunc"'
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "trunc.bin")
+        meta_path = out + ".sleeve.meta.json"
+
+        port1 = self._start_checkpoint_server(
+            payload, etag=etag, drop_rule=lambda s, e: 500 if s == 4096 else None
+        )
+        step1 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port1}/trunc.bin", out, subworkers=4
+        )
+        step1.run()
+        self.assertEqual(sleeve_engine.ERROR, step1.state)
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            journal = json.load(fh)
+        part_dir = os.path.join(tmp, journal["partDir"])
+        part2 = os.path.join(part_dir, "002.part")
+        recorded_d = journal["segments"][2]["downloaded"]
+        self.assertLess(recorded_d, 2048 - 100)
+        # Append unjournaled garbage bytes (within segment length) to simulate crash mid-write.
+        with open(part2, "ab") as fh:
+            fh.write(b"\xff" * 64)
+
+        port2 = self._start_checkpoint_server(payload, etag=etag)
+        step2 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port2}/trunc.bin", out, subworkers=4
+        )
+        step2.run()
+        self.assertEqual(sleeve_engine.COMPLETED, step2.state, step2.error)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(["trunc.bin"], os.listdir(tmp))
+
+    def test_strict_validator_rejections_wipe_stale_checkpoint_and_restart_from_zero(self):
+        cases = (
+            "changed_strong_etag",
+            "weak_etag_on_probe",
+            "weak_etag_in_journal",
+            "changed_content_length",
+            "corrupted_truncated_json",
+            "missing_part_file",
+            "oversized_part_file",
+            "symlink_part_file",
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                payload1 = self._make_payload(8192, seed=19)
+                payload2 = (
+                    self._make_payload(6144, seed=29)
+                    if case == "changed_content_length"
+                    else self._make_payload(8192, seed=29)
+                )
+                etag1 = '"strong-v1"'
+                tmp = tempfile.mkdtemp()
+                self.addCleanup(lambda d=tmp: __import__("shutil").rmtree(d, ignore_errors=True))
+                out = os.path.join(tmp, "asset.bin")
+                meta_path = out + ".sleeve.meta.json"
+
+                # Run 1 creates a valid interrupted checkpoint.
+                port1 = self._start_checkpoint_server(
+                    payload1,
+                    etag=etag1,
+                    drop_rule=lambda s, e: 512 if s >= 2048 else None,
+                )
+                step1 = sleeve_engine.SegmentedHttpStep(
+                    f"http://127.0.0.1:{port1}/asset.bin", out, subworkers=4
+                )
+                step1.run()
+                self.assertEqual(sleeve_engine.ERROR, step1.state)
+                self.assertTrue(os.path.isfile(meta_path))
+                with open(meta_path, "r", encoding="utf-8") as fh:
+                    journal = json.load(fh)
+                old_part_dir = os.path.join(tmp, journal["partDir"])
+                self.assertTrue(os.path.isdir(old_part_dir))
+
+                etag2 = etag1
+                last_mod2 = None
+                external_dir = None
+                external_file = None
+
+                if case == "changed_strong_etag":
+                    etag2 = '"strong-v2"'
+                elif case == "weak_etag_on_probe":
+                    etag2 = 'W/"strong-v1"'
+                    last_mod2 = "Wed, 21 Oct 2015 07:28:00 GMT"
+                elif case == "weak_etag_in_journal":
+                    journal["etag"] = 'W/"strong-v1"'
+                    with open(meta_path, "w", encoding="utf-8") as fh:
+                        json.dump(journal, fh)
+                elif case == "corrupted_truncated_json":
+                    with open(meta_path, "w", encoding="utf-8") as fh:
+                        fh.write('{"version": 1, "etag":')
+                elif case == "missing_part_file":
+                    # Find a segment with downloaded > 0 and delete its .part file.
+                    for seg in journal["segments"]:
+                        if seg["downloaded"] > 0:
+                            os.remove(os.path.join(old_part_dir, f"{seg['index']:03d}.part"))
+                            break
+                elif case == "oversized_part_file":
+                    part0 = os.path.join(old_part_dir, "000.part")
+                    with open(part0, "wb") as fh:
+                        fh.write(b"Z" * (len(payload1) // 4 + 100))
+                elif case == "symlink_part_file":
+                    external_dir = tempfile.mkdtemp()
+                    self.addCleanup(
+                        lambda d=external_dir: __import__("shutil").rmtree(d, ignore_errors=True)
+                    )
+                    external_file = os.path.join(external_dir, "keep.txt")
+                    with open(external_file, "wb") as fh:
+                        fh.write(b"untouched-secret")
+                    part0 = os.path.join(old_part_dir, "000.part")
+                    if os.path.exists(part0):
+                        os.remove(part0)
+                    try:
+                        os.symlink(external_file, part0)
+                    except OSError:
+                        self.skipTest("symlinks unsupported in this environment")
+
+                run2_ranges = []
+                port2 = self._start_checkpoint_server(
+                    payload2,
+                    etag=etag2,
+                    last_modified=last_mod2,
+                    recorded_ranges=run2_ranges,
+                )
+                step2 = sleeve_engine.SegmentedHttpStep(
+                    f"http://127.0.0.1:{port2}/asset.bin", out, subworkers=4
+                )
+                step2.run()
+
+                self.assertEqual(sleeve_engine.COMPLETED, step2.state, step2.error)
+                # Restarted cleanly from byte 0 across all 4 segments.
+                starts = sorted(s for s, _, _ in run2_ranges)
+                span2 = len(payload2) // 4
+                self.assertEqual([0, span2, 2 * span2, 3 * span2], starts)
+                with open(out, "rb") as fh:
+                    self.assertEqual(payload2, fh.read())
+                if case == "symlink_part_file":
+                    with open(external_file, "rb") as fh:
+                        self.assertEqual(b"untouched-secret", fh.read())
+                else:
+                    self.assertEqual(["asset.bin"], os.listdir(tmp))
+                    self.assertFalse(os.path.exists(old_part_dir))
+
+    def test_journal_never_persists_secrets_or_query_tokens(self):
+        import hashlib
+
+        payload = self._make_payload(8192, seed=41)
+        etag = '"sec-v1"'
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "secret.mp4")
+        meta_path = out + ".sleeve.meta.json"
+
+        port = self._start_checkpoint_server(
+            payload, etag=etag, drop_rule=lambda s, e: 512 if s >= 4096 else None
+        )
+        url = f"http://127.0.0.1:{port}/media/secret.mp4?token=secret123&sig=xyz#fragToken"
+        step = sleeve_engine.SegmentedHttpStep(
+            url,
+            out,
+            headers={
+                "Cookie": "sid=cookieSecretValue",
+                "Authorization": "Bearer authSecretValue",
+                "Proxy-Authorization": "Basic proxySecretValue",
+                "Referer": "https://private.example.com/refSecret?x=1",
+            },
+            subworkers=4,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertTrue(os.path.isfile(meta_path))
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        for forbidden in (
+            "secret123",
+            "sig=xyz",
+            "fragToken",
+            "cookieSecretValue",
+            "authSecretValue",
+            "proxySecretValue",
+            "refSecret",
+            "Cookie",
+            "Authorization",
+            "Proxy-Authorization",
+            "Referer",
+        ):
+            self.assertNotIn(forbidden, raw)
+
+        parsed = json.loads(raw)
+        self.assertEqual(
+            {
+                "version",
+                "urlHash",
+                "etag",
+                "lastModified",
+                "contentLength",
+                "partDir",
+                "segments",
+                "updatedAt",
+            },
+            set(parsed.keys()),
+        )
+        expected_hash = hashlib.sha256(
+            f"http://127.0.0.1:{port}/media/secret.mp4".encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(expected_hash, parsed["urlHash"])
+
+    def test_explicit_cancel_removes_journal_and_parts_even_with_strong_etag(self):
+        payload = self._make_payload(8192, seed=61)
+        etag = '"cancel-v1"'
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "cancelled.bin")
+
+        wrote_partial = threading.Event()
+        release = threading.Event()
+
+        import http.server
+
+        class SlowStrongHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("ETag", etag)
+                self.end_headers()
+
+            def do_GET(self):
+                rng = self.headers.get("Range", "bytes=0-0")[6:]
+                s_str, _, e_str = rng.partition("-")
+                start, end = int(s_str), int(e_str)
+                chunk = payload[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("ETag", etag)
+                self.end_headers()
+                try:
+                    self.wfile.write(chunk[:256])
+                    self.wfile.flush()
+                    wrote_partial.set()
+                    release.wait(3.0)
+                    self.wfile.write(chunk[256:])
+                    self.wfile.flush()
+                except OSError:
+                    pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowStrongHandler)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(release.set)
+
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/cancelled.bin",
+            out,
+            subworkers=4,
+            journal_interval=0.0,
+        )
+        worker = threading.Thread(target=step.run, daemon=True)
+        worker.start()
+        self.assertTrue(wrote_partial.wait(2.0))
+        time.sleep(0.05)
+        step.cancel()
+        release.set()
+        worker.join(3.0)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(sleeve_engine.CANCELLED, step.state)
+        self.assertEqual([], os.listdir(tmp))
+
+    def test_clear_checkpoint_helper_removes_only_target_artifacts_and_guards_paths(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        for name in (
+            "target.mp4",
+            "target.mp4.sleeve.meta.json",
+            "target.mp4.sleeve.meta.json.tmp",
+            "target.mp4.tmp",
+            "other.mp4.sleeve.meta.json",
+        ):
+            with open(os.path.join(tmp, name), "wb") as fh:
+                fh.write(b"data")
+        pdir = os.path.join(tmp, "target.mp4.parts-abcd1234")
+        os.makedirs(pdir)
+        with open(os.path.join(pdir, "000.part"), "wb") as fh:
+            fh.write(b"part")
+
+        bad = json.loads(sleeve_engine.clear_checkpoint(tmp, "../escape.mp4"))
+        self.assertFalse(bad["ok"])
+        self.assertEqual(0, bad["removed"])
+
+        res = json.loads(sleeve_engine.clear_checkpoint(tmp, "target.mp4"))
+        self.assertTrue(res["ok"])
+        self.assertEqual(4, res["removed"])
+        self.assertEqual(sorted(["target.mp4", "other.mp4.sleeve.meta.json"]), sorted(os.listdir(tmp)))
+
+
+class AdaptiveWorkerStepDownTest(unittest.TestCase):
+    def test_step_down_workers_ladder(self):
+        self.assertEqual(4, sleeve_engine._step_down_workers(16))
+        self.assertEqual(4, sleeve_engine._step_down_workers(8))
+        self.assertEqual(4, sleeve_engine._step_down_workers(5))
+        self.assertEqual(2, sleeve_engine._step_down_workers(4))
+        self.assertEqual(2, sleeve_engine._step_down_workers(3))
+        self.assertEqual(1, sleeve_engine._step_down_workers(2))
+        self.assertEqual(0, sleeve_engine._step_down_workers(1))
+        self.assertEqual(0, sleeve_engine._step_down_workers(0))
+
+    def test_429_and_503_step_down_monotonically_and_finish_byte_for_byte(self):
+        import http.server
+
+        payload = bytes(((i * 43) + 7) % 256 for i in range(16384))
+        for status in (429, 503):
+            with self.subTest(status=status):
+                tmp = tempfile.mkdtemp()
+                self.addCleanup(lambda d=tmp: __import__("shutil").rmtree(d, ignore_errors=True))
+                out = os.path.join(tmp, "adaptive.bin")
+                observed_workers = []
+                observed_engines = []
+                obs_lock = threading.Lock()
+                step_holder = [None]
+                reasons = []
+
+                class AdaptiveHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, *args):
+                        pass
+
+                    def do_HEAD(self):
+                        self.send_response(200)
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Length", str(len(payload)))
+                        self.send_header("ETag", '"adaptive-v1"')
+                        self.end_headers()
+
+                    def do_GET(self):
+                        step_obj = step_holder[0]
+                        snap = step_obj.snapshot()
+                        with step_obj._lock:
+                            active = step_obj._active_workers
+                        with obs_lock:
+                            observed_workers.append(active)
+                            observed_engines.append(snap["engine"])
+                        if active > 2:
+                            self.send_response(status)
+                            self.end_headers()
+                            return
+                        rng = self.headers.get("Range", "bytes=0-0")[6:]
+                        s_str, _, e_str = rng.partition("-")
+                        start = int(s_str)
+                        end = int(e_str) if e_str else len(payload) - 1
+                        chunk = payload[start : end + 1]
+                        self.send_response(206)
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                        self.send_header("Content-Length", str(len(chunk)))
+                        self.send_header("ETag", '"adaptive-v1"')
+                        self.end_headers()
+                        self.wfile.write(chunk)
+
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AdaptiveHandler)
+                thread = threading.Thread(
+                    target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+                )
+                thread.start()
+                self.addCleanup(server.server_close)
+                self.addCleanup(server.shutdown)
+
+                step = sleeve_engine.SegmentedHttpStep(
+                    f"http://127.0.0.1:{server.server_address[1]}/adaptive.bin",
+                    out,
+                    subworkers=8,
+                    on_failover=reasons.append,
+                    step_down_base_delay=0.005,
+                    step_down_max_delay=0.02,
+                )
+                step_holder[0] = step
+                step.run()
+
+                self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+                self.assertEqual([], reasons)
+                self.assertEqual("", step.failover_reason)
+                self.assertEqual("Ghost 2x", step.snapshot()["engine"])
+                # Verify step-down ladder emitted Ghost 4x and Ghost 2x and never scaled back up.
+                self.assertIn("Ghost 4x", observed_engines)
+                self.assertIn("Ghost 2x", observed_engines)
+                for prev, curr in zip(observed_workers, observed_workers[1:]):
+                    self.assertLessEqual(curr, prev, f"workers scaled back up: {observed_workers}")
+                with open(out, "rb") as fh:
+                    self.assertEqual(payload, fh.read())
+                self.assertEqual(["adaptive.bin"], os.listdir(tmp))
+
+    def test_429_down_to_one_worker_triggers_single_failover_and_cleans_scratch(self):
+        import http.server
+
+        payload = b"z" * 8192
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "always429.bin")
+        observed_workers = []
+        observed_engines = []
+        obs_lock = threading.Lock()
+        step_holder = [None]
+        reasons = []
+
+        class Always429Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("ETag", '"always-429"')
+                self.end_headers()
+
+            def do_GET(self):
+                step_obj = step_holder[0]
+                snap = step_obj.snapshot()
+                with step_obj._lock:
+                    active = step_obj._active_workers
+                with obs_lock:
+                    observed_workers.append(active)
+                    observed_engines.append(snap["engine"])
+                self.send_response(429)
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Always429Handler)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/always429.bin",
+            out,
+            subworkers=8,
+            on_failover=reasons.append,
+            step_down_base_delay=0.005,
+            step_down_max_delay=0.02,
+        )
+        step_holder[0] = step
+        step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual("HTTP 429", step.failover_reason)
+        self.assertEqual(["HTTP 429"], reasons)
+        # Observed monotonic descent through 8 -> 4 -> 2 -> 1 before failover.
+        distinct_levels = []
+        for w in observed_workers:
+            if not distinct_levels or distinct_levels[-1] != w:
+                distinct_levels.append(w)
+        self.assertEqual([8, 4, 2, 1], distinct_levels)
+        self.assertIn("Ghost 4x", observed_engines)
+        self.assertIn("Ghost 2x", observed_engines)
+        self.assertIn("Ghost", observed_engines)
+        self.assertEqual([], os.listdir(tmp))
+
+    def test_sustained_throttling_steps_down_segmented_workers_before_failover(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "throttled-seg.bin")
+        now = [100.0]
+        now_lock = threading.Lock()
+        reasons = []
+        observed_workers = []
+
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://cdn.example.com/throttled-seg.bin",
+            out,
+            subworkers=4,
+            throttle_bps=10_000,
+            throttle_grace_seconds=2.0,
+            throttle_min_bytes=100,
+            on_failover=reasons.append,
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        step.probe = lambda: (40_000, True)
+        step.total = 40_000
+
+        class SlowRangeResp:
+            status = 206
+
+            def __init__(self, start, end):
+                self._start = start
+                self._end = end
+                self._sent = 0
+                self.closed = False
+
+            def getheader(self, name, default=None):
+                if name.lower() == "content-range":
+                    return f"bytes {self._start}-{self._end}/40000"
+                return default
+
+            def read(self, n=-1):
+                if self.closed:
+                    raise OSError("closed")
+                with now_lock:
+                    now[0] += 1.0
+                rem = (self._end - self._start + 1) - self._sent
+                if rem <= 0:
+                    return b""
+                chunk_len = min(50, rem)
+                self._sent += chunk_len
+                return b"s" * chunk_len
+
+            def close(self):
+                self.closed = True
+
+        def fake_request_range(url, start, end):
+            with step._lock:
+                observed_workers.append(step._active_workers)
+            conn = TrackedConn()
+            resp = SlowRangeResp(start, end)
+            with step._lock:
+                step._conns.add(conn)
+            return conn, "/throttled-seg.bin", url, resp
+
+        step._request_range = fake_request_range
+
+        def fake_monotonic():
+            with now_lock:
+                return now[0]
+
+        with mock.patch.object(sleeve_engine.time, "monotonic", side_effect=fake_monotonic):
+            step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual("throttled", step.failover_reason)
+        self.assertEqual(["throttled"], reasons)
+        distinct_levels = []
+        for w in observed_workers:
+            if not distinct_levels or distinct_levels[-1] != w:
+                distinct_levels.append(w)
+        self.assertEqual([4, 2, 1], distinct_levels)
+        self.assertEqual([], os.listdir(tmp))
+
+    def test_cancel_during_step_down_backoff_exits_promptly_and_cleans_scratch(self):
+        import http.server
+
+        payload = b"k" * 4096
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "backoff-cancel.bin")
+        got_429 = threading.Event()
+
+        class BackoffHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("ETag", '"backoff-cancel"')
+                self.end_headers()
+
+            def do_GET(self):
+                got_429.set()
+                self.send_response(429)
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BackoffHandler)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/backoff-cancel.bin",
+            out,
+            subworkers=4,
+            step_down_base_delay=5.0,
+            step_down_max_delay=5.0,
+        )
+        worker = threading.Thread(target=step.run, daemon=True)
+        worker.start()
+        self.assertTrue(got_429.wait(2.0))
+        time.sleep(0.05)
+        started = time.monotonic()
+        step.cancel()
+        worker.join(2.0)
+
+        self.assertFalse(worker.is_alive())
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(sleeve_engine.CANCELLED, step.state)
+        self.assertEqual([], os.listdir(tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

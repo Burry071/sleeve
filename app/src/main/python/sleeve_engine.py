@@ -15,10 +15,12 @@ JSON string so the bridge has no PyObject conversion ambiguity:
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -43,6 +45,11 @@ _FAILOVER_HTTP_STATUSES = frozenset({403, 429, 503})
 _DEFAULT_THROTTLE_BPS = 32 * 1024
 _DEFAULT_THROTTLE_GRACE_SECONDS = 12.0
 _DEFAULT_THROTTLE_MIN_BYTES = 256 * 1024
+_JOURNAL_VERSION = 1
+_JOURNAL_SUFFIX = ".sleeve.meta.json"
+_DEFAULT_JOURNAL_INTERVAL = 1.0
+_DEFAULT_STEP_DOWN_BASE_DELAY = 0.05
+_DEFAULT_STEP_DOWN_MAX_DELAY = 0.4
 _DIRECT_VIDEO_EXT = {
     ".mp4",
     ".m4v",
@@ -161,8 +168,172 @@ def _strip_sensitive_headers(headers):
     return {k: v for k, v in headers.items() if k.lower() not in _SENSITIVE_HEADERS}
 
 
+def _is_strong_etag(etag):
+    """Return True if `etag` is a non-empty strong ETag (not weak W/ or w/)."""
+    if not isinstance(etag, str):
+        return False
+    s = etag.strip()
+    return bool(s) and not s.startswith(("W/", "w/"))
+
+
+def _url_hash(url):
+    """SHA-256 hex digest of normalized scheme://host[:port]/path (no query/fragment/userinfo)."""
+    parsed = urllib.parse.urlsplit(url or "")
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    default_port = 443 if scheme == "https" else (80 if scheme == "http" else None)
+    netloc = f"{host}:{port}" if (port is not None and port != default_port) else host
+    path = parsed.path or "/"
+    normalized = f"{scheme}://{netloc}{path}"
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _step_down_workers(current):
+    """Monotonic concurrency step-down ladder: >4 -> 4, >2 -> 2, >1 -> 1, else 0."""
+    n = int(current)
+    if n > 4:
+        return 4
+    if n > 2:
+        return 2
+    if n > 1:
+        return 1
+    return 0
+
+
+def _real_prefix(path):
+    real = os.path.realpath(path)
+    return real if real.endswith(os.sep) else real + os.sep
+
+
+def _is_safe_basename(name):
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and name not in (".", "..")
+        and "/" not in name
+        and "\\" not in name
+        and ".." not in name
+        and os.path.basename(name) == name
+    )
+
+
+def _safe_remove_file_inside(path, parent_prefix):
+    if not os.path.lexists(path) or os.path.islink(path):
+        return False
+    if not os.path.realpath(path).startswith(parent_prefix):
+        return False
+    if not os.path.isfile(path):
+        return False
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
+def _safe_rmtree_inside(path, parent_prefix):
+    if not os.path.lexists(path) or os.path.islink(path):
+        return False
+    if not os.path.realpath(path).startswith(parent_prefix):
+        return False
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+            return True
+        except OSError:
+            return False
+    if not os.path.isdir(path):
+        return False
+    for root, dirs, files in os.walk(path, topdown=False, followlinks=False):
+        for fname in files:
+            fpath = os.path.join(root, fname)
+            if os.path.islink(fpath):
+                continue
+            if not os.path.realpath(fpath).startswith(parent_prefix):
+                continue
+            try:
+                os.remove(fpath)
+            except OSError:
+                pass
+        for dname in dirs:
+            dpath = os.path.join(root, dname)
+            if os.path.islink(dpath):
+                continue
+            if not os.path.realpath(dpath).startswith(parent_prefix):
+                continue
+            try:
+                os.rmdir(dpath)
+            except OSError:
+                pass
+    try:
+        os.rmdir(path)
+        return True
+    except OSError:
+        return False
+
+
+def _clear_checkpoint_paths(output_path, keep_part_dir=None):
+    """Safely remove checkpoint journal, temp files, and .parts-* dirs for `output_path`."""
+    parent_dir = os.path.dirname(os.path.abspath(output_path))
+    file_name = os.path.basename(output_path)
+    if not os.path.isdir(parent_dir) or not _is_safe_basename(file_name):
+        return 0
+    parent_prefix = _real_prefix(parent_dir)
+    removed = 0
+    for suffix in (_JOURNAL_SUFFIX, _JOURNAL_SUFFIX + ".tmp", ".tmp"):
+        target = os.path.join(parent_dir, file_name + suffix)
+        if _safe_remove_file_inside(target, parent_prefix):
+            removed += 1
+    parts_prefix = file_name + ".parts-"
+    keep_real = os.path.realpath(keep_part_dir) if keep_part_dir else None
+    try:
+        entries = os.listdir(parent_dir)
+    except OSError:
+        entries = []
+    for entry in entries:
+        if not entry.startswith(parts_prefix):
+            continue
+        candidate = os.path.join(parent_dir, entry)
+        if os.path.islink(candidate):
+            continue
+        if keep_real is not None and os.path.realpath(candidate) == keep_real:
+            continue
+        if _safe_rmtree_inside(candidate, parent_prefix):
+            removed += 1
+    return removed
+
+
+def clear_checkpoint(output_dir, file_name):
+    """Safely remove Ghost checkpoint artifacts for `file_name` inside `output_dir`."""
+    if not isinstance(output_dir, str) or not output_dir or not os.path.isdir(output_dir):
+        return json.dumps({"ok": False, "removed": 0})
+    if not _is_safe_basename(file_name):
+        return json.dumps({"ok": False, "removed": 0})
+    output_path = os.path.join(output_dir, file_name)
+    removed = _clear_checkpoint_paths(output_path)
+    return json.dumps({"ok": True, "removed": removed})
+
+
 class Cancelled(Exception):
     pass
+
+
+class _RoundAborted(Exception):
+    """Internal signal that the current round was aborted for adaptive step-down."""
+
+
+class _StepDownSignal(Exception):
+    """Internal signal from a segmented worker to monotonically reduce concurrency."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class FailoverTrigger(IOError):
@@ -210,6 +381,9 @@ class SegmentedHttpStep:
         throttle_grace_seconds=_DEFAULT_THROTTLE_GRACE_SECONDS,
         throttle_min_bytes=_DEFAULT_THROTTLE_MIN_BYTES,
         on_failover=None,
+        journal_interval=_DEFAULT_JOURNAL_INTERVAL,
+        step_down_base_delay=_DEFAULT_STEP_DOWN_BASE_DELAY,
+        step_down_max_delay=_DEFAULT_STEP_DOWN_MAX_DELAY,
     ):
         self.url = url
         # Redirect-resolved GET target (set by probe). Range fetches must use
@@ -232,15 +406,25 @@ class SegmentedHttpStep:
         self._downloaded = 0
         self.total = -1
         self._lock = threading.RLock()
+        self._journal_lock = threading.Lock()
         self._samples = []
         self._prev_sample = None
         self._segments = []
+        self._segment_bounds = []
         self._tls = threading.local()
         self._cancel = threading.Event()
+        self._user_cancelled = False
         # Live connections, so cancel() can close them and unblock a reader.
         self._conns = set()
-        # Validator captured during probe() for segmented If-Range requests.
+        # Validators captured during probe() for If-Range and checkpoint resume.
         self._if_range = None
+        self._probe_etag = None
+        self._probe_last_modified = None
+        self._journal_interval = max(0.0, float(journal_interval))
+        self._last_journal_write = 0.0
+        # Adaptive worker step-down backoff bounds.
+        self._step_down_base_delay = max(0.0, float(step_down_base_delay))
+        self._step_down_max_delay = max(0.0, float(step_down_max_delay))
         # Auto-failover throttling guard.
         self._throttle_bps = max(0, int(throttle_bps))
         self._throttle_grace_seconds = max(0.0, float(throttle_grace_seconds))
@@ -255,6 +439,9 @@ class SegmentedHttpStep:
         with self._lock:
             workers = self._active_workers
         return f"Ghost {workers}x" if workers > 1 else "Ghost"
+
+    def _has_validator(self):
+        return _is_strong_etag(self._probe_etag) or bool(self._probe_last_modified)
 
     def _notify_failover(self, reason):
         callback = None
@@ -297,6 +484,11 @@ class SegmentedHttpStep:
             else:
                 self._low_speed_since = None
         if trigger_reason is not None:
+            managed = bool(getattr(self._tls, "managed_segment", False))
+            with self._lock:
+                active = self._active_workers
+            if managed and active > 1:
+                raise _StepDownSignal(trigger_reason)
             self._trigger_failover(trigger_reason)
 
     def _add_bytes(self, n, segment_index=None):
@@ -355,6 +547,225 @@ class SegmentedHttpStep:
                 "failoverReason": self.failover_reason,
             }
 
+    # -- checkpoint resume journal --------------------------------------------
+
+    def _sync_segments_from_disk(self, part_dir, bounds):
+        """Reconcile in-memory segment progress with exact on-disk `.part` sizes."""
+        sizes = []
+        for i, (s, e) in enumerate(bounds):
+            seg_len = e - s + 1
+            part_path = os.path.join(part_dir, f"{i:03d}.part")
+            if os.path.isfile(part_path) and not os.path.islink(part_path):
+                try:
+                    sz = min(os.path.getsize(part_path), seg_len)
+                except OSError:
+                    sz = 0
+            else:
+                sz = 0
+            sizes.append(sz)
+        total_saved = sum(sizes)
+        with self._lock:
+            for i, sz in enumerate(sizes):
+                if i < len(self._segments):
+                    self._segments[i]["downloaded"] = sz
+                    self._segments[i]["active"] = False
+            self._downloaded = total_saved
+        return total_saved
+
+    def _write_journal(self, meta_path, part_dir, force=False):
+        """Atomically persist `.sleeve.meta.json` (throttled unless `force=True`)."""
+        if not self._has_validator() or not part_dir or self.total <= 0:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_journal_write) < self._journal_interval:
+            return
+        with self._journal_lock:
+            now = time.monotonic()
+            if not force and (now - self._last_journal_write) < self._journal_interval:
+                return
+            with self._lock:
+                if not self._segments or len(self._segments) != len(self._segment_bounds):
+                    return
+                segs = [
+                    {
+                        "index": i,
+                        "start": s,
+                        "end": e,
+                        "downloaded": min(self._segments[i]["downloaded"], e - s + 1),
+                    }
+                    for i, (s, e) in enumerate(self._segment_bounds)
+                ]
+                self._last_journal_write = now
+            etag = self._probe_etag if _is_strong_etag(self._probe_etag) else None
+            last_mod = self._probe_last_modified or None
+            if not etag and not last_mod:
+                return
+            part_dir_name = os.path.basename(part_dir)
+            if not _is_safe_basename(part_dir_name):
+                return
+            payload = {
+                "version": _JOURNAL_VERSION,
+                "urlHash": _url_hash(self.url),
+                "etag": etag,
+                "lastModified": last_mod,
+                "contentLength": self.total,
+                "partDir": part_dir_name,
+                "segments": segs,
+                "updatedAt": time.time(),
+            }
+            tmp_meta = meta_path + ".tmp"
+            encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            try:
+                with open(tmp_meta, "wb") as fh:
+                    fh.write(encoded)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_meta, meta_path)
+            except OSError:
+                try:
+                    if os.path.exists(tmp_meta):
+                        os.remove(tmp_meta)
+                except OSError:
+                    pass
+
+    def _load_valid_journal(self, meta_path):
+        """Strictly validate `.sleeve.meta.json` before resuming; return None on any mismatch."""
+        if self.total <= 0 or not self._has_validator():
+            return None
+        if not os.path.lexists(meta_path) or os.path.islink(meta_path) or not os.path.isfile(meta_path):
+            return None
+        parent_dir = os.path.dirname(os.path.abspath(self.output_path))
+        if not os.path.isdir(parent_dir):
+            return None
+        parent_prefix = _real_prefix(parent_dir)
+        if not os.path.realpath(meta_path).startswith(parent_prefix):
+            return None
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError, TypeError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        version = data.get("version")
+        if isinstance(version, bool) or version != _JOURNAL_VERSION:
+            return None
+        content_length = data.get("contentLength")
+        if (
+            isinstance(content_length, bool)
+            or not isinstance(content_length, int)
+            or content_length != self.total
+        ):
+            return None
+
+        # Validator match: strong ETag takes strict precedence; weak ETags are always rejected.
+        j_etag = data.get("etag")
+        j_last_mod = data.get("lastModified")
+        if j_etag is not None and not _is_strong_etag(j_etag):
+            return None
+        if _is_strong_etag(self._probe_etag):
+            if not _is_strong_etag(j_etag) or j_etag != self._probe_etag:
+                return None
+        elif self._probe_last_modified:
+            if j_etag is not None:
+                return None
+            if (
+                not isinstance(j_last_mod, str)
+                or not j_last_mod
+                or j_last_mod != self._probe_last_modified
+            ):
+                return None
+        else:
+            return None
+
+        # partDir must be a single safe basename pointing to a non-symlink dir inside parent_dir.
+        part_dir_name = data.get("partDir")
+        expected_prefix = os.path.basename(self.output_path) + ".parts-"
+        if (
+            not _is_safe_basename(part_dir_name)
+            or not part_dir_name.startswith(expected_prefix)
+            or len(part_dir_name) <= len(expected_prefix)
+        ):
+            return None
+        part_dir = os.path.join(parent_dir, part_dir_name)
+        if os.path.islink(part_dir) or not os.path.isdir(part_dir):
+            return None
+        if not os.path.realpath(part_dir).startswith(parent_prefix):
+            return None
+        part_dir_prefix = _real_prefix(part_dir)
+
+        # Contiguous segments covering [0 .. self.total - 1].
+        raw_segments = data.get("segments")
+        if not isinstance(raw_segments, list) or not raw_segments:
+            return None
+        bounds = []
+        downloaded_list = []
+        expected_start = 0
+        for i, seg in enumerate(raw_segments):
+            if not isinstance(seg, dict):
+                return None
+            idx = seg.get("index")
+            s = seg.get("start")
+            e = seg.get("end")
+            d = seg.get("downloaded")
+            if any(isinstance(v, bool) or not isinstance(v, int) for v in (idx, s, e, d)):
+                return None
+            if idx != i or s != expected_start or s < 0 or e < s or e >= self.total:
+                return None
+            seg_len = e - s + 1
+            if d < 0 or d > seg_len:
+                return None
+            bounds.append((s, e))
+            downloaded_list.append(d)
+            expected_start = e + 1
+        if expected_start != self.total:
+            return None
+
+        # Validate every .part file on disk before modifying any file.
+        to_truncate = []
+        for i, ((s, e), d) in enumerate(zip(bounds, downloaded_list)):
+            seg_len = e - s + 1
+            part_path = os.path.join(part_dir, f"{i:03d}.part")
+            if os.path.islink(part_path):
+                return None
+            exists = os.path.lexists(part_path)
+            if d > 0:
+                if not exists or not os.path.isfile(part_path):
+                    return None
+                if not os.path.realpath(part_path).startswith(part_dir_prefix):
+                    return None
+                try:
+                    size = os.path.getsize(part_path)
+                except OSError:
+                    return None
+                if size < d or size > seg_len:
+                    return None
+                if size > d:
+                    to_truncate.append((part_path, d))
+            elif exists:
+                if not os.path.isfile(part_path):
+                    return None
+                if not os.path.realpath(part_path).startswith(part_dir_prefix):
+                    return None
+                try:
+                    size = os.path.getsize(part_path)
+                except OSError:
+                    return None
+                if size > seg_len:
+                    return None
+                if size > 0:
+                    to_truncate.append((part_path, 0))
+
+        # Truncate any unjournaled trailing bytes cleanly so assembled bytes match checkpoint.
+        for part_path, target_size in to_truncate:
+            try:
+                with open(part_path, "r+b") as fh:
+                    fh.truncate(target_size)
+            except OSError:
+                return None
+
+        return part_dir, bounds, downloaded_list
+
     # -- HTTP -----------------------------------------------------------------
 
     def _connect(self, parsed):
@@ -364,6 +775,7 @@ class SegmentedHttpStep:
             )
         else:
             conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=30)
+        round_abort = getattr(self._tls, "round_abort", None)
         with self._lock:
             if self._cancel.is_set():
                 try:
@@ -371,6 +783,12 @@ class SegmentedHttpStep:
                 except Exception:
                     pass
                 raise Cancelled()
+            if round_abort is not None and round_abort.is_set():
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise _RoundAborted()
             self._conns.add(conn)
         return conn
 
@@ -436,24 +854,28 @@ class SegmentedHttpStep:
         raise IOError("too many redirects")
 
     @staticmethod
+    def _extract_validators(resp):
+        raw_etag = (resp.getheader("ETag") or "").strip()
+        strong_etag = raw_etag if _is_strong_etag(raw_etag) else None
+        last_mod = (resp.getheader("Last-Modified") or "").strip() or None
+        return strong_etag, last_mod
+
+    @staticmethod
     def _extract_if_range(resp):
-        etag = (resp.getheader("ETag") or "").strip()
-        if etag and not etag.startswith(("W/", "w/")):
-            return etag
-        last_mod = (resp.getheader("Last-Modified") or "").strip()
-        if last_mod:
-            return last_mod
-        return None
+        strong_etag, last_mod = SegmentedHttpStep._extract_validators(resp)
+        return strong_etag or last_mod
 
     def probe(self):
         """HEAD probe for size + range support, HEAD-fallback to 1-byte GET."""
         self._if_range = None
+        self._probe_etag = None
+        self._probe_last_modified = None
         conn, target, url, resp = self._resolve()
         self._final_url = url
         accept_ranges = (resp.getheader("Accept-Ranges") or "").lower() == "bytes"
         length = resp.getheader("Content-Length")
-        head_if_range = self._extract_if_range(resp)
-        probe_if_range = None
+        head_etag, head_last_mod = self._extract_validators(resp)
+        probe_etag, probe_last_mod = None, None
         self._release(conn, resp)
         print(f"[engine] probe final={urllib.parse.urlsplit(url).netloc} status={resp.status} ranges={accept_ranges} len={length}")
         if not accept_ranges or length is None:
@@ -462,7 +884,7 @@ class SegmentedHttpStep:
                 if resp2.status in _FAILOVER_HTTP_STATUSES:
                     self._trigger_failover(f"HTTP {resp2.status}")
                 cr = resp2.getheader("Content-Range") or ""
-                probe_if_range = self._extract_if_range(resp2)
+                probe_etag, probe_last_mod = self._extract_validators(resp2)
                 resp2.read(16)
                 if resp2.status == 200 and not cr:
                     accept_ranges = False
@@ -474,7 +896,9 @@ class SegmentedHttpStep:
             finally:
                 self._release(conn2, resp2)
             self._final_url = url2
-        self._if_range = head_if_range or probe_if_range
+        self._probe_etag = head_etag or probe_etag
+        self._probe_last_modified = head_last_mod or probe_last_mod
+        self._if_range = self._probe_etag or self._probe_last_modified
         self.total = int(length) if length and length.isdigit() else -1
         return self.total, accept_ranges
 
@@ -483,6 +907,7 @@ class SegmentedHttpStep:
         on every request even after the probe resolved it once)."""
         redirects = 0
         headers = self._headers_for_url(url, self.headers)
+        round_abort = getattr(self._tls, "round_abort", None)
         while True:
             self._validate_url(url)
             headers = self._headers_for_url(url, headers)
@@ -499,6 +924,10 @@ class SegmentedHttpStep:
             try:
                 conn.request("GET", target, headers=req_headers)
                 resp = conn.getresponse()
+                if self._cancel.is_set():
+                    raise Cancelled()
+                if round_abort is not None and round_abort.is_set():
+                    raise _RoundAborted()
                 if resp.status in (301, 302, 303, 307, 308) and resp.getheader("Location"):
                     location = resp.getheader("Location")
                     resp.read(16)
@@ -519,9 +948,23 @@ class SegmentedHttpStep:
                 self._release(conn, resp)
                 raise
 
-    def _run_segment(self, index, url, start, end, part_path):
+    def _run_segment(
+        self,
+        index,
+        url,
+        start,
+        end,
+        part_path,
+        round_abort=None,
+        meta_path=None,
+        part_dir=None,
+    ):
         """Run one segment worker while maintaining per-segment telemetry."""
         self._tls.segment_index = index
+        self._tls.managed_segment = True
+        self._tls.round_abort = round_abort
+        self._tls.meta_path = meta_path
+        self._tls.part_dir = part_dir
         self._set_segment_active(index, True)
         completed = False
         try:
@@ -530,28 +973,62 @@ class SegmentedHttpStep:
         finally:
             self._set_segment_active(index, False, completed=completed)
             self._tls.segment_index = None
+            self._tls.managed_segment = False
+            self._tls.round_abort = None
+            self._tls.meta_path = None
+            self._tls.part_dir = None
+        if (
+            completed
+            and meta_path
+            and part_dir
+            and not self._cancel.is_set()
+            and (round_abort is None or not round_abort.is_set())
+        ):
+            self._write_journal(meta_path, part_dir, force=True)
 
     def _fetch_range(self, url, start, end, part_path):
         """Fetch [start, end] into part_path; resume if a shorter part exists."""
+        round_abort = getattr(self._tls, "round_abort", None)
+        managed = bool(getattr(self._tls, "managed_segment", False))
+        meta_path = getattr(self._tls, "meta_path", None)
+        part_dir = getattr(self._tls, "part_dir", None)
         if self._cancel.is_set():
             raise Cancelled()
+        if round_abort is not None and round_abort.is_set():
+            raise _RoundAborted()
         done = os.path.getsize(part_path) if os.path.exists(part_path) else 0
         expected = end - start + 1
         if done >= expected:
-            self._add_bytes(expected)
+            if not managed:
+                self._add_bytes(expected)
             return
-        if done > 0:
+        if done > 0 and not managed:
             self._add_bytes(done)
         pos = start + done
-        conn, _, resolved, resp = self._request_range(url, pos, end)
+        try:
+            conn, _, resolved, resp = self._request_range(url, pos, end)
+        except (OSError, http.client.HTTPException):
+            if round_abort is not None and round_abort.is_set() and not self._cancel.is_set():
+                raise _RoundAborted()
+            raise
         try:
             if self._cancel.is_set():
                 raise Cancelled()
+            if round_abort is not None and round_abort.is_set():
+                raise _RoundAborted()
             if resp.status == 200:
                 raise RuntimeError("server ignored Range (HTTP 200) or resource changed")
-            if resp.status in _FAILOVER_HTTP_STATUSES:
-                self._notify_failover(f"HTTP {resp.status}")
-                raise FailoverTrigger(f"HTTP {resp.status} for range {start}-{end}")
+            if resp.status == 403:
+                self._notify_failover("HTTP 403")
+                raise FailoverTrigger(f"HTTP 403 for range {start}-{end}")
+            if resp.status in (429, 503):
+                reason = f"HTTP {resp.status}"
+                with self._lock:
+                    active = self._active_workers
+                if managed and active > 1:
+                    raise _StepDownSignal(reason)
+                self._notify_failover(reason)
+                raise FailoverTrigger(f"{reason} for range {start}-{end}")
             if resp.status != 206:
                 raise IOError(f"HTTP {resp.status} for range {start}-{end}")
             cr = resp.getheader("Content-Range")
@@ -562,18 +1039,34 @@ class SegmentedHttpStep:
                         f"Content-Range start mismatch: expected {pos}, got {cr!r}"
                     )
             reader = getattr(resp, "read1", None) or resp.read
-            with open(part_path, "ab") as fh:
-                while True:
-                    if self._cancel.is_set():
-                        raise Cancelled()
-                    chunk = reader(_CHUNK)
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-                    self._add_bytes(len(chunk))
-                    self._check_throttle()
+            try:
+                with open(part_path, "ab") as fh:
+                    while True:
+                        if self._cancel.is_set():
+                            raise Cancelled()
+                        if round_abort is not None and round_abort.is_set():
+                            raise _RoundAborted()
+                        chunk = reader(_CHUNK)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        fh.flush()
+                        self._add_bytes(len(chunk))
+                        if meta_path and part_dir:
+                            self._write_journal(meta_path, part_dir, force=False)
+                        self._check_throttle()
+            except FailoverTrigger:
+                raise
+            except (OSError, http.client.HTTPException):
+                if round_abort is not None and round_abort.is_set() and not self._cancel.is_set():
+                    raise _RoundAborted()
+                raise
         finally:
             self._release(conn, resp)
+        if self._cancel.is_set():
+            raise Cancelled()
+        if round_abort is not None and round_abort.is_set():
+            raise _RoundAborted()
         got = os.path.getsize(part_path)
         if got != expected:
             raise IOError(f"segment truncated: {got}/{expected}")
@@ -585,6 +1078,7 @@ class SegmentedHttpStep:
                 {"index": 0, "downloaded": 0, "total": self.total, "active": True}
             ]
         self._tls.segment_index = 0
+        self._tls.managed_segment = False
         completed = False
         conn, _, _, resp = self._request_range(url, 0, None)
         tmp = self.output_path + ".tmp"
@@ -618,6 +1112,8 @@ class SegmentedHttpStep:
                     os.remove(tmp)
                 except OSError:
                     pass
+            if completed or self._user_cancelled or self.failover_reason:
+                _clear_checkpoint_paths(self.output_path)
 
     def run(self):
         self.state = RUNNING
@@ -631,34 +1127,71 @@ class SegmentedHttpStep:
             if not accept_ranges or self.total <= 0 or self.subworkers <= 1:
                 self._stream_single(self._final_url)
             else:
-                workers = min(self.subworkers, self.total)
-                if workers <= 1:
-                    self._stream_single(self._final_url)
+                meta_path = self.output_path + _JOURNAL_SUFFIX
+                tmp = self.output_path + ".tmp"
+                resumed = self._load_valid_journal(meta_path)
+                if resumed is not None:
+                    part_dir, bounds, initial_downloaded = resumed
+                    workers = min(self.subworkers, len(bounds), self.total)
                 else:
+                    _clear_checkpoint_paths(self.output_path)
+                    workers = min(self.subworkers, self.total)
+                    if workers <= 1:
+                        self._stream_single(self._final_url)
+                        self.state = CANCELLED if self._cancel.is_set() else COMPLETED
+                        return
                     # A fixed ".parts" directory can be left behind by a previous
                     # install (different app UID) and then rejects every write with
                     # EACCES. A per-attempt directory can never be poisoned.
                     part_dir = self.output_path + ".parts-" + uuid.uuid4().hex[:8]
                     os.makedirs(part_dir)
-                    tmp = self.output_path + ".tmp"
-                    try:
-                        span = self.total // workers
-                        bounds = [
-                            (i * span, (self.total - 1) if i == workers - 1 else ((i + 1) * span - 1))
-                            for i in range(workers)
+                    span = self.total // workers
+                    bounds = [
+                        (i * span, (self.total - 1) if i == workers - 1 else ((i + 1) * span - 1))
+                        for i in range(workers)
+                    ]
+                    initial_downloaded = [0] * len(bounds)
+
+                completed = False
+                fatal_exc = None
+                try:
+                    with self._lock:
+                        self._active_workers = workers
+                        self._segment_bounds = list(bounds)
+                        self._segments = [
+                            {
+                                "index": i,
+                                "downloaded": initial_downloaded[i],
+                                "total": e - s + 1,
+                                "active": False,
+                            }
+                            for i, (s, e) in enumerate(bounds)
                         ]
+                        self._downloaded = sum(initial_downloaded)
+                        self._samples = []
+                        self._prev_sample = None
+                        self._low_speed_since = None
+                        self._last_journal_write = time.monotonic() if resumed is not None else 0.0
+
+                    if resumed is None and self._has_validator():
+                        self._write_journal(meta_path, part_dir, force=True)
+
+                    step_index = 0
+                    while True:
+                        if self._cancel.is_set():
+                            raise Cancelled()
+                        pending = []
                         with self._lock:
-                            self._active_workers = workers
-                            self._segments = [
-                                {
-                                    "index": i,
-                                    "downloaded": 0,
-                                    "total": e - s + 1,
-                                    "active": False,
-                                }
-                                for i, (s, e) in enumerate(bounds)
-                            ]
-                        pool = ThreadPoolExecutor(max_workers=workers)
+                            current_workers = self._active_workers
+                            for i, (s, e) in enumerate(bounds):
+                                if self._segments[i]["downloaded"] < (e - s + 1):
+                                    pending.append((i, s, e))
+                        if not pending:
+                            break
+
+                        round_abort = threading.Event()
+                        step_down_reason = None
+                        pool = ThreadPoolExecutor(max_workers=current_workers)
                         try:
                             futures = [
                                 pool.submit(
@@ -668,43 +1201,126 @@ class SegmentedHttpStep:
                                     s,
                                     e,
                                     os.path.join(part_dir, f"{i:03d}.part"),
+                                    round_abort,
+                                    meta_path,
+                                    part_dir,
                                 )
-                                for i, (s, e) in enumerate(bounds)
+                                for i, s, e in pending
                             ]
                             for f in as_completed(futures):
                                 try:
                                     f.result()
+                                except _StepDownSignal as sig:
+                                    if step_down_reason is None:
+                                        step_down_reason = sig.reason
+                                        self._abort_round(round_abort)
+                                except _RoundAborted:
+                                    continue
                                 except Cancelled:
-                                    self.cancel()
+                                    if step_down_reason is not None and not self._cancel.is_set():
+                                        continue
+                                    if not self._user_cancelled:
+                                        self._abort_on_error()
                                     raise
-                                except Exception:
+                                except (FailoverTrigger, RuntimeError):
                                     if not self._cancel.is_set():
                                         aborted_by_error = True
-                                    self.cancel()
+                                    self._abort_on_error()
+                                    raise
+                                except Exception:
+                                    if step_down_reason is not None and not self._cancel.is_set():
+                                        continue
+                                    if not self._cancel.is_set():
+                                        aborted_by_error = True
+                                    self._abort_on_error()
                                     raise
                         finally:
                             pool.shutdown(wait=True, cancel_futures=True)
-                        with open(tmp, "wb") as out:
-                            for i in range(workers):
-                                with open(os.path.join(part_dir, f"{i:03d}.part"), "rb") as part:
-                                    while True:
-                                        chunk = part.read(_CHUNK)
-                                        if not chunk:
-                                            break
-                                        out.write(chunk)
-                        os.replace(tmp, self.output_path)
-                    finally:
-                        # Clean up scratch files on success, error, or cancel;
-                        # failing to remove them must not mask the outcome.
-                        if os.path.exists(tmp):
+
+                        self._sync_segments_from_disk(part_dir, bounds)
+
+                        if step_down_reason is not None:
+                            if self._cancel.is_set():
+                                raise Cancelled()
+                            next_workers = _step_down_workers(current_workers)
+                            if next_workers <= 0:
+                                self._trigger_failover(step_down_reason)
+                            with self._lock:
+                                if next_workers < self._active_workers:
+                                    self._active_workers = next_workers
+                                self._low_speed_since = None
+                                self._samples = []
+                                self._prev_sample = None
+                            if self._has_validator():
+                                self._write_journal(meta_path, part_dir, force=True)
+                            base_delay = min(
+                                self._step_down_max_delay,
+                                self._step_down_base_delay * (2 ** step_index),
+                            )
+                            delay = base_delay * random.uniform(0.75, 1.25)
+                            step_index += 1
+                            if delay > 0 and self._cancel.wait(delay):
+                                raise Cancelled()
+                            continue
+                        break
+
+                    with open(tmp, "wb") as out:
+                        for i in range(len(bounds)):
+                            with open(os.path.join(part_dir, f"{i:03d}.part"), "rb") as part:
+                                while True:
+                                    chunk = part.read(_CHUNK)
+                                    if not chunk:
+                                        break
+                                    out.write(chunk)
+                    os.replace(tmp, self.output_path)
+                    completed = True
+                except Exception as exc:
+                    fatal_exc = exc
+                    raise
+                finally:
+                    # Always remove staging tmp and atomic journal tmp.
+                    parent_dir = os.path.dirname(os.path.abspath(self.output_path))
+                    parent_prefix = _real_prefix(parent_dir) if os.path.isdir(parent_dir) else ""
+                    if parent_prefix:
+                        _safe_remove_file_inside(tmp, parent_prefix)
+                        _safe_remove_file_inside(meta_path + ".tmp", parent_prefix)
+                    else:
+                        for p in (tmp, meta_path + ".tmp"):
+                            if os.path.exists(p):
+                                try:
+                                    os.remove(p)
+                                except OSError:
+                                    pass
+
+                    saved_bytes = 0
+                    if not completed:
+                        saved_bytes = self._sync_segments_from_disk(part_dir, bounds)
+
+                    should_preserve = (
+                        not completed
+                        and not self._user_cancelled
+                        and not isinstance(fatal_exc, (Cancelled, FailoverTrigger, RuntimeError))
+                        and not self.failover_reason
+                        and isinstance(fatal_exc, (OSError, http.client.HTTPException))
+                        and self._has_validator()
+                        and saved_bytes > 0
+                    )
+                    if should_preserve:
+                        self._write_journal(meta_path, part_dir, force=True)
+                    else:
+                        if parent_prefix:
+                            _safe_remove_file_inside(meta_path, parent_prefix)
+                            _safe_rmtree_inside(part_dir, parent_prefix)
+                        else:
+                            if os.path.exists(meta_path):
+                                try:
+                                    os.remove(meta_path)
+                                except OSError:
+                                    pass
                             try:
-                                os.remove(tmp)
+                                shutil.rmtree(part_dir, ignore_errors=True)
                             except OSError:
                                 pass
-                        try:
-                            shutil.rmtree(part_dir, ignore_errors=True)
-                        except OSError:
-                            pass
             self.state = CANCELLED if self._cancel.is_set() else COMPLETED
         except Cancelled:
             self.state = CANCELLED
@@ -718,11 +1334,9 @@ class SegmentedHttpStep:
                 self.error = str(exc)
                 self.state = ERROR
 
-    def cancel(self):
-        self._cancel.set()
+    def _close_tracked_connections(self):
         # A thread blocked in resp.read() only notices on the next chunk.
-        # Shutting the tracked sockets down makes that read fail now; run()
-        # maps the failure back to CANCELLED.
+        # Shutting the tracked sockets down makes that read fail now.
         with self._lock:
             conns = list(self._conns)
             self._conns.clear()
@@ -737,6 +1351,20 @@ class SegmentedHttpStep:
                 conn.close()
             except Exception:
                 pass
+
+    def _abort_round(self, round_abort):
+        round_abort.set()
+        self._close_tracked_connections()
+
+    def _abort_on_error(self):
+        self._cancel.set()
+        self._close_tracked_connections()
+
+    def cancel(self):
+        with self._lock:
+            self._user_cancelled = True
+        self._cancel.set()
+        self._close_tracked_connections()
 
 
 def _java_to_dict(m):
