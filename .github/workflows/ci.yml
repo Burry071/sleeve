@@ -25,6 +25,27 @@ on:
   workflow_dispatch:
 
 jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Working-tree scan only. A Seal-era GitHub token still sits in git
+      # history (old SponsorUtil.kt commits); we are not rewriting history
+      # here. This job stops the secret from coming back in new files.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: "8.24.3"
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+
+      - name: Secret scan (gitleaks, working tree)
+        run: gitleaks detect --no-git --source . --verbose --redact --config .gitleaks.toml
+
   python-tests:
     runs-on: ubuntu-latest
     steps:

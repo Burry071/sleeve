@@ -1,0 +1,5 @@
+# Gitleaks config for Sleeve. CI scans the working tree (not rewritten history).
+title = "Sleeve"
+
+[extend]
+useDefault = true
