@@ -3,3 +3,12 @@ title = "Sleeve"
 
 [extend]
 useDefault = true
+
+# gallery-dl ships public OAuth/client identifiers in extractor modules.
+# Those are upstream defaults, not Sleeve secrets. Keep scanning the rest of
+# the tree so a real token cannot sneak back in.
+[allowlist]
+description = "Vendored gallery-dl public client identifiers"
+paths = [
+  '''(?i)gallery_dl''',
+]
