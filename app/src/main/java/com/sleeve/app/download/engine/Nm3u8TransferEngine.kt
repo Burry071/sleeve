@@ -321,9 +321,17 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 }
                 (pick.url ?: return null) to pick
             }
-        if (!isSafeRemoteUrl(manifestUrl)) {
-            Log.w(TRANSFER_TAG, "N_m3u8DL-RE skipped: unsafe manifest url")
-            return null
+        when (evaluateRemoteUrl(manifestUrl)) {
+            RemoteUrlVerdict.UNSAFE -> {
+                Log.w(TRANSFER_TAG, "N_m3u8DL-RE skipped: unsafe manifest url")
+                return null
+            }
+            // DNS blip: fall open to yt-dlp rather than hard-block as SSRF.
+            RemoteUrlVerdict.UNRESOLVED -> {
+                Log.w(TRANSFER_TAG, "N_m3u8DL-RE skipped: manifest host unresolved")
+                return null
+            }
+            RemoteUrlVerdict.SAFE -> Unit
         }
 
         val rawBaseName =

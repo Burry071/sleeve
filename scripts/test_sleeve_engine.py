@@ -9,6 +9,7 @@ resolve so an authenticated call cannot leak into an anonymous one.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import socket
@@ -25,6 +26,35 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "app", "src", "main", "python"))
 
 import sleeve_engine
+
+
+def _public_dns_patch():
+    """Stub getaddrinfo for fictional hosts used with mocked HTTP(S)Connection.
+
+    Production `_connect` resolves before constructing the connection; unit tests
+    that never hit the network need a public A record or DNS fails first.
+    """
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        port_num = port if isinstance(port, int) else 0
+        host_s = str(host)
+        # Preserve literal IPs (incl. private ones used by redirect negative tests
+        # once a connection object is constructed — validation still blocks them).
+        try:
+            lit = host_s.strip("[]").split("%", 1)[0]
+            ip = ipaddress.ip_address(lit)
+            if isinstance(ip, ipaddress.IPv6Address):
+                return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (str(ip), port_num, 0, 0))]
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (str(ip), port_num))]
+        except ValueError:
+            pass
+        # 1.1.1.1 is globally routable; avoid TEST-NET (203.0.113.0/24) which
+        # Python marks non-global and our SSRF guard rejects via not is_global.
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", port_num))]
+
+    return mock.patch("sleeve_engine.socket.getaddrinfo", side_effect=fake_getaddrinfo)
+
+
 
 
 class FakeSock:
@@ -79,7 +109,8 @@ class SocketCancelTest(unittest.TestCase):
         step = self.make_step()
         conn = TrackedConn()
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", return_value=conn):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", return_value=conn), \
+             _public_dns_patch():
             returned = step._connect(urllib.parse.urlsplit("https://example.invalid/x"))
 
         self.assertIs(conn, returned)
@@ -372,6 +403,40 @@ class UrlSafetyTest(unittest.TestCase):
         self.assertTrue(sleeve_engine._is_safe_http_url("http://127.0.0.1:8080/a", allow_local=True))
         self.assertFalse(sleeve_engine._is_safe_http_url("file:///etc/passwd", allow_local=True))
 
+    def test_hostname_resolving_to_private_is_blocked(self):
+        with mock.patch(
+            "sleeve_engine.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
+        ):
+            self.assertFalse(
+                sleeve_engine._is_safe_http_url("https://evil.example/a.mp4", allow_local=False)
+            )
+
+    def test_hostname_dns_failure_is_shape_ok_not_hard_block(self):
+        with mock.patch(
+            "sleeve_engine.socket.getaddrinfo",
+            side_effect=socket.gaierror("simulated"),
+        ):
+            self.assertTrue(
+                sleeve_engine._is_safe_http_url("https://cdn.example/a.mp4", allow_local=False)
+            )
+
+    def test_connect_pins_to_resolved_ip_and_blocks_rebinding(self):
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://cdn.example/file.bin",
+            headers={},
+            output_path="/tmp/unused.bin",
+        )
+        # Public first lookup for _is_safe_http_url during init already ran; force public flag.
+        step._initial_is_public = True
+        parsed = urllib.parse.urlsplit("https://cdn.example/file.bin")
+        with mock.patch(
+            "sleeve_engine.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))],
+        ):
+            with self.assertRaisesRegex(IOError, "blocked resolved address"):
+                step._connect(parsed)
+
 
 class ProbeRangeTest(unittest.TestCase):
     def _make_step(self, url="https://cdn.example.com/file.bin"):
@@ -395,7 +460,8 @@ class ProbeRangeTest(unittest.TestCase):
         def fake_https(host, port, **kwargs):
             return RecordingConn(host, port, "https", responses, recorded)
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             total, accept_ranges = step.probe()
 
         self.assertEqual(1048576, total)
@@ -421,7 +487,8 @@ class ProbeRangeTest(unittest.TestCase):
         def fake_https(host, port, **kwargs):
             return RecordingConn(host, port, "https", responses, recorded)
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             total, accept_ranges = step.probe()
 
         self.assertEqual("bytes=0-0", recorded[1]["headers"]["Range"])
@@ -462,7 +529,8 @@ class RedirectSafetyTest(unittest.TestCase):
         def fake_https(host, port, **kwargs):
             return RecordingConn(host, port, "https", responses, recorded)
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             total, accept_ranges = step.probe()
             conn, _, _, resp = step._request_range(step._final_url, 0, 9)
             step._release(conn, resp)
@@ -504,7 +572,8 @@ class RedirectSafetyTest(unittest.TestCase):
             return RecordingConn(host, port, "http", responses, recorded)
 
         with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
-             mock.patch.object(sleeve_engine.http.client, "HTTPConnection", side_effect=fake_http):
+             mock.patch.object(sleeve_engine.http.client, "HTTPConnection", side_effect=fake_http), \
+             _public_dns_patch():
             conn, _, final_url, resp = step._request_range(step.url, 0, 3)
             step._release(conn, resp)
 
@@ -531,7 +600,8 @@ class RedirectSafetyTest(unittest.TestCase):
         def fake_https(host, port, **kwargs):
             return RecordingConn(host, port, "https", responses, recorded)
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             step.probe()
 
         self.assertEqual("Bearer secret", recorded[1]["headers"]["Authorization"])
@@ -561,7 +631,8 @@ class RedirectSafetyTest(unittest.TestCase):
                     return RecordingConn(host, port, "https", responses, recorded)
 
                 with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
-                     mock.patch.object(sleeve_engine.http.client, "HTTPConnection", side_effect=AssertionError("must not connect")):
+                     mock.patch.object(sleeve_engine.http.client, "HTTPConnection", side_effect=AssertionError("must not connect")), \
+                     _public_dns_patch():
                     with self.assertRaises(OSError):
                         step._resolve()
                 self.assertEqual(1, len(recorded))
@@ -575,7 +646,8 @@ class RedirectSafetyTest(unittest.TestCase):
                     return RecordingConn(host, port, "https", responses, recorded)
 
                 with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
-                     mock.patch.object(sleeve_engine.http.client, "HTTPConnection", side_effect=AssertionError("must not connect")):
+                     mock.patch.object(sleeve_engine.http.client, "HTTPConnection", side_effect=AssertionError("must not connect")), \
+                     _public_dns_patch():
                     with self.assertRaises(OSError):
                         step._request_range(step.url, 0, 10)
                 self.assertEqual(1, len(recorded))
@@ -840,7 +912,8 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
             conns.append(c)
             return c
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             with self.assertRaises(RuntimeError) as ctx:
                 step._fetch_range(step.url, 0, 15, part_path)
 
@@ -873,7 +946,9 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
                 def fake_https(host, port, **kwargs):
                     return RecordingConn(host, port, "https", [resp], recorded)
 
-                with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+                with mock.patch.object(
+                    sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https
+                ), _public_dns_patch():
                     with self.assertRaises(RuntimeError) as ctx:
                         step._fetch_range(step.url, start, end, part_path)
 
@@ -900,7 +975,8 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
         def fake_https(host, port, **kwargs):
             return RecordingConn(host, port, "https", responses, recorded)
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             step.run()
 
         self.assertEqual('"v1-strong"', step._if_range)
@@ -932,7 +1008,8 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
         def fake_https(host, port, **kwargs):
             return RecordingConn(host, port, "https", responses, recorded)
 
-        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https), \
+             _public_dns_patch():
             total, accept_ranges = step.probe()
 
         self.assertEqual((64, True), (total, accept_ranges))

@@ -196,10 +196,13 @@ internal object StreamClassifier {
         isAllowedRedirectUrl: (String) -> Boolean = DEFAULT_STREAM_URL_ALLOW,
     ): StreamClassification {
         if (!isAllowedInitialUrl(url)) {
+            val blocked =
+                isAllowedInitialUrl === DEFAULT_STREAM_URL_ALLOW &&
+                    evaluateRemoteUrl(url) == RemoteUrlVerdict.UNSAFE
             return StreamClassification(
                 kind = StreamKind.FALLBACK_YTDLP,
                 finalUrl = url,
-                blockedBySsrf = true,
+                blockedBySsrf = blocked,
             )
         }
         val pinConnections =
@@ -209,22 +212,34 @@ internal object StreamClassifier {
         var hops = 0
         while (hops <= maxRedirects) {
             if (hops > 0 && !isAllowedRedirectUrl(currentUrl)) {
+                val blocked =
+                    isAllowedRedirectUrl === DEFAULT_STREAM_URL_ALLOW &&
+                        evaluateRemoteUrl(currentUrl) == RemoteUrlVerdict.UNSAFE
                 return StreamClassification(
                     kind = StreamKind.FALLBACK_YTDLP,
                     finalUrl = currentUrl,
-                    blockedBySsrf = true,
+                    blockedBySsrf = blocked,
                 )
             }
             var conn: HttpURLConnection? = null
             try {
                 conn =
                     if (pinConnections) {
-                        openSsrfPinnedHttpUrlConnection(currentUrl)
-                            ?: return StreamClassification(
-                                kind = StreamKind.FALLBACK_YTDLP,
-                                finalUrl = currentUrl,
-                                blockedBySsrf = true,
-                            )
+                        when (val opened = openSsrfPinnedHttpUrlConnectionResult(currentUrl)) {
+                            is SsrfConnectResult.Opened -> opened.connection
+                            SsrfConnectResult.Unsafe ->
+                                return StreamClassification(
+                                    kind = StreamKind.FALLBACK_YTDLP,
+                                    finalUrl = currentUrl,
+                                    blockedBySsrf = true,
+                                )
+                            SsrfConnectResult.Unresolved ->
+                                return StreamClassification(
+                                    kind = StreamKind.FALLBACK_YTDLP,
+                                    finalUrl = currentUrl,
+                                    blockedBySsrf = false,
+                                )
+                        }
                     } else {
                         URL(currentUrl).openConnection() as HttpURLConnection
                     }

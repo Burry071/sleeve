@@ -2,9 +2,13 @@ package com.sleeve.app
 
 import com.sleeve.app.download.engine.DirectMedia
 import com.sleeve.app.download.engine.HostResolver
+import com.sleeve.app.download.engine.RemoteUrlVerdict
 import com.sleeve.app.download.engine.SsrfAwareDns
+import com.sleeve.app.download.engine.SsrfConnectResult
+import com.sleeve.app.download.engine.evaluateRemoteUrl
 import com.sleeve.app.download.engine.isSafeRemoteUrl
 import com.sleeve.app.download.engine.openSsrfPinnedHttpUrlConnection
+import com.sleeve.app.download.engine.openSsrfPinnedHttpUrlConnectionResult
 import com.sleeve.app.download.engine.replaceFileSafely
 import com.sleeve.app.download.engine.singleFormatHandOffAllowed
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
@@ -207,6 +211,33 @@ class DirectVideoInfoTest {
         )
         val publicResolver = HostResolver { arrayOf(InetAddress.getByName("1.1.1.1")) }
         assertTrue(isSafeRemoteUrl("https://cdn.example/a.mp4", publicResolver))
+    }
+
+    @Test
+    fun `pinned connection keeps pipe characters that URI would reject`() {
+        val publicResolver = HostResolver { arrayOf(InetAddress.getByName("1.1.1.1")) }
+        val url = "https://cdn.example/a.mp4?sig=foo|bar&x=1"
+        assertTrue(isSafeRemoteUrl(url, publicResolver))
+        val opened = openSsrfPinnedHttpUrlConnectionResult(url, publicResolver)
+        assertTrue("Expected Opened for URL with '|', got $opened", opened is SsrfConnectResult.Opened)
+        (opened as SsrfConnectResult.Opened).connection.disconnect()
+    }
+
+    @Test
+    fun `dns failure is unresolved not unsafe`() {
+        val failing =
+            HostResolver {
+                throw UnknownHostException("simulated dns failure")
+            }
+        assertEquals(
+            RemoteUrlVerdict.UNRESOLVED,
+            evaluateRemoteUrl("https://cdn.example/a.mp4", failing, resolveDns = true),
+        )
+        assertFalse(isSafeRemoteUrl("https://cdn.example/a.mp4", failing))
+        assertEquals(
+            SsrfConnectResult.Unresolved,
+            openSsrfPinnedHttpUrlConnectionResult("https://cdn.example/a.mp4", failing),
+        )
     }
 
     @Test

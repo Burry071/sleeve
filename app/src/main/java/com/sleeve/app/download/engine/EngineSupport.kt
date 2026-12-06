@@ -57,24 +57,53 @@ internal object ExtractionClients {
 
 private val NUMERIC_LABEL_RE = Regex("^(?:\\d+|0[xX][0-9a-fA-F]+)$")
 
+/** Outcome of SSRF evaluation for a remote URL. */
+internal enum class RemoteUrlVerdict {
+    /** Shape and resolved addresses are public. */
+    SAFE,
+    /** Literal/hostname points at a blocked range or forbidden name. */
+    UNSAFE,
+    /** Shape is fine but DNS failed or returned nothing — treat as network, not SSRF. */
+    UNRESOLVED,
+}
+
+/**
+ * Shape-only remote URL check (no DNS). Used by the browser address bar so an
+ * offline lookup cannot reject every typed hostname as "unsafe".
+ */
+internal fun isSafeRemoteUrlShape(url: String): Boolean =
+    evaluateRemoteUrl(url, resolveDns = false) == RemoteUrlVerdict.SAFE
+
 /**
  * Shared with the direct-lane resolvers: page content decides what gets fetched.
  *
  * Literal IPs are checked from the hostname text alone. Hostnames are resolved
  * through [resolver] and every address must be public — a name that points at
  * loopback, link-local, private, CGNAT, or cloud-metadata space is rejected.
+ * DNS failures return false here (not [RemoteUrlVerdict.SAFE]); callers that
+ * need to distinguish unresolved from unsafe should use [evaluateRemoteUrl].
  */
 internal fun isSafeRemoteUrl(
     url: String,
     resolver: HostResolver = DefaultHostResolver,
-): Boolean {
-    if (url.isBlank()) return false
-    if (url.any { it.code < 0x20 || it.code == 0x7F }) return false
+): Boolean = evaluateRemoteUrl(url, resolver, resolveDns = true) == RemoteUrlVerdict.SAFE
+
+/**
+ * Full SSRF verdict. When [resolveDns] is false, hostnames that pass the
+ * textual checks are [RemoteUrlVerdict.SAFE] without looking up addresses.
+ */
+internal fun evaluateRemoteUrl(
+    url: String,
+    resolver: HostResolver = DefaultHostResolver,
+    resolveDns: Boolean = true,
+): RemoteUrlVerdict {
+    if (url.isBlank()) return RemoteUrlVerdict.UNSAFE
+    if (url.any { it.code < 0x20 || it.code == 0x7F }) return RemoteUrlVerdict.UNSAFE
 
     val schemeEnd = url.indexOf("://")
-    if (schemeEnd <= 0) return false
+    if (schemeEnd <= 0) return RemoteUrlVerdict.UNSAFE
     val scheme = url.substring(0, schemeEnd).lowercase()
-    if (scheme != "http" && scheme != "https") return false
+    if (scheme != "http" && scheme != "https") return RemoteUrlVerdict.UNSAFE
 
     val afterScheme = url.substring(schemeEnd + 3)
     val authEnd =
@@ -83,30 +112,33 @@ internal fun isSafeRemoteUrl(
         }
     val authority = afterScheme.substring(0, authEnd)
     // Reject empty authority, userinfo ("user@host"), or backslash parser tricks.
-    if (authority.isEmpty() || '@' in authority || '\\' in authority) return false
-
-    val uri = runCatching { URI("$scheme://$authority") }.getOrNull() ?: return false
-    if (uri.scheme != scheme || uri.rawUserInfo != null || uri.rawAuthority != authority) {
-        return false
+    if (authority.isEmpty() || '@' in authority || '\\' in authority) {
+        return RemoteUrlVerdict.UNSAFE
     }
-    val rawHost = uri.host ?: return false
-    if (uri.port == 0 || uri.port > 65535) return false
+
+    val uri = runCatching { URI("$scheme://$authority") }.getOrNull()
+        ?: return RemoteUrlVerdict.UNSAFE
+    if (uri.scheme != scheme || uri.rawUserInfo != null || uri.rawAuthority != authority) {
+        return RemoteUrlVerdict.UNSAFE
+    }
+    val rawHost = uri.host ?: return RemoteUrlVerdict.UNSAFE
+    if (uri.port == 0 || uri.port > 65535) return RemoteUrlVerdict.UNSAFE
 
     val lower = rawHost.lowercase()
     val startsBracket = lower.startsWith("[")
     val endsBracket = lower.endsWith("]")
-    if (startsBracket != endsBracket) return false
+    if (startsBracket != endsBracket) return RemoteUrlVerdict.UNSAFE
 
     if (startsBracket || ':' in lower) {
         val ipv6Literal =
             (if (startsBracket) lower.substring(1, lower.length - 1) else lower)
                 .substringBefore('%')
-        val bytes = parseIpv6Bytes(ipv6Literal) ?: return false
-        return !isBlockedIpv6(bytes)
+        val bytes = parseIpv6Bytes(ipv6Literal) ?: return RemoteUrlVerdict.UNSAFE
+        return if (isBlockedIpv6(bytes)) RemoteUrlVerdict.UNSAFE else RemoteUrlVerdict.SAFE
     }
 
     val host = lower.trimEnd('.')
-    if (host.isEmpty()) return false
+    if (host.isEmpty()) return RemoteUrlVerdict.UNSAFE
     if (
         host == "localhost" ||
             host == "local" ||
@@ -116,28 +148,38 @@ internal fun isSafeRemoteUrl(
             host.endsWith(".localhost") ||
             host.endsWith(".local")
     ) {
-        return false
+        return RemoteUrlVerdict.UNSAFE
     }
 
     val labels = host.split('.')
-    if (labels.any { it.isEmpty() }) return false
+    if (labels.any { it.isEmpty() }) return RemoteUrlVerdict.UNSAFE
 
     // Any numeric-only hostname (canonical dotted-quad IPv4 or alternative
     // inet_aton encodings like decimal 2130706433, hex 0x7f000001, octal
     // 0177.0.0.1, shorthand 127.1) is handled strictly without DNS.
     if (labels.all { NUMERIC_LABEL_RE.matches(it) }) {
-        val quad = parseCanonicalIpv4(labels) ?: return false
-        return !isBlockedIpv4(quad[0], quad[1], quad[2], quad[3])
+        val quad = parseCanonicalIpv4(labels) ?: return RemoteUrlVerdict.UNSAFE
+        return if (isBlockedIpv4(quad[0], quad[1], quad[2], quad[3])) {
+            RemoteUrlVerdict.UNSAFE
+        } else {
+            RemoteUrlVerdict.SAFE
+        }
     }
 
     // Reject single-label hostnames (e.g. "intranet", "metadata", "redis") and
     // all-numeric TLDs which are invalid on public DNS.
-    if (labels.size < 2) return false
-    if (NUMERIC_LABEL_RE.matches(labels.last())) return false
+    if (labels.size < 2) return RemoteUrlVerdict.UNSAFE
+    if (NUMERIC_LABEL_RE.matches(labels.last())) return RemoteUrlVerdict.UNSAFE
 
-    val addresses = runCatching { resolver.resolve(host) }.getOrNull() ?: return false
-    if (addresses.isEmpty()) return false
-    return addresses.none(::isBlockedInetAddress)
+    if (!resolveDns) return RemoteUrlVerdict.SAFE
+
+    val addresses = runCatching { resolver.resolve(host) }.getOrNull()
+    if (addresses == null || addresses.isEmpty()) return RemoteUrlVerdict.UNRESOLVED
+    return if (addresses.any(::isBlockedInetAddress)) {
+        RemoteUrlVerdict.UNSAFE
+    } else {
+        RemoteUrlVerdict.SAFE
+    }
 }
 
 /** Parses strict canonical dotted-quad IPv4 (no leading-zero octal, no hex, no shorthand). */

@@ -41,13 +41,23 @@ internal object DirectMedia {
         var currentUrl = url
         var hops = 0
         while (hops <= MAX_HEAD_REDIRECTS) {
-            if (hops > 0 && !isSafeRemoteUrl(currentUrl)) return BLOCKED_REDIRECT_LENGTH
+            if (hops > 0) {
+                when (evaluateRemoteUrl(currentUrl)) {
+                    RemoteUrlVerdict.UNSAFE -> return BLOCKED_REDIRECT_LENGTH
+                    RemoteUrlVerdict.UNRESOLVED -> return 0L
+                    RemoteUrlVerdict.SAFE -> Unit
+                }
+            }
             var conn: HttpURLConnection? = null
             try {
                 conn =
                     if (pinConnections || hops > 0) {
-                        openSsrfPinnedHttpUrlConnection(currentUrl)
-                            ?: return BLOCKED_REDIRECT_LENGTH
+                        when (val opened = openSsrfPinnedHttpUrlConnectionResult(currentUrl)) {
+                            is SsrfConnectResult.Opened -> opened.connection
+                            SsrfConnectResult.Unsafe -> return BLOCKED_REDIRECT_LENGTH
+                            // DNS blip: unknown length, not an SSRF hard-block.
+                            SsrfConnectResult.Unresolved -> return 0L
+                        }
                     } else {
                         URL(currentUrl).openConnection() as HttpURLConnection
                     }
@@ -64,7 +74,11 @@ internal object DirectMedia {
                     val resolved =
                         runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
                             ?: return BLOCKED_REDIRECT_LENGTH
-                    if (!isSafeRemoteUrl(resolved)) return BLOCKED_REDIRECT_LENGTH
+                    when (evaluateRemoteUrl(resolved)) {
+                        RemoteUrlVerdict.UNSAFE -> return BLOCKED_REDIRECT_LENGTH
+                        RemoteUrlVerdict.UNRESOLVED -> return 0L
+                        RemoteUrlVerdict.SAFE -> Unit
+                    }
                     currentUrl = resolved
                     hops++
                     continue

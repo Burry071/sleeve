@@ -119,8 +119,39 @@ def _is_blocked_ip(ip):
     )
 
 
-def _is_safe_http_url(url, allow_local=False):
-    """Validate that `url` is http/https and (unless allow_local) targets a public host."""
+def _resolve_host_ips(host):
+    """Return ip_address objects for `host`, or None when DNS fails / returns nothing."""
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return None
+    addrs = []
+    seen = set()
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        raw = sockaddr[0]
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        key = str(ip)
+        if key in seen:
+            continue
+        seen.add(key)
+        addrs.append(ip)
+    return addrs or None
+
+
+def _is_safe_http_url(url, allow_local=False, resolve_dns=True):
+    """Validate that `url` is http/https and (unless allow_local) targets a public host.
+
+    When `resolve_dns` is True, hostnames are looked up and every address must be
+    public. DNS failures return True for shape-valid hostnames so connect can
+    surface a network error instead of a hard SSRF block; `_connect` re-checks
+    and pins to validated addresses.
+    """
     if not isinstance(url, str) or not url:
         return False
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
@@ -142,6 +173,10 @@ def _is_safe_http_url(url, allow_local=False):
         return False
     if (
         norm_host == "localhost"
+        or norm_host == "local"
+        or norm_host == "ip6-localhost"
+        or norm_host == "ip6-loopback"
+        or norm_host == "metadata.google.internal"
         or norm_host.endswith(".localhost")
         or norm_host.endswith(".local")
     ):
@@ -152,7 +187,13 @@ def _is_safe_http_url(url, allow_local=False):
     except ValueError:
         if _is_nonstandard_ipv4(norm_host):
             return False
-        return True
+        if not resolve_dns:
+            return True
+        addrs = _resolve_host_ips(norm_host)
+        if addrs is None:
+            # Unresolved: shape is fine; let connect report the network failure.
+            return True
+        return all(not _is_blocked_ip(a) for a in addrs)
     return not _is_blocked_ip(ip)
 
 
@@ -769,12 +810,66 @@ class SegmentedHttpStep:
     # -- HTTP -----------------------------------------------------------------
 
     def _connect(self, parsed):
+        host = parsed.hostname
+        if not host:
+            raise IOError("missing host")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        # Resolve now and refuse blocked peers so a rebinding race after the
+        # earlier URL check cannot land the TCP socket on loopback/private/
+        # metadata space. The HTTP(S)Connection keeps the original hostname
+        # (Host / default virtual-host); only the TCP peer is the pinned IP.
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise IOError(f"dns failed for {host}") from exc
+        candidates = []
+        for family, _type, _proto, _canon, sockaddr in infos:
+            if not sockaddr:
+                continue
+            try:
+                ip = ipaddress.ip_address(sockaddr[0])
+            except ValueError:
+                continue
+            # Any blocked A/AAAA for a public-origin URL fails closed — do not
+            # "prefer" a public sibling and leave a private one unused.
+            if self._initial_is_public and _is_blocked_ip(ip):
+                raise IOError(f"blocked resolved address {ip} for {host}")
+            candidates.append((family, sockaddr, ip))
+        if not candidates:
+            raise IOError(f"no usable address for {host}")
+        _family, sockaddr, _ip = candidates[0]
+        peer = (sockaddr[0], sockaddr[1])
         if parsed.scheme == "https":
-            conn = http.client.HTTPSConnection(
-                parsed.hostname, parsed.port or 443, context=ssl.create_default_context(), timeout=30
-            )
+            ctx = ssl.create_default_context()
+            conn = http.client.HTTPSConnection(host, port, context=ctx, timeout=30)
+
+            def _connect_pinned(connection=conn, peer_addr=peer, server_name=host):
+                sock = socket.create_connection(peer_addr, connection.timeout)
+                if connection._tunnel_host:
+                    connection.sock = sock
+                    connection._tunnel()
+                else:
+                    connection.sock = connection._context.wrap_socket(
+                        sock, server_hostname=server_name
+                    )
+
+            conn.connect = _connect_pinned
         else:
-            conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=30)
+            conn = http.client.HTTPConnection(host, port, timeout=30)
+
+            def _connect_pinned_http(connection=conn, peer_addr=peer):
+                connection.sock = socket.create_connection(peer_addr, connection.timeout)
+
+            conn.connect = _connect_pinned_http
+        default_port = 443 if parsed.scheme == "https" else 80
+        # Host header must use the original hostname (SNI/virtual-host), with
+        # brackets when that name is a raw IPv6 literal.
+        host_for_header = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        conn._sleeve_host_header = (
+            f"{host_for_header}:{port}"
+            if parsed.port not in (None, default_port)
+            else host_for_header
+        )
         round_abort = getattr(self._tls, "round_abort", None)
         with self._lock:
             if self._cancel.is_set():
@@ -818,6 +913,15 @@ class SegmentedHttpStep:
             return _strip_sensitive_headers(base_headers)
         return dict(base_headers)
 
+    @staticmethod
+    def _request_headers(conn, headers):
+        """Ensure Host matches the original hostname when the socket targets an IP."""
+        out = dict(headers)
+        host_header = getattr(conn, "_sleeve_host_header", None)
+        if host_header and not any(k.lower() == "host" for k in out):
+            out["Host"] = host_header
+        return out
+
     def _resolve(self):
         """Follow redirects, returning (connection, path_with_query, final_url, resp)."""
         url = self.url
@@ -832,7 +936,7 @@ class SegmentedHttpStep:
             conn = self._connect(parsed)
             resp = None
             try:
-                conn.request("HEAD", target, headers=headers)
+                conn.request("HEAD", target, headers=self._request_headers(conn, headers))
                 resp = conn.getresponse()
                 resp.read(16)
                 print(f"[engine] head {parsed.netloc} -> {resp.status}")
@@ -916,7 +1020,7 @@ class SegmentedHttpStep:
             if parsed.query:
                 target += "?" + parsed.query
             conn = self._connect(parsed)
-            req_headers = dict(headers)
+            req_headers = self._request_headers(conn, headers)
             req_headers["Range"] = f"bytes={start}-{end}" if end is not None else f"bytes={start}-"
             if self._if_range and end is not None:
                 req_headers["If-Range"] = self._if_range

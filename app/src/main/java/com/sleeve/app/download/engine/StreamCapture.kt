@@ -317,7 +317,8 @@ fun isAllowedBrowserNavigationUrl(url: String?): Boolean {
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return false
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return false
-    if (!isSafeRemoteUrl(trimmed)) return false
+    // Shape only: DNS belongs at fetch/connect time so offline typing still works.
+    if (!isSafeRemoteUrlShape(trimmed)) return false
     return SessionHeaderVault.normalizeOrigin(trimmed) != null
 }
 
