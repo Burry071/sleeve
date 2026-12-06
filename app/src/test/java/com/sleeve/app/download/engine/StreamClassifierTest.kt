@@ -8,15 +8,30 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 
 class StreamClassifierTest {
+
+    private lateinit var previousResolver: HostAddressResolver
+
+    @Before
+    fun installPublicFakeDns() {
+        previousResolver = SsrfDns.resolver
+        SsrfDns.resolver = SsrfTestFixtures.publicOnlyResolver
+    }
+
+    @After
+    fun restoreDns() {
+        SsrfDns.resolver = previousResolver
+    }
 
     private data class Request(
         val method: String,

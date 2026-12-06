@@ -1,13 +1,28 @@
 package com.sleeve.app.download.engine
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class StreamCaptureRankerTest {
+
+    private lateinit var previousResolver: HostAddressResolver
+
+    @Before
+    fun installPublicFakeDns() {
+        previousResolver = SsrfDns.resolver
+        SsrfDns.resolver = SsrfTestFixtures.publicOnlyResolver
+    }
+
+    @After
+    fun restoreDns() {
+        SsrfDns.resolver = previousResolver
+    }
 
     @Test
     fun `classifyInterceptedStream detects hls dash mp4 audio and mime-typed streams`() {

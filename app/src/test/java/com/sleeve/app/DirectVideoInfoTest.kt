@@ -1,6 +1,9 @@
 package com.sleeve.app
 
 import com.sleeve.app.download.engine.DirectMedia
+import com.sleeve.app.download.engine.HostAddressResolver
+import com.sleeve.app.download.engine.SsrfDns
+import com.sleeve.app.download.engine.SsrfTestFixtures
 import com.sleeve.app.download.engine.isSafeRemoteUrl
 import com.sleeve.app.download.engine.replaceFileSafely
 import com.sleeve.app.download.engine.singleFormatHandOffAllowed
@@ -12,11 +15,13 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -28,6 +33,18 @@ import org.junit.Test
 class DirectVideoInfoTest {
 
     private val url = "https://cdn.example/a/clip.mp4"
+    private lateinit var previousResolver: HostAddressResolver
+
+    @Before
+    fun installPublicFakeDns() {
+        previousResolver = SsrfDns.resolver
+        SsrfDns.resolver = SsrfTestFixtures.publicOnlyResolver
+    }
+
+    @After
+    fun restoreDns() {
+        SsrfDns.resolver = previousResolver
+    }
 
     @Test
     fun `known content length maps onto fileSizeApprox`() {
@@ -119,22 +136,27 @@ class DirectVideoInfoTest {
     }
 
     @Test
-    fun `isSafeRemoteUrl allows legitimate public domains and public ips without dns`() {
-        val allowed =
-            listOf(
-                "https://cdn.example/a/clip.mp4",
-                "http://example.com:8080/video.mp4",
-                "https://cdn.example/a.mp4?sig=foo|bar&x=1",
-                "https://1.1.1.1/a.mp4",
-                "https://93.184.216.34/a.mp4",
-                "https://172.32.0.1/a.mp4",
-                "https://100.63.0.1/a.mp4",
-                "https://100.128.0.1/a.mp4",
-                "https://[2606:4700:4700::1111]/a.mp4",
-                "https://[::ffff:8.8.8.8]/a.mp4",
-            )
-        for (candidate in allowed) {
-            assertTrue("Expected public URL to be allowed: $candidate", isSafeRemoteUrl(candidate))
+    fun `isSafeRemoteUrl allows legitimate public domains and public ips`() {
+        val publicIps = listOf("93.184.216.34", "1.0.0.1")
+        SsrfDns.withResolver(
+            HostAddressResolver { publicIps.map { InetAddress.getByName(it) } },
+        ) {
+            val allowed =
+                listOf(
+                    "https://cdn.example/a/clip.mp4",
+                    "http://example.com:8080/video.mp4",
+                    "https://cdn.example/a.mp4?sig=foo|bar&x=1",
+                    "https://1.1.1.1/a.mp4",
+                    "https://93.184.216.34/a.mp4",
+                    "https://172.32.0.1/a.mp4",
+                    "https://100.63.0.1/a.mp4",
+                    "https://100.128.0.1/a.mp4",
+                    "https://[2606:4700:4700::1111]/a.mp4",
+                    "https://[::ffff:8.8.8.8]/a.mp4",
+                )
+            for (candidate in allowed) {
+                assertTrue("Expected public URL to be allowed: $candidate", isSafeRemoteUrl(candidate))
+            }
         }
     }
 

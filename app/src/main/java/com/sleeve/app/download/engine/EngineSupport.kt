@@ -7,8 +7,13 @@ import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.isYouTubeUrl
 import java.io.File
+import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 
 /**
  * Transfer lanes keep the façade's log tag: device notes and bug reports quote
@@ -56,6 +61,82 @@ internal object ExtractionClients {
 }
 
 private val NUMERIC_LABEL_RE = Regex("^(?:\\d+|0[xX][0-9a-fA-F]+)$")
+
+/** Resolves hostnames for SSRF checks; tests swap this to fake DNS answers. */
+fun interface HostAddressResolver {
+    fun resolve(hostname: String): List<InetAddress>
+}
+
+/** Process-wide DNS hook used by [isSafeRemoteUrl] and [SsrfFilteringDns]. */
+internal object SsrfDns {
+    @Volatile
+    var resolver: HostAddressResolver =
+        HostAddressResolver { host -> InetAddress.getAllByName(host).toList() }
+
+    inline fun <T> withResolver(resolver: HostAddressResolver, block: () -> T): T {
+        val previous = this.resolver
+        this.resolver = resolver
+        return try {
+            block()
+        } finally {
+            this.resolver = previous
+        }
+    }
+}
+
+/**
+ * OkHttp Dns that re-checks every lookup against the SSRF address blocklist.
+ * Use on production probe/download clients so a DNS rebind between the URL
+ * pre-check and connect cannot land on loopback/private/metadata IPs.
+ */
+internal object SsrfFilteringDns : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val addresses =
+            try {
+                SsrfDns.resolver.resolve(hostname)
+            } catch (e: UnknownHostException) {
+                throw e
+            } catch (t: Throwable) {
+                throw UnknownHostException("SSRF DNS failed for $hostname: ${t.message}")
+            }
+        if (addresses.isEmpty() || addresses.any { !isSafeInetAddress(it) }) {
+            throw UnknownHostException("SSRF blocked host: $hostname")
+        }
+        return addresses
+    }
+}
+
+/** Shared OkHttp client for SSRF-safe probes (no automatic redirects). */
+internal val ssrfSafeHttpClient: OkHttpClient =
+    OkHttpClient.Builder()
+        .dns(SsrfFilteringDns)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
+        .build()
+
+/**
+ * Probe client without connect-time SSRF DNS filtering. Unit tests that inject
+ * a permissive [isAllowedInitialUrl] (e.g. MiniHttpServer on loopback) use this
+ * so the socket can still connect; production paths use [ssrfSafeHttpClient].
+ */
+internal val permissiveProbeHttpClient: OkHttpClient =
+    OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
+        .build()
+
+/** Production callbacks use [isSafeRemoteUrl]; anything else is a test override. */
+internal fun usesProductionSsrfGuard(vararg guards: (String) -> Boolean): Boolean =
+    guards.all { it === ::isSafeRemoteUrl }
+
+internal fun probeHttpClient(enforceSsrfDnsOnConnect: Boolean): OkHttpClient =
+    if (enforceSsrfDnsOnConnect) ssrfSafeHttpClient else permissiveProbeHttpClient
 
 /** Shared with the direct-lane resolvers: page content decides what gets fetched. */
 internal fun isSafeRemoteUrl(url: String): Boolean {
@@ -126,7 +207,40 @@ internal fun isSafeRemoteUrl(url: String): Boolean {
     if (labels.size < 2) return false
     if (NUMERIC_LABEL_RE.matches(labels.last())) return false
 
-    return true
+    // Hostname text looked public — resolve and validate every address so a
+    // DNS name pointing at loopback/private/CGNAT/metadata cannot slip through.
+    val addresses =
+        try {
+            SsrfDns.resolver.resolve(host)
+        } catch (_: Throwable) {
+            return false
+        }
+    if (addresses.isEmpty()) return false
+    return addresses.all { isSafeInetAddress(it) }
+}
+
+/** True when [address] is neither loopback/private/link-local/CGNAT/metadata nor multicast. */
+internal fun isSafeInetAddress(address: InetAddress): Boolean {
+    if (
+        address.isAnyLocalAddress ||
+            address.isLoopbackAddress ||
+            address.isLinkLocalAddress ||
+            address.isMulticastAddress
+    ) {
+        return false
+    }
+    val bytes = address.address ?: return false
+    return when (bytes.size) {
+        4 ->
+            !isBlockedIpv4(
+                bytes[0].toInt() and 0xFF,
+                bytes[1].toInt() and 0xFF,
+                bytes[2].toInt() and 0xFF,
+                bytes[3].toInt() and 0xFF,
+            )
+        16 -> !isBlockedIpv6(bytes)
+        else -> false
+    }
 }
 
 /** Parses strict canonical dotted-quad IPv4 (no leading-zero octal, no hex, no shorthand). */

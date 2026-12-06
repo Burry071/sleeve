@@ -1,10 +1,12 @@
 package com.sleeve.app.download.engine
 
 import java.io.InputStream
-import java.net.HttpURLConnection
+import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.net.URI
-import java.net.URL
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import okhttp3.Request
 
 internal const val DRM_UNSUPPORTED_MESSAGE = "DRM-protected streams are not supported"
 
@@ -199,6 +201,13 @@ internal object StreamClassifier {
                 blockedBySsrf = true,
             )
         }
+        val client =
+            probeHttpClient(usesProductionSsrfGuard(isAllowedInitialUrl, isAllowedRedirectUrl))
+                .newBuilder()
+                .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                .callTimeout((connectTimeoutMs + readTimeoutMs).toLong(), TimeUnit.MILLISECONDS)
+                .build()
         var currentUrl = url
         var hops = 0
         while (hops <= maxRedirects) {
@@ -209,84 +218,95 @@ internal object StreamClassifier {
                     blockedBySsrf = true,
                 )
             }
-            var conn: HttpURLConnection? = null
             try {
-                conn = URL(currentUrl).openConnection() as HttpURLConnection
-                conn.requestMethod = "GET"
-                conn.connectTimeout = connectTimeoutMs
-                conn.readTimeout = readTimeoutMs
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("User-Agent", PROBE_USER_AGENT)
-                conn.setRequestProperty("Range", "bytes=0-${MAX_PROBE_BYTES - 1}")
-                conn.setRequestProperty("Accept-Encoding", "identity")
-                conn.setRequestProperty("Connection", "close")
-
-                val statusCode = conn.responseCode
-                if (statusCode in REDIRECT_STATUS_CODES) {
-                    val location = conn.getHeaderField("Location")?.trim()
-                    runCatching { conn.inputStream?.close() }
-                    runCatching { conn.errorStream?.close() }
-                    if (hops >= maxRedirects) {
-                        return StreamClassification(
-                            kind = StreamKind.FALLBACK_YTDLP,
-                            finalUrl = currentUrl,
-                        )
-                    }
-                    if (location.isNullOrEmpty()) {
-                        return StreamClassification(
-                            kind = StreamKind.FALLBACK_YTDLP,
-                            finalUrl = currentUrl,
-                            blockedBySsrf = true,
-                        )
-                    }
-                    val resolved =
-                        runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
-                            ?: return StreamClassification(
+                val request =
+                    Request.Builder()
+                        .url(currentUrl)
+                        .get()
+                        .header("User-Agent", PROBE_USER_AGENT)
+                        .header("Range", "bytes=0-${MAX_PROBE_BYTES - 1}")
+                        .header("Accept-Encoding", "identity")
+                        .header("Connection", "close")
+                        .build()
+                client.newCall(request).execute().use { response ->
+                    val statusCode = response.code
+                    if (statusCode in REDIRECT_STATUS_CODES) {
+                        val location = response.header("Location")?.trim()
+                        if (hops >= maxRedirects) {
+                            return StreamClassification(
+                                kind = StreamKind.FALLBACK_YTDLP,
+                                finalUrl = currentUrl,
+                            )
+                        }
+                        if (location.isNullOrEmpty()) {
+                            return StreamClassification(
                                 kind = StreamKind.FALLBACK_YTDLP,
                                 finalUrl = currentUrl,
                                 blockedBySsrf = true,
                             )
-                    if (!isAllowedRedirectUrl(resolved)) {
+                        }
+                        val resolved =
+                            runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
+                                ?: return StreamClassification(
+                                    kind = StreamKind.FALLBACK_YTDLP,
+                                    finalUrl = currentUrl,
+                                    blockedBySsrf = true,
+                                )
+                        if (!isAllowedRedirectUrl(resolved)) {
+                            return StreamClassification(
+                                kind = StreamKind.FALLBACK_YTDLP,
+                                finalUrl = currentUrl,
+                                blockedBySsrf = true,
+                            )
+                        }
+                        currentUrl = resolved
+                        hops++
+                        return@use
+                    }
+
+                    if (statusCode == 403 || statusCode !in 200..299) {
                         return StreamClassification(
                             kind = StreamKind.FALLBACK_YTDLP,
                             finalUrl = currentUrl,
-                            blockedBySsrf = true,
                         )
                     }
-                    currentUrl = resolved
-                    hops++
-                    continue
-                }
 
-                if (statusCode == 403 || statusCode !in 200..299) {
-                    runCatching { conn.errorStream?.close() }
-                    return StreamClassification(
-                        kind = StreamKind.FALLBACK_YTDLP,
+                    val contentType = response.header("Content-Type").orEmpty()
+                    val acceptRangesHeader = response.header("Accept-Ranges")
+                    val contentRangeHeader = response.header("Content-Range")
+                    val contentLengthHeader =
+                        response.header("Content-Length")?.toLongOrNull() ?: -1L
+                    val bodyPrefixBytes =
+                        response.body?.byteStream()?.use { stream ->
+                            readAtMost(stream, MAX_PROBE_BYTES)
+                        } ?: ByteArray(0)
+
+                    return classifyResponse(
                         finalUrl = currentUrl,
+                        statusCode = statusCode,
+                        contentType = contentType,
+                        acceptRangesHeader = acceptRangesHeader,
+                        contentRangeHeader = contentRangeHeader,
+                        contentLengthHeader = contentLengthHeader,
+                        bodyPrefixBytes = bodyPrefixBytes,
                     )
                 }
-
-                val contentType = conn.getHeaderField("Content-Type").orEmpty()
-                val acceptRangesHeader = conn.getHeaderField("Accept-Ranges")
-                val contentRangeHeader = conn.getHeaderField("Content-Range")
-                val contentLengthHeader = conn.contentLengthLong
-                val bodyPrefixBytes =
-                    conn.inputStream?.use { stream ->
-                        readAtMost(stream, MAX_PROBE_BYTES)
-                    } ?: ByteArray(0)
-
-                return classifyResponse(
+                continue
+            } catch (e: UnknownHostException) {
+                val blocked = e.message?.startsWith("SSRF blocked host:") == true
+                return StreamClassification(
+                    kind = StreamKind.FALLBACK_YTDLP,
                     finalUrl = currentUrl,
-                    statusCode = statusCode,
-                    contentType = contentType,
-                    acceptRangesHeader = acceptRangesHeader,
-                    contentRangeHeader = contentRangeHeader,
-                    contentLengthHeader = contentLengthHeader,
-                    bodyPrefixBytes = bodyPrefixBytes,
+                    blockedBySsrf = blocked,
                 )
             } catch (_: SocketTimeoutException) {
                 // Slow hosts (e.g., archive.org) can exceed the 3s pre-flight
                 // probe budget; fail open to yt-dlp rather than failing the task.
+                return StreamClassification(
+                    kind = StreamKind.FALLBACK_YTDLP,
+                    finalUrl = currentUrl,
+                )
+            } catch (_: InterruptedIOException) {
                 return StreamClassification(
                     kind = StreamKind.FALLBACK_YTDLP,
                     finalUrl = currentUrl,
@@ -296,8 +316,6 @@ internal object StreamClassifier {
                     kind = StreamKind.FALLBACK_YTDLP,
                     finalUrl = currentUrl,
                 )
-            } finally {
-                conn?.disconnect()
             }
         }
         return StreamClassification(

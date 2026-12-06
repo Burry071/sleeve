@@ -4,9 +4,10 @@ import com.sleeve.app.util.AUDIO_FILE_EXTENSIONS
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.sanitizeSegment
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import okhttp3.Request
 
 private val DIRECT_AUDIO_EXTS = AUDIO_FILE_EXTENSIONS
 private const val MAX_HEAD_REDIRECTS = 5
@@ -28,48 +29,57 @@ internal object DirectMedia {
      * background dispatchers (DownloaderV2.prepare launches on
      * Dispatchers.Default). No fallback guess is made when the server
      * withholds Content-Length.
+     *
+     * Production paths use OkHttp with [SsrfFilteringDns] so a DNS rebind
+     * between the URL check and connect cannot land on a private address.
      */
     fun fetchContentLength(
         url: String,
         isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
     ): Long {
         if (!isAllowedInitialUrl(url)) return BLOCKED_REDIRECT_LENGTH
+        val client =
+            probeHttpClient(usesProductionSsrfGuard(isAllowedInitialUrl))
+                .newBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .build()
         var currentUrl = url
         var hops = 0
         while (hops <= MAX_HEAD_REDIRECTS) {
             if (hops > 0 && !isSafeRemoteUrl(currentUrl)) return BLOCKED_REDIRECT_LENGTH
-            var conn: HttpURLConnection? = null
             try {
-                conn = URL(currentUrl).openConnection() as HttpURLConnection
-                conn.requestMethod = "HEAD"
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                conn.instanceFollowRedirects = false
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)")
-                val code = conn.responseCode
-                if (code in 300..399) {
-                    val location = conn.getHeaderField("Location")
-                    runCatching { conn.inputStream?.close() }
-                    if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) return 0L
-                    val resolved =
-                        runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
-                            ?: return BLOCKED_REDIRECT_LENGTH
-                    if (!isSafeRemoteUrl(resolved)) return BLOCKED_REDIRECT_LENGTH
-                    currentUrl = resolved
-                    hops++
-                    continue
+                val request =
+                    Request.Builder()
+                        .url(currentUrl)
+                        .head()
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android)")
+                        .build()
+                client.newCall(request).execute().use { response ->
+                    val code = response.code
+                    if (code in 300..399) {
+                        val location = response.header("Location")
+                        if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) return 0L
+                        val resolved =
+                            runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
+                                ?: return BLOCKED_REDIRECT_LENGTH
+                        if (!isSafeRemoteUrl(resolved)) return BLOCKED_REDIRECT_LENGTH
+                        currentUrl = resolved
+                        hops++
+                        return@use
+                    }
+                    val len = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                    return if (code in 200..299 && len > 0) len else 0L
                 }
-                val len = if (code in 200..299) conn.contentLengthLong else -1L
-                if (code in 200..299) {
-                    runCatching { conn.inputStream?.close() }
-                } else {
-                    runCatching { conn.errorStream?.close() }
+                continue
+            } catch (e: UnknownHostException) {
+                // Connect-time DNS filter rejected a rebind / private answer.
+                if (e.message?.startsWith("SSRF blocked host:") == true) {
+                    return BLOCKED_REDIRECT_LENGTH
                 }
-                return if (len > 0) len else 0L
+                return 0L
             } catch (_: Throwable) {
                 return 0L
-            } finally {
-                conn?.disconnect()
             }
         }
         return 0L
