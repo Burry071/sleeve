@@ -13,34 +13,29 @@ import java.util.concurrent.TimeUnit
 internal object ProcessCompat {
     /**
      * When non-null, forces the legacy (pre-O) or modern API path for unit
-     * tests. Production always leaves this null.
+     * tests. Production always leaves this null. Kept off the NewApi call
+     * sites so lint still sees a direct SDK_INT guard.
      */
     @Volatile
     var useLegacyApisForTest: Boolean? = null
 
-    private val hasApi26ProcessApis: Boolean
-        get() =
-            when (useLegacyApisForTest) {
-                true -> false
-                false -> true
-                null ->
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0
-            }
-
     fun isAlive(process: Process): Boolean {
-        if (hasApi26ProcessApis) {
-            return process.isAlive
+        if (useLegacyApisForTest == true) {
+            return legacyIsAlive(process)
         }
-        return try {
-            process.exitValue()
-            false
-        } catch (_: IllegalThreadStateException) {
-            true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) {
+            process.isAlive
+        } else {
+            legacyIsAlive(process)
         }
     }
 
     fun destroyForcibly(process: Process) {
-        if (hasApi26ProcessApis) {
+        if (useLegacyApisForTest == true) {
+            process.destroy()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) {
             process.destroyForcibly()
         } else {
             process.destroy()
@@ -57,11 +52,28 @@ internal object ProcessCompat {
      */
     @Throws(InterruptedException::class)
     fun waitFor(process: Process, timeout: Long, unit: TimeUnit): Boolean {
-        if (hasApi26ProcessApis) {
-            return process.waitFor(timeout, unit)
+        if (useLegacyApisForTest == true) {
+            return legacyWaitFor(process, timeout, unit)
         }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0) {
+            process.waitFor(timeout, unit)
+        } else {
+            legacyWaitFor(process, timeout, unit)
+        }
+    }
+
+    private fun legacyIsAlive(process: Process): Boolean =
+        try {
+            process.exitValue()
+            false
+        } catch (_: IllegalThreadStateException) {
+            true
+        }
+
+    @Throws(InterruptedException::class)
+    private fun legacyWaitFor(process: Process, timeout: Long, unit: TimeUnit): Boolean {
         val deadlineNs = System.nanoTime() + unit.toNanos(timeout)
-        while (isAlive(process)) {
+        while (legacyIsAlive(process)) {
             val remainingNs = deadlineNs - System.nanoTime()
             if (remainingNs <= 0L) return false
             val sleepMs = minOf(50L, TimeUnit.NANOSECONDS.toMillis(remainingNs).coerceAtLeast(1L))
