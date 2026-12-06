@@ -2,19 +2,19 @@
 
     <color name="sleeve_teal">#0B5D57</color>
 
-    <style name="Theme.Seal.Splash" parent="Theme.SplashScreen">
+    <style name="Theme.Sleeve.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
         <item name="windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
-        <item name="postSplashScreenTheme">@style/Theme.Seal</item>
+        <item name="postSplashScreenTheme">@style/Theme.Sleeve</item>
     </style>
 
-    <style name="Theme.Seal" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.Sleeve" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <style name="Theme.Seal.Dialog" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.Sleeve.Dialog" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="windowNoTitle">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
