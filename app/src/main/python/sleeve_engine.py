@@ -144,6 +144,37 @@ def _resolve_host_ips(host):
     return addrs or None
 
 
+def _url_is_explicitly_local(url):
+    """True only when the URL host is textually localhost / a private IP literal.
+
+    DNS must never flip a public hostname into "local mode" — that would disable
+    SSRF pinning after a rebinding answer on the Python init lookup.
+    """
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    norm = host.rstrip(".").lower()
+    if (
+        norm == "localhost"
+        or norm == "local"
+        or norm == "ip6-localhost"
+        or norm == "ip6-loopback"
+        or norm.endswith(".localhost")
+        or norm.endswith(".local")
+    ):
+        return True
+    ip_cand = norm.split("%", 1)[0]
+    try:
+        return _is_blocked_ip(ipaddress.ip_address(ip_cand))
+    except ValueError:
+        return _is_nonstandard_ipv4(norm)
+
+
 def _is_safe_http_url(url, allow_local=False, resolve_dns=True):
     """Validate that `url` is http/https and (unless allow_local) targets a public host.
 
@@ -431,7 +462,10 @@ class SegmentedHttpStep:
         # the FINAL url: the original can 302 on every request, and a raw
         # http.client GET on a 302 is a non-200 status, not a transfer.
         self._final_url = url
-        self._initial_is_public = _is_safe_http_url(url, allow_local=False)
+        # Pin / block private peers unless the start URL is explicitly local
+        # (loopback / private IP literal / *.localhost). A hostname that merely
+        # *resolves* private must not disable the pin — that is the rebinding hole.
+        self._require_public_peers = not _url_is_explicitly_local(url)
         self._initial_origin = (
             _url_origin(url) if _is_safe_http_url(url, allow_local=True) else None
         )
@@ -832,7 +866,7 @@ class SegmentedHttpStep:
                 continue
             # Any blocked A/AAAA for a public-origin URL fails closed — do not
             # "prefer" a public sibling and leave a private one unused.
-            if self._initial_is_public and _is_blocked_ip(ip):
+            if self._require_public_peers and _is_blocked_ip(ip):
                 raise IOError(f"blocked resolved address {ip} for {host}")
             candidates.append((family, sockaddr, ip))
         if not candidates:
@@ -905,7 +939,7 @@ class SegmentedHttpStep:
     def _validate_url(self, url):
         if not _is_safe_http_url(url, allow_local=True):
             raise IOError(f"blocked url: {url}")
-        if self._initial_is_public and not _is_safe_http_url(url, allow_local=False):
+        if self._require_public_peers and not _is_safe_http_url(url, allow_local=False):
             raise IOError(f"blocked redirect to non-public host: {url}")
 
     def _headers_for_url(self, url, base_headers):

@@ -427,8 +427,8 @@ class UrlSafetyTest(unittest.TestCase):
             headers={},
             output_path="/tmp/unused.bin",
         )
-        # Public first lookup for _is_safe_http_url during init already ran; force public flag.
-        step._initial_is_public = True
+        # Hostname start URLs always require public peers (DNS cannot flip local mode).
+        self.assertTrue(step._require_public_peers)
         parsed = urllib.parse.urlsplit("https://cdn.example/file.bin")
         with mock.patch(
             "sleeve_engine.socket.getaddrinfo",
@@ -436,6 +436,34 @@ class UrlSafetyTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(IOError, "blocked resolved address"):
                 step._connect(parsed)
+
+    def test_private_init_dns_for_hostname_does_not_disable_pin(self):
+        """Rebinding on the Python init lookup must not enter local/allow-private mode."""
+        with mock.patch(
+            "sleeve_engine.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))],
+        ):
+            step = sleeve_engine.SegmentedHttpStep(
+                "https://cdn.example/file.bin",
+                headers={},
+                output_path="/tmp/unused.bin",
+            )
+        self.assertTrue(step._require_public_peers)
+        parsed = urllib.parse.urlsplit("https://cdn.example/file.bin")
+        with mock.patch(
+            "sleeve_engine.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))],
+        ):
+            with self.assertRaisesRegex(IOError, "blocked resolved address"):
+                step._connect(parsed)
+
+    def test_explicit_loopback_url_allows_private_peers(self):
+        step = sleeve_engine.SegmentedHttpStep(
+            "http://127.0.0.1:9/file.bin",
+            headers={},
+            output_path="/tmp/unused.bin",
+        )
+        self.assertFalse(step._require_public_peers)
 
 
 class ProbeRangeTest(unittest.TestCase):
