@@ -1,0 +1,13 @@
+2.2.1
+Fresh yt-dlp, safer engine updates
+• Ships yt-dlp 2026.12.06 as the built-in baseline (SHA-256 pinned), so a fresh install works on YouTube before any update runs, even offline. An older yt-dlp left by a previous version is replaced on first launch; a newer runtime update is kept.
+• Updates the download engine library, which brings FFmpeg 7.1.
+• The yt-dlp update check now waits until the first screen is drawn, so it no longer competes with app start-up.
+• A yt-dlp update can no longer replace the engine under a running download, and downloads that start mid-update wait for it to finish.
+• The About page shows the installed yt-dlp version and refreshes after an update.
+In-app updates
+• Automatic update checks against GitHub Releases are now on by default (F-Droid builds never check). A choice you saved in the Update page is kept.
+• A single unreadable asset digest on an old release can no longer break every update check.
+• A failed manual check now says why instead of a generic message.
+Under the hood
+• Source package renamed from com.junkfood.seal to com.sleeve.app. The app ID is unchanged, and the saved task list is migrated on upgrade so queued, playlist and finished items stay intact.
