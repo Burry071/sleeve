@@ -19,6 +19,7 @@ import com.sleeve.app.util.FileUtil.getExternalTempDir
 import com.sleeve.app.util.FileUtil.getSdcardTempDir
 import com.sleeve.app.util.M4bPlan
 import com.sleeve.app.util.isNumberInRange
+import com.sleeve.app.util.ytdlpEngineGate
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
@@ -270,12 +271,14 @@ internal object YtDlpTransferEngine : TransferEngine {
                         for (s in request.buildCommand()) Log.d(TRANSFER_TAG, s)
                     }
                             .runCatching {
-                                YoutubeDL.getInstance()
-                                    .execute(
-                                        request = this,
-                                        processId = processId,
-                                        callback = telemetryCallback,
-                                    )
+                                ytdlpEngineGate.use {
+                                    YoutubeDL.getInstance()
+                                        .execute(
+                                            request = this,
+                                            processId = processId,
+                                            callback = telemetryCallback,
+                                        )
+                                }
                             }
                             .exceptionOrNull()
                             .also {

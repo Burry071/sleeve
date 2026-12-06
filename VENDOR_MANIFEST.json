@@ -17,17 +17,19 @@
   "nativeBinaries": [
     {
       "name": "yt-dlp",
-      "version": "2024.09.27",
-      "providedBy": "youtubedl-android 0.17.3",
-      "location": "AAR payload (res/raw/ytdlp), initialized into the app's private filesDir at first run",
-      "evidence": "__version__ in the ytdlp payload of the youtubedl-android 0.17.3 AAR"
+      "version": "2026.12.06",
+      "sha256": "72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d",
+      "providedBy": "scripts/vendor_ytdlp.py",
+      "sourceUrl": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp",
+      "location": "app/src/main/res/raw/ytdlp, which overrides the youtubedl-android AAR payload of the same name; the library copies it into the app's private noBackupFilesDir on first run and Sleeve reinstalls it over any older runtime copy",
+      "evidence": "SHA-256 equals the digest GitHub publishes for the 2026.12.06 release asset and its SHA2-256SUMS; __version__ in the zipapp's yt_dlp/version.py. The unmodified youtubedl-android 0.18.0 AAR carries 2025.09.26"
     },
     {
       "name": "FFmpeg",
-      "version": "7.0 line (libavformat 61.1.100)",
-      "providedBy": "youtubedl-android 0.17.3",
+      "version": "7.1 line (libavformat 61.7.100, libavcodec 61.19.101, libavutil 59.39.100)",
+      "providedBy": "youtubedl-android 0.18.0",
       "location": "libffmpeg.so / libffprobe.so per ABI (jni payload extracted from the AAR)",
-      "evidence": "libavformat version string in the AAR's libffmpeg.zip.so payload; the shipping CLI carries no version banner"
+      "evidence": "shared-object version suffixes inside the 0.18.0 AAR's arm64-v8a libffmpeg.zip.so payload; the shipping CLI carries no version banner. Not the 7.0.1 line: libavformat 61.1.100 was the 0.17.3 build"
     },
     {
       "name": "N_m3u8DL-RE",

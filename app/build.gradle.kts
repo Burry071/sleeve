@@ -1,6 +1,8 @@
 @file:Suppress("UnstableApiUsage")
 
+import groovy.json.JsonSlurper
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -22,6 +24,43 @@ val abiFilterList = (properties["ABI_FILTERS"] as String).split(';')
 
 val baseVersionName = currentVersion.name
 val currentVersionCode = currentVersion.code.toInt()
+
+// The yt-dlp payload that ships in the APK (res/raw/ytdlp) is pinned in
+// VENDOR_MANIFEST.json. It overrides the copy inside the youtubedl-android AAR.
+val vendorManifestFile: File = rootProject.file("VENDOR_MANIFEST.json")
+val ytdlpPayloadFile: File = file("src/main/res/raw/ytdlp")
+// providers.fileContents registers the manifest as a configuration-cache input, so a bump
+// can never reuse a stale expected SHA-256.
+val vendorManifestText: String =
+    providers.fileContents(rootProject.layout.projectDirectory.file("VENDOR_MANIFEST.json")).asText.get()
+val ytdlpPin: Map<*, *> =
+    ((JsonSlurper().parseText(vendorManifestText) as Map<*, *>)["nativeBinaries"] as List<*>)
+        .map { it as Map<*, *> }
+        .first { it["name"] == "yt-dlp" }
+val ytdlpBaselineVersion = ytdlpPin["version"] as String
+val ytdlpBaselineSha256 = ytdlpPin["sha256"] as String
+
+val verifyYtdlpPayload by
+    tasks.registering {
+        group = "verification"
+        description = "Fails when res/raw/ytdlp is not the payload VENDOR_MANIFEST.json pins."
+        // Locals, not script properties: the configuration cache cannot serialize
+        // references to the script object.
+        val payload = ytdlpPayloadFile
+        val expected = ytdlpBaselineSha256
+        inputs.files(vendorManifestFile, payload)
+        doLast {
+            check(payload.isFile) { "Missing yt-dlp payload: $payload" }
+            val digest = MessageDigest.getInstance("SHA-256").digest(payload.readBytes())
+            val actual = digest.joinToString("") { "%02x".format(it) }
+            check(actual == expected) {
+                "res/raw/ytdlp sha256 $actual does not match VENDOR_MANIFEST.json " +
+                    "($expected). Run: python scripts/vendor_ytdlp.py verify"
+            }
+        }
+    }
+
+tasks.named("preBuild") { dependsOn(verifyYtdlpPayload) }
 
 chaquopy {
     defaultConfig {
@@ -69,6 +108,8 @@ android {
         check(versionCode == currentVersionCode)
 
         versionName = baseVersionName
+        buildConfigField("String", "YT_DLP_BASELINE_VERSION", "\"$ytdlpBaselineVersion\"")
+        buildConfigField("String", "YT_DLP_BASELINE_SHA256", "\"$ytdlpBaselineSha256\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
 

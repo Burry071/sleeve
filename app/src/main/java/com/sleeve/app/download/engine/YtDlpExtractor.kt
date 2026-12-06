@@ -13,6 +13,7 @@ import com.sleeve.app.util.ToastUtil
 import com.sleeve.app.util.USER_AGENT
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.YoutubeDLInfo
+import com.sleeve.app.util.ytdlpEngineGate
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDLResponse
@@ -100,7 +101,8 @@ internal object YtDlpExtractor {
             val request = buildPlaylistOrVideoInfoRequest(playlistURL, downloadPreferences)
             // The task id lets a canceled match kill its yt-dlp search through
             // destroyProcessById; playlist browsing keeps the URL key.
-            execute(request, processId ?: playlistURL).out.run {
+            // Receiver-style call: there is no getInstance() to grep for, so wrap it explicitly.
+            ytdlpEngineGate.use { execute(request, processId ?: playlistURL) }.out.run {
                 val playlistInfo = DownloadUtil.jsonFormat.decodeFromString<PlaylistResult>(this)
                 if (playlistInfo.type != "playlist") {
                     DownloadUtil.jsonFormat.decodeFromString<VideoInfo>(this)
@@ -168,7 +170,7 @@ internal object YtDlpExtractor {
     ): Result<VideoInfo> =
         request.runCatching {
             val response: YoutubeDLResponse =
-                YoutubeDL.getInstance().execute(request, taskKey, null)
+                ytdlpEngineGate.use { YoutubeDL.getInstance().execute(request, taskKey, null) }
             DownloadUtil.jsonFormat.decodeFromString(response.out)
         }
 

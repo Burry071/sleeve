@@ -30,31 +30,12 @@ object UpdateUtil {
         if (!updateMutex.tryLock()) return UpdateOutcome.Busy
         return try {
             withContext(Dispatchers.IO) {
+                // The gate keeps the swap away from a running yt-dlp: the library
+                // deletes the old binary before it writes the new one, and a
+                // download that starts in between would find nothing to run.
+                // Engine work that is already running makes this a Busy no-op.
                 val outcome =
-                    runCatching {
-                            val channel =
-                                when (YT_DLP_UPDATE_CHANNEL.getInt()) {
-                                    YT_DLP_NIGHTLY -> YoutubeDL.UpdateChannel.NIGHTLY
-                                    else -> YoutubeDL.UpdateChannel.STABLE
-                                }
-                            YoutubeDL.getInstance()
-                                .updateYoutubeDL(appContext = context, updateChannel = channel)
-                        }
-                        .fold(
-                            onSuccess = { status ->
-                                val version =
-                                    YoutubeDL.getInstance().version(context)?.takeIf {
-                                        it.isNotBlank()
-                                    }
-                                if (status == YoutubeDL.UpdateStatus.DONE && version != null) {
-                                    PreferenceUtil.encodeString(YT_DLP_VERSION, version)
-                                }
-                                UpdateOutcome.Succeeded(version)
-                            },
-                            onFailure = {
-                                UpdateOutcome.Failed(it.message ?: "unknown", it)
-                            },
-                        )
+                    ytdlpEngineGate.trySwap { runUpdate() } ?: return@withContext UpdateOutcome.Busy
                 applyBookkeeping(
                     UpdaterPolicy.bookkeeping(
                         outcome = outcome,
@@ -70,6 +51,29 @@ object UpdateUtil {
         }
     }
 
+    /** Runs with the gate held exclusively. */
+    private fun runUpdate(): UpdateOutcome {
+        val result =
+            runCatching {
+                val channel =
+                    when (YT_DLP_UPDATE_CHANNEL.getInt()) {
+                        YT_DLP_NIGHTLY -> YoutubeDL.UpdateChannel.NIGHTLY
+                        else -> YoutubeDL.UpdateChannel.STABLE
+                    }
+                YoutubeDL.getInstance().updateYoutubeDL(appContext = context, updateChannel = channel)
+            }
+        // Success or failure, ask the disk what is installed now. A failed update
+        // makes the library restore its bundled payload, and DONE changes the
+        // file, so the stored version is only right if it is re-derived here.
+        // This is also the one place YT_DLP_VERSION is written after start-up.
+        val installed =
+            YtdlpBaseline.reconcile(context)
+                ?: YtdlpVersion.normalize(YoutubeDL.getInstance().version(context))
+        return result.fold(
+            onSuccess = { UpdateOutcome.Succeeded(installed) },
+            onFailure = { UpdateOutcome.Failed(it.message ?: "unknown", it) },
+        )
+    }
     /**
      * A manual attempt starts from zero: the failure streak and the 6 h retry
      * window both belong to the previous attempt, and the row's failure suffix

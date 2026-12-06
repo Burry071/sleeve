@@ -468,8 +468,10 @@ object DownloadUtil {
                         addOption("--")
                     }
 
-                YoutubeDL.getInstance()
-                    .execute(request = request, processId = taskId, callback = progressCallback)
+                ytdlpEngineGate.use {
+                    YoutubeDL.getInstance()
+                        .execute(request = request, processId = taskId, callback = progressCallback)
+                }
             }
         } finally {
             configFile.delete()
