@@ -11,8 +11,21 @@ import java.util.concurrent.TimeUnit
  * helper): those APIs exist on the desktop JRE, so use them there.
  */
 internal object ProcessCompat {
-    private val hasApi26ProcessApis: Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0
+    /**
+     * When non-null, forces the legacy (pre-O) or modern API path for unit
+     * tests. Production always leaves this null.
+     */
+    @Volatile
+    var useLegacyApisForTest: Boolean? = null
+
+    private val hasApi26ProcessApis: Boolean
+        get() =
+            when (useLegacyApisForTest) {
+                true -> false
+                false -> true
+                null ->
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0
+            }
 
     fun isAlive(process: Process): Boolean {
         if (hasApi26ProcessApis) {
@@ -34,7 +47,15 @@ internal object ProcessCompat {
         }
     }
 
-    /** Returns true when the process has exited within [timeout]. */
+    /**
+     * Returns true when the process has exited within [timeout].
+     *
+     * On interrupt, rethrows [InterruptedException] (after restoring the
+     * interrupt flag) so callers like M4bExport can abort — matching
+     * [Process.waitFor]'s API 26+ behavior. The old path must not swallow the
+     * interrupt and spin until the process exits on its own.
+     */
+    @Throws(InterruptedException::class)
     fun waitFor(process: Process, timeout: Long, unit: TimeUnit): Boolean {
         if (hasApi26ProcessApis) {
             return process.waitFor(timeout, unit)
@@ -48,7 +69,7 @@ internal object ProcessCompat {
                 Thread.sleep(sleepMs)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return !isAlive(process)
+                throw e
             }
         }
         return true

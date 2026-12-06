@@ -242,6 +242,7 @@ class DirectVideoInfoTest {
                 DirectMedia.fetchContentLength(
                     url = redirectUrl,
                     isAllowedInitialUrl = { it == redirectUrl },
+                    enforceSsrfDnsOnConnect = false,
                 ),
             )
             assertNull(
@@ -249,6 +250,7 @@ class DirectVideoInfoTest {
                     url = redirectUrl,
                     title = "clip",
                     isAllowedInitialUrl = { it == redirectUrl },
+                    enforceSsrfDnsOnConnect = false,
                 )
             )
             assertTrue("Expected redirect server to be probed", redirectHits.get() >= 2)

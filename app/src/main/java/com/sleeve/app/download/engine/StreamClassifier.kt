@@ -1,10 +1,7 @@
 package com.sleeve.app.download.engine
 
 import java.io.InputStream
-import java.io.InterruptedIOException
-import java.net.SocketTimeoutException
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import okhttp3.Request
 
@@ -193,6 +190,7 @@ internal object StreamClassifier {
         readTimeoutMs: Int = 3_000,
         maxRedirects: Int = 5,
         isAllowedRedirectUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        enforceSsrfDnsOnConnect: Boolean = true,
     ): StreamClassification {
         if (!isAllowedInitialUrl(url)) {
             return StreamClassification(
@@ -202,7 +200,7 @@ internal object StreamClassifier {
             )
         }
         val client =
-            probeHttpClient(usesProductionSsrfGuard(isAllowedInitialUrl, isAllowedRedirectUrl))
+            probeHttpClient(enforceSsrfDnsOnConnect)
                 .newBuilder()
                 .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
@@ -292,26 +290,17 @@ internal object StreamClassifier {
                     )
                 }
                 continue
-            } catch (e: UnknownHostException) {
-                val blocked = e.message?.startsWith("SSRF blocked host:") == true
-                return StreamClassification(
-                    kind = StreamKind.FALLBACK_YTDLP,
-                    finalUrl = currentUrl,
-                    blockedBySsrf = blocked,
-                )
-            } catch (_: SocketTimeoutException) {
+            } catch (e: Exception) {
+                // OkHttp wraps Dns.lookup failures; walk the cause chain.
+                if (isSsrfBlockedException(e)) {
+                    return StreamClassification(
+                        kind = StreamKind.FALLBACK_YTDLP,
+                        finalUrl = currentUrl,
+                        blockedBySsrf = true,
+                    )
+                }
                 // Slow hosts (e.g., archive.org) can exceed the 3s pre-flight
-                // probe budget; fail open to yt-dlp rather than failing the task.
-                return StreamClassification(
-                    kind = StreamKind.FALLBACK_YTDLP,
-                    finalUrl = currentUrl,
-                )
-            } catch (_: InterruptedIOException) {
-                return StreamClassification(
-                    kind = StreamKind.FALLBACK_YTDLP,
-                    finalUrl = currentUrl,
-                )
-            } catch (_: Exception) {
+                // probe budget; DNS misses and other IO errors fail open to yt-dlp.
                 return StreamClassification(
                     kind = StreamKind.FALLBACK_YTDLP,
                     finalUrl = currentUrl,

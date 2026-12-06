@@ -141,6 +141,61 @@ class SsrfDnsGuardTest {
         }
     }
 
+    @Test
+    fun `kotlin function references are not reliable identity for production guard detection`() {
+        // Documents why probe selection must not use `=== ::isSafeRemoteUrl`.
+        val first = ::isSafeRemoteUrl
+        val second = ::isSafeRemoteUrl
+        assertFalse(
+            "Expected distinct ::isSafeRemoteUrl instances on Kotlin 2.0.20; " +
+                "if this ever becomes true, keep an explicit enforce flag anyway",
+            first === second,
+        )
+    }
+
+    @Test
+    fun `isSsrfBlockedException walks wrapped cause chain`() {
+        val root = UnknownHostException("SSRF blocked host: evil.example")
+        val wrapped = UnknownHostException("evil.example").initCause(root) as UnknownHostException
+        val ioWrapped = java.io.IOException("Failed to connect", wrapped)
+        assertTrue(isSsrfBlockedException(root))
+        assertTrue(isSsrfBlockedException(wrapped))
+        assertTrue(isSsrfBlockedException(ioWrapped))
+        assertFalse(isSsrfBlockedException(UnknownHostException("nxdomain")))
+        assertFalse(isSsrfBlockedException(null))
+    }
+
+    @Test
+    fun `default fetchContentLength fail-closes when dns rebinds to loopback`() {
+        val lookups = AtomicInteger(0)
+        SsrfDns.withResolver(
+            HostAddressResolver {
+                if (lookups.getAndIncrement() == 0) listOf(inet("1.1.1.1"))
+                else listOf(inet("127.0.0.1"))
+            },
+        ) {
+            assertEquals(
+                DirectMedia.BLOCKED_REDIRECT_LENGTH,
+                DirectMedia.fetchContentLength("https://rebind.example/a.mp4"),
+            )
+        }
+    }
+
+    @Test
+    fun `default StreamClassifier classify marks dns rebind as blockedBySsrf`() {
+        val lookups = AtomicInteger(0)
+        SsrfDns.withResolver(
+            HostAddressResolver {
+                if (lookups.getAndIncrement() == 0) listOf(inet("1.1.1.1"))
+                else listOf(inet("127.0.0.1"))
+            },
+        ) {
+            val result = StreamClassifier.classify("https://rebind.example/stream.m3u8")
+            assertTrue(result.blockedBySsrf)
+            assertEquals(StreamKind.FALLBACK_YTDLP, result.kind)
+        }
+    }
+
     private fun withFakeDns(vararg mappings: Pair<String, List<String>>, block: () -> Unit) {
         val map = mappings.toMap()
         SsrfDns.withResolver(

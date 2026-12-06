@@ -5,7 +5,6 @@ import com.sleeve.app.util.Format
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.sanitizeSegment
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import okhttp3.Request
 
@@ -36,10 +35,11 @@ internal object DirectMedia {
     fun fetchContentLength(
         url: String,
         isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        enforceSsrfDnsOnConnect: Boolean = true,
     ): Long {
         if (!isAllowedInitialUrl(url)) return BLOCKED_REDIRECT_LENGTH
         val client =
-            probeHttpClient(usesProductionSsrfGuard(isAllowedInitialUrl))
+            probeHttpClient(enforceSsrfDnsOnConnect)
                 .newBuilder()
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
@@ -72,13 +72,10 @@ internal object DirectMedia {
                     return if (code in 200..299 && len > 0) len else 0L
                 }
                 continue
-            } catch (e: UnknownHostException) {
+            } catch (e: Throwable) {
                 // Connect-time DNS filter rejected a rebind / private answer.
-                if (e.message?.startsWith("SSRF blocked host:") == true) {
-                    return BLOCKED_REDIRECT_LENGTH
-                }
-                return 0L
-            } catch (_: Throwable) {
+                // OkHttp often wraps the UnknownHostException; walk the cause chain.
+                if (isSsrfBlockedException(e)) return BLOCKED_REDIRECT_LENGTH
                 return 0L
             }
         }
@@ -99,9 +96,16 @@ internal object DirectMedia {
         contentLength: Long? = null,
         isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
         fallbackExt: String? = null,
+        enforceSsrfDnsOnConnect: Boolean = true,
     ): VideoInfo? {
         if (!isAllowedInitialUrl(url)) return null
-        val resolvedLength = contentLength ?: fetchContentLength(url, isAllowedInitialUrl)
+        val resolvedLength =
+            contentLength
+                ?: fetchContentLength(
+                    url = url,
+                    isAllowedInitialUrl = isAllowedInitialUrl,
+                    enforceSsrfDnsOnConnect = enforceSsrfDnsOnConnect,
+                )
         if (resolvedLength == BLOCKED_REDIRECT_LENGTH) return null
         val cleanUrl = url.substringBefore('#').substringBefore('?').substringBefore('？')
         val path = cleanUrl.substringBefore('?').substringAfterLast('/')

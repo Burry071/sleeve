@@ -119,8 +119,9 @@ internal val ssrfSafeHttpClient: OkHttpClient =
 
 /**
  * Probe client without connect-time SSRF DNS filtering. Unit tests that inject
- * a permissive [isAllowedInitialUrl] (e.g. MiniHttpServer on loopback) use this
- * so the socket can still connect; production paths use [ssrfSafeHttpClient].
+ * a permissive [isAllowedInitialUrl] (e.g. MiniHttpServer on loopback) pass
+ * `enforceSsrfDnsOnConnect = false` so the socket can still connect; production
+ * paths keep the default and use [ssrfSafeHttpClient].
  */
 internal val permissiveProbeHttpClient: OkHttpClient =
     OkHttpClient.Builder()
@@ -131,12 +132,34 @@ internal val permissiveProbeHttpClient: OkHttpClient =
         .callTimeout(16, TimeUnit.SECONDS)
         .build()
 
-/** Production callbacks use [isSafeRemoteUrl]; anything else is a test override. */
-internal fun usesProductionSsrfGuard(vararg guards: (String) -> Boolean): Boolean =
-    guards.all { it === ::isSafeRemoteUrl }
-
+/**
+ * Prefer an explicit [enforceSsrfDnsOnConnect] flag over comparing function
+ * references with `=== ::isSafeRemoteUrl`: on Kotlin 2.0.20 each `::` can be a
+ * distinct object, so identity checks silently skip [SsrfFilteringDns].
+ */
 internal fun probeHttpClient(enforceSsrfDnsOnConnect: Boolean): OkHttpClient =
     if (enforceSsrfDnsOnConnect) ssrfSafeHttpClient else permissiveProbeHttpClient
+
+private const val SSRF_BLOCKED_HOST_PREFIX = "SSRF blocked host:"
+
+/**
+ * True when [error] (or any cause) is the connect-time SSRF DNS rejection.
+ * OkHttp wraps [UnknownHostException] from [Dns.lookup] and keeps the original
+ * message on the cause, so callers must walk the chain — not only `e.message`.
+ */
+internal fun isSsrfBlockedException(error: Throwable?): Boolean {
+    var current = error
+    var depth = 0
+    while (current != null && depth < 8) {
+        val message = current.message
+        if (message != null && message.startsWith(SSRF_BLOCKED_HOST_PREFIX)) {
+            return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
+}
 
 /** Shared with the direct-lane resolvers: page content decides what gets fetched. */
 internal fun isSafeRemoteUrl(url: String): Boolean {
