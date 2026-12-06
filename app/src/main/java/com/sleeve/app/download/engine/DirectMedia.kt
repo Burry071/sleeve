@@ -11,6 +11,9 @@ import java.net.URL
 private val DIRECT_AUDIO_EXTS = AUDIO_FILE_EXTENSIONS
 private const val MAX_HEAD_REDIRECTS = 5
 
+/** Stable default so production paths can detect the real SSRF checker by identity. */
+private val DEFAULT_URL_ALLOW: (String) -> Boolean = ::isSafeRemoteUrl
+
 /** The direct-media lane: a raw URL is the artifact, so no extraction runs. */
 internal object DirectMedia {
 
@@ -31,16 +34,23 @@ internal object DirectMedia {
      */
     fun fetchContentLength(
         url: String,
-        isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedInitialUrl: (String) -> Boolean = DEFAULT_URL_ALLOW,
     ): Long {
         if (!isAllowedInitialUrl(url)) return BLOCKED_REDIRECT_LENGTH
+        val pinConnections = isAllowedInitialUrl === DEFAULT_URL_ALLOW
         var currentUrl = url
         var hops = 0
         while (hops <= MAX_HEAD_REDIRECTS) {
             if (hops > 0 && !isSafeRemoteUrl(currentUrl)) return BLOCKED_REDIRECT_LENGTH
             var conn: HttpURLConnection? = null
             try {
-                conn = URL(currentUrl).openConnection() as HttpURLConnection
+                conn =
+                    if (pinConnections || hops > 0) {
+                        openSsrfPinnedHttpUrlConnection(currentUrl)
+                            ?: return BLOCKED_REDIRECT_LENGTH
+                    } else {
+                        URL(currentUrl).openConnection() as HttpURLConnection
+                    }
                 conn.requestMethod = "HEAD"
                 conn.connectTimeout = 8000
                 conn.readTimeout = 8000
@@ -87,7 +97,7 @@ internal object DirectMedia {
         url: String,
         title: String,
         contentLength: Long? = null,
-        isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedInitialUrl: (String) -> Boolean = DEFAULT_URL_ALLOW,
         fallbackExt: String? = null,
     ): VideoInfo? {
         if (!isAllowedInitialUrl(url)) return null

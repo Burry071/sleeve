@@ -181,6 +181,14 @@ android {
 
     lint { disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity")) }
 
+    testOptions {
+        unitTests.all {
+            // Stub DNS for SSRF unit tests so fictional hosts (cdn.example) do not
+            // need the network. Production never sets this property.
+            it.systemProperty("sleeve.ssrf.testPublicDns", "1")
+        }
+    }
+
     applicationVariants.all {
         outputs.all {
             (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =

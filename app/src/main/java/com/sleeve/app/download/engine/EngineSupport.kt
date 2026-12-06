@@ -57,8 +57,17 @@ internal object ExtractionClients {
 
 private val NUMERIC_LABEL_RE = Regex("^(?:\\d+|0[xX][0-9a-fA-F]+)$")
 
-/** Shared with the direct-lane resolvers: page content decides what gets fetched. */
-internal fun isSafeRemoteUrl(url: String): Boolean {
+/**
+ * Shared with the direct-lane resolvers: page content decides what gets fetched.
+ *
+ * Literal IPs are checked from the hostname text alone. Hostnames are resolved
+ * through [resolver] and every address must be public — a name that points at
+ * loopback, link-local, private, CGNAT, or cloud-metadata space is rejected.
+ */
+internal fun isSafeRemoteUrl(
+    url: String,
+    resolver: HostResolver = DefaultHostResolver,
+): Boolean {
     if (url.isBlank()) return false
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return false
 
@@ -126,7 +135,9 @@ internal fun isSafeRemoteUrl(url: String): Boolean {
     if (labels.size < 2) return false
     if (NUMERIC_LABEL_RE.matches(labels.last())) return false
 
-    return true
+    val addresses = runCatching { resolver.resolve(host) }.getOrNull() ?: return false
+    if (addresses.isEmpty()) return false
+    return addresses.none(::isBlockedInetAddress)
 }
 
 /** Parses strict canonical dotted-quad IPv4 (no leading-zero octal, no hex, no shorthand). */
@@ -145,7 +156,7 @@ private fun parseCanonicalIpv4(labels: List<String>): IntArray? {
     return out
 }
 
-private fun isBlockedIpv4(a: Int, b: Int, c: Int, d: Int): Boolean =
+internal fun isBlockedIpv4(a: Int, b: Int, c: Int, d: Int): Boolean =
     a == 0 || // 0.0.0.0/8 unspecified
         a == 10 || // 10.0.0.0/8 private
         (a == 100 && b in 64..127) || // 100.64.0.0/10 carrier-grade NAT
@@ -200,7 +211,7 @@ private fun parseIpv6Bytes(raw: String): ByteArray? {
     return bytes
 }
 
-private fun isBlockedIpv6(b: ByteArray): Boolean {
+internal fun isBlockedIpv6(b: ByteArray): Boolean {
     val allZero = b.all { it == 0.toByte() }
     if (allZero) return true // :: unspecified
 

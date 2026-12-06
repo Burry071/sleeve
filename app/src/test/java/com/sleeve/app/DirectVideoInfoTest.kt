@@ -1,7 +1,10 @@
 package com.sleeve.app
 
 import com.sleeve.app.download.engine.DirectMedia
+import com.sleeve.app.download.engine.HostResolver
+import com.sleeve.app.download.engine.SsrfAwareDns
 import com.sleeve.app.download.engine.isSafeRemoteUrl
+import com.sleeve.app.download.engine.openSsrfPinnedHttpUrlConnection
 import com.sleeve.app.download.engine.replaceFileSafely
 import com.sleeve.app.download.engine.singleFormatHandOffAllowed
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
@@ -10,6 +13,7 @@ import com.sleeve.app.util.SleeveQuickDownload
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.UnknownHostException
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -17,6 +21,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -119,12 +124,23 @@ class DirectVideoInfoTest {
     }
 
     @Test
-    fun `isSafeRemoteUrl allows legitimate public domains and public ips without dns`() {
-        val allowed =
+    fun `isSafeRemoteUrl allows legitimate public domains via resolver and public ips`() {
+        val publicV4 = InetAddress.getByName("93.184.216.34")
+        val resolver = HostResolver { arrayOf(publicV4) }
+        val allowedHostnames =
             listOf(
                 "https://cdn.example/a/clip.mp4",
                 "http://example.com:8080/video.mp4",
                 "https://cdn.example/a.mp4?sig=foo|bar&x=1",
+            )
+        for (candidate in allowedHostnames) {
+            assertTrue(
+                "Expected public URL to be allowed: $candidate",
+                isSafeRemoteUrl(candidate, resolver),
+            )
+        }
+        val allowedLiterals =
+            listOf(
                 "https://1.1.1.1/a.mp4",
                 "https://93.184.216.34/a.mp4",
                 "https://172.32.0.1/a.mp4",
@@ -133,9 +149,64 @@ class DirectVideoInfoTest {
                 "https://[2606:4700:4700::1111]/a.mp4",
                 "https://[::ffff:8.8.8.8]/a.mp4",
             )
-        for (candidate in allowed) {
+        for (candidate in allowedLiterals) {
             assertTrue("Expected public URL to be allowed: $candidate", isSafeRemoteUrl(candidate))
         }
+    }
+
+    @Test
+    fun `isSafeRemoteUrl blocks hostnames that resolve to private loopback cgnat or metadata`() {
+        val cases =
+            listOf(
+                "127.0.0.1",
+                "10.0.0.5",
+                "172.16.9.1",
+                "192.168.1.20",
+                "169.254.169.254",
+                "100.64.0.1",
+                "0.0.0.0",
+                "::1",
+                "fc00::1",
+                "fe80::1",
+            )
+        for (ip in cases) {
+            val resolver = HostResolver { arrayOf(InetAddress.getByName(ip)) }
+            assertFalse(
+                "Expected hostname resolving to $ip to be blocked",
+                isSafeRemoteUrl("https://evil.example/a.mp4", resolver),
+            )
+        }
+    }
+
+    @Test
+    fun `isSafeRemoteUrl rejects dns rebinding when a later lookup returns a private address`() {
+        val publicIp = InetAddress.getByName("1.1.1.1")
+        val privateIp = InetAddress.getByName("127.0.0.1")
+        val calls = AtomicInteger(0)
+        val resolver = HostResolver {
+            if (calls.getAndIncrement() == 0) arrayOf(publicIp) else arrayOf(privateIp)
+        }
+        assertTrue(isSafeRemoteUrl("https://rebinding.example/a.mp4", resolver))
+        assertFalse(isSafeRemoteUrl("https://rebinding.example/a.mp4", resolver))
+    }
+
+    @Test
+    fun `SsrfAwareDns and pinned connection reject private resolutions`() {
+        val privateResolver = HostResolver { arrayOf(InetAddress.getByName("192.168.0.2")) }
+        try {
+            SsrfAwareDns(privateResolver).lookup("cdn.example")
+            fail("Expected UnknownHostException for private resolution")
+        } catch (_: UnknownHostException) {
+            // expected
+        }
+        assertNull(
+            openSsrfPinnedHttpUrlConnection(
+                "https://cdn.example/a.mp4",
+                resolver = privateResolver,
+            )
+        )
+        val publicResolver = HostResolver { arrayOf(InetAddress.getByName("1.1.1.1")) }
+        assertTrue(isSafeRemoteUrl("https://cdn.example/a.mp4", publicResolver))
     }
 
     @Test

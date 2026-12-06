@@ -31,6 +31,9 @@ internal data class StreamClassification(
     val drmMessage: String? = null,
 )
 
+/** Stable default so production paths can detect the real SSRF checker by identity. */
+private val DEFAULT_STREAM_URL_ALLOW: (String) -> Boolean = ::isSafeRemoteUrl
+
 /**
  * Bounded, SSRF-safe pre-flight stream classifier. Uses a single 1 KB range GET
  * with strict timeouts and redirect validation to identify disguised CDN media,
@@ -186,11 +189,11 @@ internal object StreamClassifier {
      */
     fun classify(
         url: String,
-        isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedInitialUrl: (String) -> Boolean = DEFAULT_STREAM_URL_ALLOW,
         connectTimeoutMs: Int = 3_000,
         readTimeoutMs: Int = 3_000,
         maxRedirects: Int = 5,
-        isAllowedRedirectUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedRedirectUrl: (String) -> Boolean = DEFAULT_STREAM_URL_ALLOW,
     ): StreamClassification {
         if (!isAllowedInitialUrl(url)) {
             return StreamClassification(
@@ -199,6 +202,9 @@ internal object StreamClassifier {
                 blockedBySsrf = true,
             )
         }
+        val pinConnections =
+            isAllowedInitialUrl === DEFAULT_STREAM_URL_ALLOW &&
+                isAllowedRedirectUrl === DEFAULT_STREAM_URL_ALLOW
         var currentUrl = url
         var hops = 0
         while (hops <= maxRedirects) {
@@ -211,7 +217,17 @@ internal object StreamClassifier {
             }
             var conn: HttpURLConnection? = null
             try {
-                conn = URL(currentUrl).openConnection() as HttpURLConnection
+                conn =
+                    if (pinConnections) {
+                        openSsrfPinnedHttpUrlConnection(currentUrl)
+                            ?: return StreamClassification(
+                                kind = StreamKind.FALLBACK_YTDLP,
+                                finalUrl = currentUrl,
+                                blockedBySsrf = true,
+                            )
+                    } else {
+                        URL(currentUrl).openConnection() as HttpURLConnection
+                    }
                 conn.requestMethod = "GET"
                 conn.connectTimeout = connectTimeoutMs
                 conn.readTimeout = readTimeoutMs
