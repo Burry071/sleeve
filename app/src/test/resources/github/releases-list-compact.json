@@ -1,0 +1,380 @@
+[
+ {
+  "tag_name": "v2.2.0",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.2.0/SHA256SUMS",
+    "digest": "sha256:f8ae72d36450dae7d21c9bdcfb83deb9b3275930f9ff45da7849bbf5efce3478"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 65857287,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.2.0/Sleeve-arm64-release.apk",
+    "digest": "sha256:0e0de60198eb9be821e342b683d943cc0e9eec92c346960cd56495e8ab5ee346"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 114537614,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.2.0/Sleeve-generic-release.apk",
+    "digest": "sha256:956bb6480c1cfb7ac843575dbd0a776d1fbadaca7f74080bfabd15db4c04a254"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 66148621,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.2.0/Sleeve-x86_64-release.apk",
+    "digest": "sha256:cfdfbf7a7f30f7528ce9127493ddaa62176d17760c50d3c4a54f74404fd9256f"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.2",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.2/SHA256SUMS",
+    "digest": "sha256:665d1cdc565978b6ab0776adfa1a7f8f661d8435231fcbbf7fd6b968401132a0"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 65772175,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.2/Sleeve-arm64-release.apk",
+    "digest": "sha256:9a3d16549abe7ece2eae7e7978becad3e07d46a7b4acf87b9048e9783c4eba0f"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 114452506,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.2/Sleeve-generic-release.apk",
+    "digest": "sha256:572c8984e21e70864a55fbb48fa6f7ab3c162750a56124d981876a37061a8c5a"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 66063521,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.2/Sleeve-x86_64-release.apk",
+    "digest": "sha256:716761e327cdbba0bca42ac2cf3e51bb424d14e4a62739018ece38424cde83df"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.1",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.1/SHA256SUMS",
+    "digest": "sha256:0d34611cd3e1cdb5f4aca3481db31abd7edfeff177196105f7eb9b316ccfca00"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64447779,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.1/Sleeve-arm64-release.apk",
+    "digest": "sha256:e4ecdfc0e9fb82e953c99dd8dc1ee2240721dedff9778e3773ffbc3d8139cac8"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 113128106,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.1/Sleeve-generic-release.apk",
+    "digest": "sha256:9d4d13ef58d78dd79cb1fe8dfa10bd6282a5a5668773407102ab0d1b6625074e"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64739113,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.1/Sleeve-x86_64-release.apk",
+    "digest": "sha256:5c1ab3d0a63a70ab08b9eaf9ee89f96edd9367ecc9374ae7a9f9cc3c9e2ba778"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.0",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0/SHA256SUMS",
+    "digest": "sha256:1d55f7979291ce1c3e39d501cc22444bdd96f3c85beb7cf24bdd6f795f9ed4e2"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64425159,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0/Sleeve-arm64-release.apk",
+    "digest": "sha256:ad71a03244d9d1767e540fd3c6d2f1d3b2ca7492ed2e4a11c1d40f36b1b7c5e3"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 113105486,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0/Sleeve-generic-release.apk",
+    "digest": "sha256:b3b9a24347d542b2b9314f0cf3ff1e2a745fa1c6321fe23763e9eee1363f4e85"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64716497,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0/Sleeve-x86_64-release.apk",
+    "digest": "sha256:32aa561726020f38c25f3d9ff4eaddec93a08b10416f281b0d31f9591afe4048"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.0-rc.1",
+  "draft": false,
+  "prerelease": true,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-rc.1/SHA256SUMS",
+    "digest": "sha256:d756cf75738495c8d68a751fa9f3bda9d57480ce15a996eeac326021053d8219"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64424903,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-rc.1/Sleeve-arm64-release.apk",
+    "digest": "sha256:2072683cf81f094e501b391801f2c001238875eef4c12b78caf64ac425e33188"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 113105230,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-rc.1/Sleeve-generic-release.apk",
+    "digest": "sha256:883005f12a842ad12d14e5faa5e3b46bc712ba434cd1c7c00979595ce3763664"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64716237,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-rc.1/Sleeve-x86_64-release.apk",
+    "digest": "sha256:f82bbd15a167d2e218bce23d7f342080816753644c36257a013c465a3ff245c9"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.0-beta.4",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.4/SHA256SUMS",
+    "digest": "sha256:ceb5b53a18293cd82a3bed21196c6f901c20c1982fe35313c6207c2ab373df80"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64366479,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.4/Sleeve-arm64-release.apk",
+    "digest": "sha256:b4bab104c4ad9e0a9f8ed8fb1051c4974d32b7b7171f6459a1b72ad24eaa99d3"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 113046806,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.4/Sleeve-generic-release.apk",
+    "digest": "sha256:3edd805581dfc86724305dba9a65c257dc3478ddee1a2f40d43c579f02487c42"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64657813,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.4/Sleeve-x86_64-release.apk",
+    "digest": "sha256:2683afe86f0534f5c5b667fec56c2921da76cd2ece55b44c48cd518a24ac1e01"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.0-beta.3",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.3/SHA256SUMS",
+    "digest": "sha256:f1b5502bcc1295a0a67455ef3d596500b2caa4ec644e56cec783701644df7996"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64314339,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.3/Sleeve-arm64-release.apk",
+    "digest": "sha256:a70badf6c85239ed71d25966e06468594b73d3a9dd3b177f9a5590e4781ddde9"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 112994674,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.3/Sleeve-generic-release.apk",
+    "digest": "sha256:83149a7312c4ced07c1c29d150748ee09a586fa1a146780521e42bb25a6e86a2"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64605681,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.3/Sleeve-x86_64-release.apk",
+    "digest": "sha256:4b1f628582659e108fdc06d2290a6610ee9edbf90c9b80707d42649e747a72f1"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.0-beta.2",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 276,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.2/SHA256SUMS",
+    "digest": "sha256:5439ca20648c248d6d3693f3e52928bddf68a725acdc64b58d2bdd97bc78bae4"
+   },
+   {
+    "name": "Sleeve-arm64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64298067,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.2/Sleeve-arm64-release.apk",
+    "digest": "sha256:5ff85a3a32c757b6b42636cdf79c184184aa90ec9345a3e2c4637f5c22ca4eee"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 112978394,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.2/Sleeve-generic-release.apk",
+    "digest": "sha256:1616718dac49b8fed31e09f5186f44610f6833ae9dd7e6b224e55bcc849f38ef"
+   },
+   {
+    "name": "Sleeve-x86_64-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 64589405,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.2/Sleeve-x86_64-release.apk",
+    "digest": "sha256:e58f8ccc4491ffab1cf6831a8774f8118d7e4aa1eb9ca3fe230ab51d78d96864"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.1.0-beta.1",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 93,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.1/SHA256SUMS",
+    "digest": "sha256:5545e36fbfb9fcb3e025e98f958e6bd2b1eab92518c1b07196ee8279fa1f82e4"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 106882205,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.1.0-beta.1/Sleeve-generic-release.apk",
+    "digest": "sha256:609cfa69783b0359af4be76932ee07ebf89fe0afdb3fd4f1348f707e52fa964b"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.0.0-beta.11",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "SHA256SUMS",
+    "content_type": "application/octet-stream",
+    "size": 93,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.0.0-beta.11/SHA256SUMS",
+    "digest": "sha256:0a80456d3d6f98878269d97f59f4bb525e52229fb4fa06c3ecd6e84ba2b8dc20"
+   },
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 106880425,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.0.0-beta.11/Sleeve-generic-release.apk",
+    "digest": "sha256:93d5d8fcc995b862b858bbf7118046ff3fd6dac47c1b29b58cd986603bc3e190"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.0.0-beta.10",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 106859077,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.0.0-beta.10/Sleeve-generic-release.apk",
+    "digest": "sha256:4f515709e27bb1e0444fa60816c0328e4db81d0ef4f59d12181c8cac95e32d93"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.0.0-beta.3",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 106813088,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.0.0-beta.3/Sleeve-generic-release.apk",
+    "digest": "sha256:83847b8dd3d64767077b28124e3c54de85e0913d4718ed4affcfc1aca8f8d9e2"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.0.0-beta.2",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "Sleeve-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 106809372,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.0.0-beta.2/Sleeve-generic-release.apk",
+    "digest": "sha256:8b01cd506b572fb48b426a16423c56a14cf9339a02994065159f6c3058847831"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2.0.0-beta.1",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "Sleeve-2.0.0-beta.1-generic-release.apk",
+    "content_type": "application/vnd.android.package-archive",
+    "size": 106798976,
+    "browser_download_url": "https://github.com/Burry071/sleeve/releases/download/v2.0.0-beta.1/Sleeve-2.0.0-beta.1-generic-release.apk",
+    "digest": "sha256:b77f177e1e625a528412a7201fb2acf197b0f3a148956206a3808e71e16c2140"
+   }
+  ]
+ }
+]
