@@ -169,9 +169,14 @@ fun UpdatePage(onNavigateBack: () -> Unit) {
                                             ToastUtil.makeToastSuspend(
                                                 context.getString(R.string.app_up_to_date)
                                             )
+                                        // The banner shows the reason too, but a toast that
+                                        // hides it leaves a rate limit looking like a bug.
                                         is AppUpdateManager.State.Failed ->
                                             ToastUtil.makeToastSuspend(
-                                                context.getString(R.string.app_update_failed)
+                                                context.getString(
+                                                    R.string.app_update_banner_failed,
+                                                    state.message,
+                                                )
                                             )
                                         else -> {}
                                     }

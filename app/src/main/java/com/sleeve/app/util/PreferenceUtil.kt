@@ -227,11 +227,15 @@ private val StringPreferenceDefaults =
         SPOTIFY_CLIENT_SECRET to "212476d9b0f3472eaa762d90b19b0ba8",
     )
 
-private val BooleanPreferenceDefaults =
+internal val BooleanPreferenceDefaults =
     mapOf(
         FORMAT_SELECTION to false,
         CONFIGURE to true,
         CELLULAR_DOWNLOAD to false,
+        // Without an entry here the in-app updater's switch reads false, so a
+        // fresh install never checks GitHub. isAutoUpdateEnabled() still forces
+        // it off for F-Droid and debug builds.
+        AUTO_UPDATE to true,
         YT_DLP_AUTO_UPDATE to true,
         NOTIFICATION to true,
         EMBED_METADATA to true,

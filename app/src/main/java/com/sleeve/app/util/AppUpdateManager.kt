@@ -19,7 +19,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -64,7 +66,7 @@ object AppUpdateManager {
         data class Failed(val message: String) : State
     }
 
-    private data class Candidate(
+    internal data class Candidate(
         val tag: String,
         val version: VersionTuple,
         val apkUrl: String,
@@ -84,7 +86,7 @@ object AppUpdateManager {
      * same tap. Whoever claims this owns both. */
     private val transferClaimed = AtomicBoolean(false)
 
-    private data class VersionTuple(
+    internal data class VersionTuple(
         val major: Long,
         val minor: Long,
         val patch: Long,
@@ -180,6 +182,56 @@ object AppUpdateManager {
         } ?: APK_GENERIC
 
     private fun JsonObject.assetName(): String? = this["name"]?.jsonPrimitive?.content
+
+    private class Pick(
+        val tag: String,
+        val version: VersionTuple,
+        val apkUrl: String,
+        val asset: JsonObject,
+    )
+
+    /** A JSON `null` is a primitive whose content is the text "null"; treat it as absent. */
+    private fun JsonObject.text(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+
+    /**
+     * The newest installable release for this device and channel, or null.
+     *
+     * /releases/latest is a single pointer: a tag that is not a version (or a
+     * release without an installable APK) silently hides newer builds, so the
+     * whole list is scanned. The published digest is read only for the release
+     * that wins: an odd digest on a release that can never be chosen must not
+     * fail every check, while the chosen one still fails closed.
+     */
+    internal fun selectUpdate(
+        releases: List<JsonObject>,
+        supportedAbis: List<String>,
+        channel: Int,
+    ): Candidate? {
+        val best =
+            releases
+                .asSequence()
+                .filter { it.text("draft") != "true" }
+                .filter { channelAccepts(prerelease = it.text("prerelease") == "true", channel = channel) }
+                .mapNotNull { release ->
+                    val tag = release.text("tag_name")?.let(::sanitizeReleaseTag) ?: return@mapNotNull null
+                    val version = parseVersionOrNull(tag) ?: return@mapNotNull null
+                    val asset = releaseAsset(release, supportedAbis) ?: return@mapNotNull null
+                    val apkUrl = asset.text("browser_download_url") ?: return@mapNotNull null
+                    Pick(tag, version, apkUrl, asset)
+                }
+                .maxWithOrNull { a, b -> compare(a.version, b.version) }
+                ?: return null
+        val digest =
+            when (val published = parsePublishedDigest(best.asset.text("digest"))) {
+                PublishedDigest.Absent -> null
+                is PublishedDigest.Sha256 -> published.hex
+                // Fail closed: the release advertises integrity data this build
+                // cannot check.
+                PublishedDigest.Unsupported -> error("Unsupported update digest")
+            }
+        return Candidate(best.tag, best.version, best.apkUrl, digest)
+    }
 
     /**
      * Foreground check, throttled so returning to the app picks up a release
@@ -293,53 +345,7 @@ object AppUpdateManager {
                 // hides newer builds. Scan the list and keep the newest real
                 // release carrying an APK for this device.
                 val channel = with(PreferenceUtil) { UPDATE_CHANNEL.getInt() }
-                val best =
-                    releases
-                        .asSequence()
-                        .filter { it["draft"]?.jsonPrimitive?.content != "true" }
-                        .filter { release ->
-                            channelAccepts(
-                                prerelease = release["prerelease"]?.jsonPrimitive?.content == "true",
-                                channel = channel,
-                            )
-                        }
-                        .mapNotNull { release ->
-                            val rawTag =
-                                release["tag_name"]
-                                    ?.jsonPrimitive
-                                    ?.content
-                                    ?: return@mapNotNull null
-                            val tag = sanitizeReleaseTag(rawTag) ?: return@mapNotNull null
-                            val version = parseVersionOrNull(tag) ?: return@mapNotNull null
-                            val asset =
-                                releaseAsset(release, supportedAbis)
-                                    ?: return@mapNotNull null
-                            val apkUrl =
-                                asset["browser_download_url"]
-                                    ?.jsonPrimitive
-                                    ?.content
-                                    ?: return@mapNotNull null
-                            val digest =
-                                when (
-                                    val published =
-                                        parsePublishedDigest(
-                                            runCatching {
-                                                    asset["digest"]?.jsonPrimitive?.content
-                                                }
-                                                .getOrNull()
-                                        )
-                                ) {
-                                    PublishedDigest.Absent -> null
-                                    is PublishedDigest.Sha256 -> published.hex
-                                    // Fail closed: the release advertises integrity
-                                    // data this build cannot check.
-                                    PublishedDigest.Unsupported ->
-                                        error("Unsupported update digest")
-                                }
-                            Candidate(tag, version, apkUrl, digest)
-                        }
-                        .maxWithOrNull { a, b -> compare(a.version, b.version) }
-
+                val best = selectUpdate(releases, supportedAbis, channel)
                 val next =
                     if (best != null && compare(best.version, installed) > 0) {
                         // One notification per version, even across repeated checks.
