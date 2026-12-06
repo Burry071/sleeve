@@ -392,8 +392,18 @@ private val ELF_MACHINES =
 internal fun canExecuteElf(file: File): Boolean {
     if (!file.exists()) return false
     return runCatching {
-        val header = file.inputStream().use { it.readNBytes(20) }
-        if (header.size < 20 || header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte())
+        val header = ByteArray(20)
+        val read =
+            file.inputStream().use { input ->
+                var offset = 0
+                while (offset < header.size) {
+                    val n = input.read(header, offset, header.size - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+                offset
+            }
+        if (read < 20 || header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte())
             return false
         val machine = ((header[19].toLong() and 0xFF) shl 8) or (header[18].toLong() and 0xFF)
         val abi =

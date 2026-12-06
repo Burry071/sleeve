@@ -9,6 +9,7 @@ import com.sleeve.app.App.Companion.audioDownloadDir
 import com.sleeve.app.App.Companion.videoDownloadDir
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.ProcessCompat
 import com.sleeve.app.util.RedditResolver
 import com.sleeve.app.util.sanitizeSegment
 import java.io.File
@@ -501,14 +502,10 @@ internal object Nm3u8TransferEngine : TransferEngine {
             val code =
                 if (abortedLowDisk) {
                     runCatching {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            if (!process.waitFor(3, TimeUnit.SECONDS)) {
-                                process.destroyForcibly()
-                            }
-                            process.exitValue()
-                        } else {
-                            process.waitFor()
+                        if (!ProcessCompat.waitFor(process, 3, TimeUnit.SECONDS)) {
+                            ProcessCompat.destroyForcibly(process)
                         }
+                        process.exitValue()
                     }.getOrDefault(-1)
                 } else {
                     runCatching { process.waitFor() }.getOrDefault(-1)
@@ -575,8 +572,8 @@ internal object Nm3u8TransferEngine : TransferEngine {
         } finally {
             processes.remove(taskId)
             process?.let { proc ->
-                if (proc.isAlive) {
-                    proc.destroyForcibly()
+                if (ProcessCompat.isAlive(proc)) {
+                    ProcessCompat.destroyForcibly(proc)
                 }
             }
             workDir.deleteRecursively()

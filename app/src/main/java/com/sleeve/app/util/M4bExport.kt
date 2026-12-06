@@ -281,10 +281,10 @@ internal fun runProcessCancellable(
         while (true) {
             if (!isActive()) {
                 cancelled = true
-                proc.destroyForcibly()
+                ProcessCompat.destroyForcibly(proc)
                 return ProcessRunResult.Cancelled
             }
-            if (proc.waitFor(pollIntervalMs, TimeUnit.MILLISECONDS)) {
+            if (ProcessCompat.waitFor(proc, pollIntervalMs, TimeUnit.MILLISECONDS)) {
                 break
             }
         }
@@ -295,12 +295,12 @@ internal fun runProcessCancellable(
         if (t is InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        proc.destroyForcibly()
+        ProcessCompat.destroyForcibly(proc)
         throw t
     } finally {
-        if (cancelled || proc.isAlive) {
-            proc.destroyForcibly()
-            runCatching { proc.waitFor(500L, TimeUnit.MILLISECONDS) }
+        if (cancelled || ProcessCompat.isAlive(proc)) {
+            ProcessCompat.destroyForcibly(proc)
+            runCatching { ProcessCompat.waitFor(proc, 500L, TimeUnit.MILLISECONDS) }
         }
         runCatching { proc.inputStream.close() }
         runCatching { proc.errorStream.close() }
