@@ -191,6 +191,36 @@ def check_changelog(path: str, code: int) -> list[Issue]:
     return [Issue("ok", f"fastlane changelog present: {path} ({len(text)} chars)")]
 
 
+def check_release_docs(record_path: str) -> list[Issue]:
+    """README, llms.txt and the landing page must describe the latest recorded release.
+
+    Skipped when the record is not next to a checkout of the docs (the unit
+    tests point the guard at scratch directories).
+    """
+    root = os.path.dirname(os.path.abspath(record_path))
+    needed = ("README.md", "llms.txt", os.path.join("docs", "index.html"), os.path.join("docs", "sitemap.xml"))
+    if not all(os.path.isfile(os.path.join(root, rel)) for rel in needed):
+        return []
+    import contextlib
+    import io
+
+    import sync_release_docs
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = sync_release_docs.run(root, write=False, out=out, err=err)
+    if code == 0:
+        return [Issue("ok", "release docs match the latest recorded release")]
+    lines = err.getvalue().strip().splitlines()
+    detail = lines[-1] if lines else "see: python scripts/sync_release_docs.py --check"
+    return [
+        Issue(
+            "fail",
+            f"release docs are out of sync ({detail}); run python3 scripts/sync_release_docs.py --write",
+        )
+    ]
+
+
 def empty_record(repo: str = DEFAULT_REPO) -> dict[str, Any]:
     return {"schema": 1, "repo": repo, "releases": []}
 
@@ -576,6 +606,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         issues += check_changelog(
             os.path.join(args.changelog_dir, f"{version.code}.txt"), version.code
         )
+        issues += check_release_docs(args.record)
         for issue in issues:
             print(f"{issue.level.upper():4}  {issue.message}")
         failures = [issue for issue in issues if issue.level == "fail"]

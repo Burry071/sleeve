@@ -8,7 +8,7 @@
 
 Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, it combines six engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and live DVR, yt-dlp, gallery-dl, a hardened Sniff & Grab browser, and Spotify/Audible `.m4b` matching.
 
-[![Release v2.2.0](https://img.shields.io/badge/release-v2.2.0-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.2.0)
+[![Release v2.2.1](https://img.shields.io/badge/release-v2.2.1-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.2.1)
 [![License: GPL-3.0](https://img.shields.io/github/license/Burry071/sleeve)](LICENSE)
 [![Platform: Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-3DDC84)](https://developer.android.com)
 [![CI](https://img.shields.io/github/actions/workflow/status/Burry071/sleeve/ci.yml?branch=main&label=build)](https://github.com/Burry071/sleeve/actions/workflows/ci.yml)
@@ -36,9 +36,13 @@ Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 2
   5.png: Sniff & Grab Mini-Browser + Detected streams bottom sheet
 -->
 
-## What's New in v2.2.0 & Core Capabilities
+## What's New in v2.2.1 & Core Capabilities
 
-Sleeve v2.2.0 (`versionCode 202000400`) adds a hardened in-app stream sniffer, a pre-flight stream classifier with timed live DVR recording, atomic checkpoint resume with adaptive throttling recovery in Ghost, and an M3 Expressive UI polish pass backed by 754 JVM unit tests and 247 Python unit tests.
+Sleeve v2.2.1 (`versionCode 202010400`) bundles `yt-dlp` 2026.12.06, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 805 JVM unit tests and 267 Python unit tests.
+
+v2.2.1 refreshes the built-in `yt-dlp` baseline (SHA-256 pinned, so a fresh install works before any update runs) and moves to FFmpeg 7.1. The `yt-dlp` update check now waits for the first frame and can never swap the engine under a running download. The About page shows the installed `yt-dlp` version, and automatic GitHub update checks are on by default (never in F-Droid builds).
+
+v2.2.0 added a hardened in-app stream sniffer, a pre-flight stream classifier with timed live DVR recording, atomic checkpoint resume with adaptive throttling recovery in Ghost, and an M3 Expressive UI polish pass.
 
 ### Ghost Segmented HTTP Engine & Checkpoint Resume
 
@@ -81,9 +85,9 @@ Sleeve organizes active, queued, completed, playlist, and canceled items in a si
 
 ## Sleeve vs. Seal vs. YTDLnis
 
-All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with strictly non-DRM policies. The table below compares shipping capabilities across Sleeve v2.2.0, [Seal](https://github.com/JunkFood02/Seal) (1.13.1), and [YTDLnis](https://github.com/deniscerri/ytdlnis).
+All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with strictly non-DRM policies. The table below compares shipping capabilities across Sleeve v2.2.1, [Seal](https://github.com/JunkFood02/Seal) (1.13.1), and [YTDLnis](https://github.com/deniscerri/ytdlnis).
 
-| Capability | Sleeve (v2.2.0) | Seal | YTDLnis |
+| Capability | Sleeve (v2.2.1) | Seal | YTDLnis |
 | --- | --- | --- | --- |
 | Segmented HTTP & Live Chunk Bar | Yes (Ghost 8-connection engine, live 8-segment bar, `8 -> 4 -> 2 -> 1` step-down) | Optional `aria2c` (no live segment bar) | Optional `aria2c` (no live segment bar) |
 | HLS/DASH Multi-Track & Live DVR | Yes (bundled `N_m3u8DL-RE`: `-sv best -sa all`, `.mp4`/`.mkv`, timed live DVR) | Via `yt-dlp` / FFmpeg | Via `yt-dlp` / FFmpeg |
@@ -94,17 +98,17 @@ All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with 
 | DRM Policy | Strictly non-DRM (fails fast on DRM) | Strictly non-DRM | Strictly non-DRM |
 | License | GPL-3.0 | GPL-3.0 | GPL-3.0 |
 
-## Install & Verify v2.2.0
+## Install & Verify v2.2.1
 
-Sleeve ships three signed APKs per release carrying identical `versionCode` (`202000400` in v2.2.0) and the same signing certificate (`CN=Sleeve, O=Burry071`), so switching between APKs never triggers an Android downgrade error. Only install builds from GitHub Releases, Obtainium, or Orion Store.
+Sleeve ships three signed APKs per release carrying identical `versionCode` (`202010400` in v2.2.1) and the same signing certificate (`CN=Sleeve, O=Burry071`), so switching between APKs never triggers an Android downgrade error. Only install builds from GitHub Releases, Obtainium, or Orion Store.
 
 ### Download Options
 
-- **GitHub Releases (recommended):** [v2.2.0 Release Page](https://github.com/Burry071/sleeve/releases/tag/v2.2.0)
-  - Most phones (`arm64-v8a`): [`Sleeve-arm64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.2.0/Sleeve-arm64-release.apk) (default)
-  - `x86_64` devices and emulators: [`Sleeve-x86_64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.2.0/Sleeve-x86_64-release.apk)
-  - Universal (`arm64-v8a` + `x86_64`): [`Sleeve-generic-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.2.0/Sleeve-generic-release.apk)
-  - Checksums: [`SHA256SUMS`](https://github.com/Burry071/sleeve/releases/download/v2.2.0/SHA256SUMS)
+- **GitHub Releases (recommended):** [v2.2.1 Release Page](https://github.com/Burry071/sleeve/releases/tag/v2.2.1)
+  - Most phones (`arm64-v8a`): [`Sleeve-arm64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.2.1/Sleeve-arm64-release.apk) (default) — 85.8 MB, SHA-256 `c13dc760f6b061d4b7b15ff00f3e6adaa238f76973f54fb81abdfb7493df21f7`
+  - `x86_64` devices and emulators: [`Sleeve-x86_64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.2.1/Sleeve-x86_64-release.apk) — 86.7 MB, SHA-256 `7492933394fe971b766979a1ff0d8ee55e9dbbafcd522a8e5c3c37213bbe0818`
+  - Universal (`arm64-v8a` + `x86_64`): [`Sleeve-generic-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.2.1/Sleeve-generic-release.apk) — 155.0 MB, SHA-256 `3de905e4697fdc4ae75bae8a12beb583aa98c56188e7aa6789dc80fc87267f8e`
+  - Checksums: [`SHA256SUMS`](https://github.com/Burry071/sleeve/releases/download/v2.2.1/SHA256SUMS)
 - **Obtainium:** [Add Sleeve to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.sleeve.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBurry071%2Fsleeve%22%2C%22author%22%3A%22Burry071%22%2C%22name%22%3A%22Sleeve%22%7D)
 - **Orion Store:** [Sleeve on Orion Store](https://rookieenough.github.io/Orion-Data/app/?id=sleeve)
 
@@ -124,7 +128,7 @@ apksigner verify --print-certs Sleeve-arm64-release.apk
 You can also run the repository's read-only release verifier to check the live GitHub asset metadata, byte range response, APK header, and recorded `versionCode` (add `--download ./apk-out` to also download and inspect the APK locally):
 
 ```bash
-python3 scripts/verify_release.py --channel auto --expect-tag v2.2.0
+python3 scripts/verify_release.py --channel auto --expect-tag v2.2.1
 ```
 
 ### Security, Provenance & Project Docs
@@ -134,7 +138,7 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.2.0
 - [VENDOR_MANIFEST.json](VENDOR_MANIFEST.json): Exact versions of bundled Python packages, `yt-dlp`, FFmpeg, and `N_m3u8DL-RE`.
 - [THIRD_PARTY.md](THIRD_PARTY.md): Full license table and SHA-256 pins for upstream `N_m3u8DL-RE` binaries.
 - [CONTRIBUTING.md](CONTRIBUTING.md): Build setup, coding conventions, and pull request guidelines.
-- **Automated verification:** `754` JVM unit tests (`./gradlew :app:testGenericDebugUnitTest`) and `247` Python unit tests (`python3 -m unittest discover -s scripts -p "test_*.py"`).
+- **Automated verification:** `805` JVM unit tests (`./gradlew :app:testGenericDebugUnitTest`) and `267` Python unit tests (`python3 -m unittest discover -s scripts -p "test_*.py"`).
 
 ## FAQ
 
