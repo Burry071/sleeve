@@ -180,7 +180,17 @@ android {
     }
 
     lint {
-        disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity"))
+        disable.addAll(
+            listOf(
+                "MissingTranslation",
+                "ExtraTranslation",
+                "MissingQuantity",
+                // lifecycle-runtime lint detector crashes on this Kotlin/AGP combo
+                // (KaCallableMemberCall IncompatibleClassChangeError). Safe to
+                // disable; it is an upstream lint bug, not an app defect.
+                "NullSafeMutableLiveData",
+            )
+        )
         abortOnError = true
         checkReleaseBuilds = true
     }
