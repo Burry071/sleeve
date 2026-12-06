@@ -10,6 +10,7 @@ import com.sleeve.app.download.engine.isSafeRemoteUrl
 import com.sleeve.app.download.engine.openSsrfPinnedHttpUrlConnection
 import com.sleeve.app.download.engine.openSsrfPinnedHttpUrlConnectionResult
 import com.sleeve.app.download.engine.replaceFileSafely
+import com.sleeve.app.download.engine.resolveHttpRedirect
 import com.sleeve.app.download.engine.singleFormatHandOffAllowed
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
 import com.sleeve.app.util.DownloadUtil
@@ -221,6 +222,15 @@ class DirectVideoInfoTest {
         val opened = openSsrfPinnedHttpUrlConnectionResult(url, publicResolver)
         assertTrue("Expected Opened for URL with '|', got $opened", opened is SsrfConnectResult.Opened)
         (opened as SsrfConnectResult.Opened).connection.disconnect()
+    }
+
+    @Test
+    fun `redirect resolve keeps pipe characters that URI would reject`() {
+        val base = "https://cdn.example/a.mp4?sig=foo|bar"
+        val resolved = resolveHttpRedirect(base, "/next?tok=a|b")
+        assertNotNull(resolved)
+        assertTrue(resolved!!.contains("|"))
+        assertTrue(resolved.startsWith("https://cdn.example/next"))
     }
 
     @Test

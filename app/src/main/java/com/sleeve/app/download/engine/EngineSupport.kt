@@ -8,6 +8,7 @@ import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.isYouTubeUrl
 import java.io.File
 import java.net.URI
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -73,6 +74,13 @@ internal enum class RemoteUrlVerdict {
  */
 internal fun isSafeRemoteUrlShape(url: String): Boolean =
     evaluateRemoteUrl(url, resolveDns = false) == RemoteUrlVerdict.SAFE
+
+/**
+ * Resolve a redirect Location against [baseUrl] without [java.net.URI], which
+ * rejects characters (e.g. `|`) that [java.net.URL] accepts in paths/queries.
+ */
+internal fun resolveHttpRedirect(baseUrl: String, location: String): String? =
+    runCatching { URL(URL(baseUrl), location).toExternalForm() }.getOrNull()
 
 /**
  * Shared with the direct-lane resolvers: page content decides what gets fetched.

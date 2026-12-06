@@ -195,14 +195,29 @@ internal object StreamClassifier {
         maxRedirects: Int = 5,
         isAllowedRedirectUrl: (String) -> Boolean = DEFAULT_STREAM_URL_ALLOW,
     ): StreamClassification {
-        if (!isAllowedInitialUrl(url)) {
-            val blocked =
-                isAllowedInitialUrl === DEFAULT_STREAM_URL_ALLOW &&
-                    evaluateRemoteUrl(url) == RemoteUrlVerdict.UNSAFE
+        // Evaluate SSRF once for the default allowlist — a second DNS lookup
+        // must not clear a private hit (rebinding / flaky resolver).
+        if (isAllowedInitialUrl === DEFAULT_STREAM_URL_ALLOW) {
+            when (evaluateRemoteUrl(url)) {
+                RemoteUrlVerdict.UNSAFE ->
+                    return StreamClassification(
+                        kind = StreamKind.FALLBACK_YTDLP,
+                        finalUrl = url,
+                        blockedBySsrf = true,
+                    )
+                RemoteUrlVerdict.UNRESOLVED ->
+                    return StreamClassification(
+                        kind = StreamKind.FALLBACK_YTDLP,
+                        finalUrl = url,
+                        blockedBySsrf = false,
+                    )
+                RemoteUrlVerdict.SAFE -> Unit
+            }
+        } else if (!isAllowedInitialUrl(url)) {
             return StreamClassification(
                 kind = StreamKind.FALLBACK_YTDLP,
                 finalUrl = url,
-                blockedBySsrf = blocked,
+                blockedBySsrf = false,
             )
         }
         val pinConnections =
@@ -211,15 +226,30 @@ internal object StreamClassifier {
         var currentUrl = url
         var hops = 0
         while (hops <= maxRedirects) {
-            if (hops > 0 && !isAllowedRedirectUrl(currentUrl)) {
-                val blocked =
-                    isAllowedRedirectUrl === DEFAULT_STREAM_URL_ALLOW &&
-                        evaluateRemoteUrl(currentUrl) == RemoteUrlVerdict.UNSAFE
-                return StreamClassification(
-                    kind = StreamKind.FALLBACK_YTDLP,
-                    finalUrl = currentUrl,
-                    blockedBySsrf = blocked,
-                )
+            if (hops > 0) {
+                if (isAllowedRedirectUrl === DEFAULT_STREAM_URL_ALLOW) {
+                    when (evaluateRemoteUrl(currentUrl)) {
+                        RemoteUrlVerdict.UNSAFE ->
+                            return StreamClassification(
+                                kind = StreamKind.FALLBACK_YTDLP,
+                                finalUrl = currentUrl,
+                                blockedBySsrf = true,
+                            )
+                        RemoteUrlVerdict.UNRESOLVED ->
+                            return StreamClassification(
+                                kind = StreamKind.FALLBACK_YTDLP,
+                                finalUrl = currentUrl,
+                                blockedBySsrf = false,
+                            )
+                        RemoteUrlVerdict.SAFE -> Unit
+                    }
+                } else if (!isAllowedRedirectUrl(currentUrl)) {
+                    return StreamClassification(
+                        kind = StreamKind.FALLBACK_YTDLP,
+                        finalUrl = currentUrl,
+                        blockedBySsrf = false,
+                    )
+                }
             }
             var conn: HttpURLConnection? = null
             try {
@@ -271,17 +301,33 @@ internal object StreamClassifier {
                         )
                     }
                     val resolved =
-                        runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
+                        resolveHttpRedirect(currentUrl, location)
                             ?: return StreamClassification(
                                 kind = StreamKind.FALLBACK_YTDLP,
                                 finalUrl = currentUrl,
                                 blockedBySsrf = true,
                             )
-                    if (!isAllowedRedirectUrl(resolved)) {
+                    if (isAllowedRedirectUrl === DEFAULT_STREAM_URL_ALLOW) {
+                        when (evaluateRemoteUrl(resolved)) {
+                            RemoteUrlVerdict.UNSAFE ->
+                                return StreamClassification(
+                                    kind = StreamKind.FALLBACK_YTDLP,
+                                    finalUrl = currentUrl,
+                                    blockedBySsrf = true,
+                                )
+                            RemoteUrlVerdict.UNRESOLVED ->
+                                return StreamClassification(
+                                    kind = StreamKind.FALLBACK_YTDLP,
+                                    finalUrl = currentUrl,
+                                    blockedBySsrf = false,
+                                )
+                            RemoteUrlVerdict.SAFE -> Unit
+                        }
+                    } else if (!isAllowedRedirectUrl(resolved)) {
                         return StreamClassification(
                             kind = StreamKind.FALLBACK_YTDLP,
                             finalUrl = currentUrl,
-                            blockedBySsrf = true,
+                            blockedBySsrf = false,
                         )
                     }
                     currentUrl = resolved

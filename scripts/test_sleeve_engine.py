@@ -465,6 +465,49 @@ class UrlSafetyTest(unittest.TestCase):
         )
         self.assertFalse(step._require_public_peers)
 
+    def test_connect_fails_over_dead_first_address(self):
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://cdn.example/file.bin",
+            headers={},
+            output_path="/tmp/unused.bin",
+        )
+        parsed = urllib.parse.urlsplit("https://cdn.example/file.bin")
+        calls = []
+
+        def fake_create_connection(address, timeout=None):
+            calls.append(address)
+            if len(calls) == 1:
+                raise OSError("first peer dead")
+            sock = mock.Mock()
+            return sock
+
+        infos = [
+            # Public Cloudflare DNS AAAA, then a public A — first peer fails.
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4700::1111", 443, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443)),
+        ]
+        with mock.patch("sleeve_engine.socket.getaddrinfo", return_value=infos), mock.patch(
+            "sleeve_engine.socket.create_connection", side_effect=fake_create_connection
+        ), mock.patch.object(
+            sleeve_engine.ssl, "create_default_context", return_value=mock.Mock()
+        ):
+            # Real HTTPSConnection.connect would wrap; stub connection object.
+            fake_conn = mock.Mock()
+            fake_conn._tunnel_host = None
+            fake_conn._context = mock.Mock()
+            fake_conn._context.wrap_socket = mock.Mock(side_effect=lambda s, server_hostname=None: s)
+            fake_conn.timeout = 30
+            with mock.patch.object(
+                sleeve_engine.http.client, "HTTPSConnection", return_value=fake_conn
+            ):
+                returned = step._connect(parsed)
+                # Trigger the overridden connect that walks peers.
+                returned.connect()
+
+        self.assertEqual(2, len(calls))
+        self.assertEqual(("2606:4700:4700::1111", 443, 0, 0), calls[0])
+        self.assertEqual(("1.1.1.1", 443), calls[1])
+
 
 class ProbeRangeTest(unittest.TestCase):
     def _make_step(self, url="https://cdn.example.com/file.bin"):

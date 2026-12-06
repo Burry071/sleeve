@@ -5,7 +5,6 @@ import com.sleeve.app.util.Format
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.sanitizeSegment
 import java.net.HttpURLConnection
-import java.net.URI
 import java.net.URL
 
 private val DIRECT_AUDIO_EXTS = AUDIO_FILE_EXTENSIONS
@@ -72,8 +71,7 @@ internal object DirectMedia {
                     runCatching { conn.inputStream?.close() }
                     if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) return 0L
                     val resolved =
-                        runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
-                            ?: return BLOCKED_REDIRECT_LENGTH
+                        resolveHttpRedirect(currentUrl, location) ?: return BLOCKED_REDIRECT_LENGTH
                     when (evaluateRemoteUrl(resolved)) {
                         RemoteUrlVerdict.UNSAFE -> return BLOCKED_REDIRECT_LENGTH
                         RemoteUrlVerdict.UNRESOLVED -> return 0L

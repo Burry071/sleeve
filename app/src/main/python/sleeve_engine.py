@@ -871,14 +871,25 @@ class SegmentedHttpStep:
             candidates.append((family, sockaddr, ip))
         if not candidates:
             raise IOError(f"no usable address for {host}")
-        _family, sockaddr, _ip = candidates[0]
-        peer = (sockaddr[0], sockaddr[1])
+        # Keep full sockaddrs (incl. IPv6 scope id) and walk them like
+        # socket.create_connection(hostname) would — first address may be a
+        # dead AAAA while a later A works.
+        peers = [sockaddr for _family, sockaddr, _ip in candidates]
         if parsed.scheme == "https":
             ctx = ssl.create_default_context()
             conn = http.client.HTTPSConnection(host, port, context=ctx, timeout=30)
 
-            def _connect_pinned(connection=conn, peer_addr=peer, server_name=host):
-                sock = socket.create_connection(peer_addr, connection.timeout)
+            def _connect_pinned(connection=conn, peer_addrs=peers, server_name=host):
+                last_err = None
+                sock = None
+                for peer_addr in peer_addrs:
+                    try:
+                        sock = socket.create_connection(peer_addr, connection.timeout)
+                        break
+                    except OSError as exc:
+                        last_err = exc
+                if sock is None:
+                    raise OSError(f"connect failed for {server_name}") from last_err
                 if connection._tunnel_host:
                     connection.sock = sock
                     connection._tunnel()
@@ -891,8 +902,17 @@ class SegmentedHttpStep:
         else:
             conn = http.client.HTTPConnection(host, port, timeout=30)
 
-            def _connect_pinned_http(connection=conn, peer_addr=peer):
-                connection.sock = socket.create_connection(peer_addr, connection.timeout)
+            def _connect_pinned_http(connection=conn, peer_addrs=peers, server_name=host):
+                last_err = None
+                for peer_addr in peer_addrs:
+                    try:
+                        connection.sock = socket.create_connection(
+                            peer_addr, connection.timeout
+                        )
+                        return
+                    except OSError as exc:
+                        last_err = exc
+                raise OSError(f"connect failed for {server_name}") from last_err
 
             conn.connect = _connect_pinned_http
         default_port = 443 if parsed.scheme == "https" else 80
