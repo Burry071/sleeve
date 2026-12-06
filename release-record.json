@@ -428,7 +428,11 @@
       "published_at": "2026-12-06T18:53:21Z",
       "published": true,
       "distributed": true,
-      "verified_at": "2026-12-06T19:00:08Z"
+      "verified_at": "2026-12-06T19:00:08Z",
+      "tests": {
+        "jvm": 805,
+        "python": 267
+      }
     }
   ]
 }
