@@ -155,7 +155,7 @@ android {
     }
     androidResources { generateLocaleConfig = true }
 
-    namespace = "com.junkfood.seal"
+    namespace = "com.sleeve.app"
 }
 
 ktfmt { kotlinLangStyle() }
