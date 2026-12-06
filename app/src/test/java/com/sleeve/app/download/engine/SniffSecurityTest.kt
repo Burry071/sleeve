@@ -17,6 +17,8 @@ import org.junit.Test
 
 class SniffSecurityTest {
 
+    private lateinit var previousResolver: HostAddressResolver
+
     private class RecordingDownloader : DownloaderV2 {
         val enqueued = mutableListOf<Task>()
 
@@ -39,12 +41,15 @@ class SniffSecurityTest {
 
     @Before
     fun setUp() {
+        previousResolver = SsrfDns.resolver
+        SsrfDns.resolver = SsrfTestFixtures.publicOnlyResolver
         SessionHeaderVault.clearForTest()
     }
 
     @After
     fun tearDown() {
         SessionHeaderVault.clearForTest()
+        SsrfDns.resolver = previousResolver
     }
 
     @Test

@@ -8,15 +8,30 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 
 class StreamClassifierTest {
+
+    private lateinit var previousResolver: HostAddressResolver
+
+    @Before
+    fun installPublicFakeDns() {
+        previousResolver = SsrfDns.resolver
+        SsrfDns.resolver = SsrfTestFixtures.publicOnlyResolver
+    }
+
+    @After
+    fun restoreDns() {
+        SsrfDns.resolver = previousResolver
+    }
 
     private data class Request(
         val method: String,
@@ -149,6 +164,7 @@ class StreamClassifierTest {
                 StreamClassifier.classify(
                     url = "$base/cdn/stream-hls",
                     isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals("GET", observedMethod.get())
             assertEquals("bytes=0-1023", observedRange.get())
@@ -160,6 +176,7 @@ class StreamClassifierTest {
                 StreamClassifier.classify(
                     url = "$base/cdn/stream-dash",
                     isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.DASH_MANIFEST, dash.kind)
             assertFalse(dash.isLive)
@@ -168,6 +185,7 @@ class StreamClassifierTest {
                 StreamClassifier.classify(
                     url = "$base/cdn/media-blob",
                     isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.DIRECT_PROGRESSIVE, mp4.kind)
             assertTrue(mp4.acceptRanges)
@@ -215,7 +233,9 @@ class StreamClassifierTest {
             }
         }.use { server ->
             val url = "http://127.0.0.1:${server.port}/huge-200"
-            val result = StreamClassifier.classify(url = url, isAllowedInitialUrl = { true })
+            val result = StreamClassifier.classify(url = url, isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false
+                )
             assertEquals(StreamKind.DIRECT_PROGRESSIVE, result.kind)
             assertTrue(result.acceptRanges)
             assertEquals(payload.size.toLong(), result.contentLength)
@@ -287,6 +307,7 @@ class StreamClassifierTest {
                         StreamClassifier.classify(
                             url = url,
                             isAllowedInitialUrl = { it == url },
+                            enforceSsrfDnsOnConnect = false,
                         )
                     assertEquals("Expected FALLBACK_YTDLP for $path", StreamKind.FALLBACK_YTDLP, result.kind)
                     assertTrue("Expected blockedBySsrf=true for $path", result.blockedBySsrf)
@@ -326,6 +347,7 @@ class StreamClassifierTest {
                     isAllowedInitialUrl = allowLocal,
                     maxRedirects = 5,
                     isAllowedRedirectUrl = allowLocal,
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.FALLBACK_YTDLP, tooMany.kind)
             assertFalse(tooMany.blockedBySsrf)
@@ -337,6 +359,7 @@ class StreamClassifierTest {
                     isAllowedInitialUrl = allowLocal,
                     maxRedirects = 5,
                     isAllowedRedirectUrl = allowLocal,
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.HLS_MANIFEST, exactlyFive.kind)
             assertEquals("$base/hop-6", exactlyFive.finalUrl)
@@ -356,6 +379,7 @@ class StreamClassifierTest {
                 StreamClassifier.classify(
                     url = "$base/signed-403",
                     isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.FALLBACK_YTDLP, forbidden.kind)
             assertFalse(forbidden.blockedBySsrf)
@@ -364,6 +388,7 @@ class StreamClassifierTest {
                 StreamClassifier.classify(
                     url = "$base/missing-404",
                     isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.FALLBACK_YTDLP, notFound.kind)
             assertFalse(notFound.blockedBySsrf)
@@ -904,6 +929,7 @@ class StreamClassifierTest {
                     isAllowedInitialUrl = { true },
                     connectTimeoutMs = 200,
                     readTimeoutMs = 150,
+                    enforceSsrfDnsOnConnect = false
                 )
             assertEquals(StreamKind.FALLBACK_YTDLP, result.kind)
             assertFalse(result.blockedBySsrf)

@@ -1,0 +1,20 @@
+# Sleeve secret scan config.
+#
+# CI scans the working tree only (`gitleaks detect --no-git`). Git history still
+# contains an inherited Seal GitHub PAT in old SponsorUtil blobs; rewriting
+# history is intentionally out of scope. See SECURITY.md.
+title = "sleeve"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Build outputs, local tool binaries, and upstream gallery-dl public OAuth client ids"
+paths = [
+  '''(^|/)app/build/''',
+  '''(^|/)\.gradle/''',
+  '''(^|/)gitleaks$''',
+  # gallery-dl ships public OAuth/client identifiers required by third-party APIs.
+  # These are not Sleeve secrets; changing them belongs upstream.
+  '''(^|/)gallery_dl/extractor/''',
+]

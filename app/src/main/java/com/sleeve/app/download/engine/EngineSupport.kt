@@ -7,8 +7,13 @@ import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.isYouTubeUrl
 import java.io.File
+import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 
 /**
  * Transfer lanes keep the façade's log tag: device notes and bug reports quote
@@ -56,6 +61,105 @@ internal object ExtractionClients {
 }
 
 private val NUMERIC_LABEL_RE = Regex("^(?:\\d+|0[xX][0-9a-fA-F]+)$")
+
+/** Resolves hostnames for SSRF checks; tests swap this to fake DNS answers. */
+fun interface HostAddressResolver {
+    fun resolve(hostname: String): List<InetAddress>
+}
+
+/** Process-wide DNS hook used by [isSafeRemoteUrl] and [SsrfFilteringDns]. */
+internal object SsrfDns {
+    @Volatile
+    var resolver: HostAddressResolver =
+        HostAddressResolver { host -> InetAddress.getAllByName(host).toList() }
+
+    inline fun <T> withResolver(resolver: HostAddressResolver, block: () -> T): T {
+        val previous = this.resolver
+        this.resolver = resolver
+        return try {
+            block()
+        } finally {
+            this.resolver = previous
+        }
+    }
+}
+
+/**
+ * OkHttp Dns that re-checks every lookup against the SSRF address blocklist.
+ * Use on production probe/download clients so a DNS rebind between the URL
+ * pre-check and connect cannot land on loopback/private/metadata IPs.
+ */
+internal object SsrfFilteringDns : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val addresses =
+            try {
+                SsrfDns.resolver.resolve(hostname)
+            } catch (e: UnknownHostException) {
+                throw e
+            } catch (t: Throwable) {
+                throw UnknownHostException("SSRF DNS failed for $hostname: ${t.message}")
+            }
+        if (addresses.isEmpty() || addresses.any { !isSafeInetAddress(it) }) {
+            throw UnknownHostException("SSRF blocked host: $hostname")
+        }
+        return addresses
+    }
+}
+
+/** Shared OkHttp client for SSRF-safe probes (no automatic redirects). */
+internal val ssrfSafeHttpClient: OkHttpClient =
+    OkHttpClient.Builder()
+        .dns(SsrfFilteringDns)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
+        .build()
+
+/**
+ * Probe client without connect-time SSRF DNS filtering. Unit tests that inject
+ * a permissive [isAllowedInitialUrl] (e.g. MiniHttpServer on loopback) pass
+ * `enforceSsrfDnsOnConnect = false` so the socket can still connect; production
+ * paths keep the default and use [ssrfSafeHttpClient].
+ */
+internal val permissiveProbeHttpClient: OkHttpClient =
+    OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
+        .build()
+
+/**
+ * Prefer an explicit [enforceSsrfDnsOnConnect] flag over comparing function
+ * references with `=== ::isSafeRemoteUrl`: on Kotlin 2.0.20 each `::` can be a
+ * distinct object, so identity checks silently skip [SsrfFilteringDns].
+ */
+internal fun probeHttpClient(enforceSsrfDnsOnConnect: Boolean): OkHttpClient =
+    if (enforceSsrfDnsOnConnect) ssrfSafeHttpClient else permissiveProbeHttpClient
+
+private const val SSRF_BLOCKED_HOST_PREFIX = "SSRF blocked host:"
+
+/**
+ * True when [error] (or any cause) is the connect-time SSRF DNS rejection.
+ * OkHttp wraps [UnknownHostException] from [Dns.lookup] and keeps the original
+ * message on the cause, so callers must walk the chain — not only `e.message`.
+ */
+internal fun isSsrfBlockedException(error: Throwable?): Boolean {
+    var current = error
+    var depth = 0
+    while (current != null && depth < 8) {
+        val message = current.message
+        if (message != null && message.startsWith(SSRF_BLOCKED_HOST_PREFIX)) {
+            return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
+}
 
 /** Shared with the direct-lane resolvers: page content decides what gets fetched. */
 internal fun isSafeRemoteUrl(url: String): Boolean {
@@ -126,7 +230,40 @@ internal fun isSafeRemoteUrl(url: String): Boolean {
     if (labels.size < 2) return false
     if (NUMERIC_LABEL_RE.matches(labels.last())) return false
 
-    return true
+    // Hostname text looked public — resolve and validate every address so a
+    // DNS name pointing at loopback/private/CGNAT/metadata cannot slip through.
+    val addresses =
+        try {
+            SsrfDns.resolver.resolve(host)
+        } catch (_: Throwable) {
+            return false
+        }
+    if (addresses.isEmpty()) return false
+    return addresses.all { isSafeInetAddress(it) }
+}
+
+/** True when [address] is neither loopback/private/link-local/CGNAT/metadata nor multicast. */
+internal fun isSafeInetAddress(address: InetAddress): Boolean {
+    if (
+        address.isAnyLocalAddress ||
+            address.isLoopbackAddress ||
+            address.isLinkLocalAddress ||
+            address.isMulticastAddress
+    ) {
+        return false
+    }
+    val bytes = address.address ?: return false
+    return when (bytes.size) {
+        4 ->
+            !isBlockedIpv4(
+                bytes[0].toInt() and 0xFF,
+                bytes[1].toInt() and 0xFF,
+                bytes[2].toInt() and 0xFF,
+                bytes[3].toInt() and 0xFF,
+            )
+        16 -> !isBlockedIpv6(bytes)
+        else -> false
+    }
 }
 
 /** Parses strict canonical dotted-quad IPv4 (no leading-zero octal, no hex, no shorthand). */
@@ -278,8 +415,18 @@ private val ELF_MACHINES =
 internal fun canExecuteElf(file: File): Boolean {
     if (!file.exists()) return false
     return runCatching {
-        val header = file.inputStream().use { it.readNBytes(20) }
-        if (header.size < 20 || header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte())
+        val header = ByteArray(20)
+        val read =
+            file.inputStream().use { input ->
+                var offset = 0
+                while (offset < header.size) {
+                    val n = input.read(header, offset, header.size - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+                offset
+            }
+        if (read < 20 || header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte())
             return false
         val machine = ((header[19].toLong() and 0xFF) shl 8) or (header[18].toLong() and 0xFF)
         val abi =

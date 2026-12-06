@@ -26,3 +26,4 @@ local.properties
 /skills-lock.json
 __pycache__/
 *.pyc
+gitleaks

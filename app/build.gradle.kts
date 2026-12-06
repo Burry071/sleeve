@@ -179,7 +179,12 @@ android {
         }
     }
 
-    lint { disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity")) }
+    lint {
+        disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity"))
+        // CI runs :app:lintGenericDebug and must fail the build on lint errors.
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
 
     applicationVariants.all {
         outputs.all {

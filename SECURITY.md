@@ -60,13 +60,29 @@ reply on the advisory, and any fix ships in a new release.
   without cookies, and share launches stop at a confirmation sheet instead of
   queueing directly.
 - **URLs taken from page content are screened.** When Sleeve follows a media URL
-  it pulled out of a page, the URL must be `http`/`https` and its host must not be
-  loopback, link-local, a private range, or an IPv6 unique-local address
-  (`localhost`, `127.`, `10.`, `0.`, `169.254.`, `192.168.`, `172.16/12`,
-  `[::1]`, `[fc..]`, `[fd..]`, `[fe80..)`). This blocks a page from steering a
-  download at your router or at another app on the device. Upstream yt-dlp and
+  it pulled out of a page, the URL must be `http`/`https` and every resolved
+  address for its host must be public: loopback, link-local, private,
+  carrier-grade NAT, cloud metadata, IPv4-mapped, and IPv6 unique-local ranges
+  are rejected after DNS lookup (not just by hostname text). Upstream yt-dlp and
   gallery-dl make their own requests, so their network behaviour is theirs, not
   this guard's.
+- **Secret scanning in CI.** Pull requests and pushes run gitleaks against the
+  working tree so hardcoded credentials cannot land in new commits.
+
+## Historical note (inherited Seal token)
+
+An old unused `SponsorUtil` (inherited from Seal) embedded a GitHub personal
+access token as split base64. That dead code is removed from the tree. The
+token string still exists in git history. Safe options, in order:
+
+1. **Assume the token is burned.** Revoke/rotate it at GitHub if it was ever
+   valid for any account that still matters (even if Sleeve never called it).
+2. **Do not rewrite public history lightly.** `git filter-repo` / BFG would
+   force-push every fork and break existing clones; only do that with a
+   coordinated announcement if the token is known to still be live and
+   sensitive after rotation is impossible.
+3. **Keep scanning the working tree** (what CI does) so a new secret cannot
+   reappear even while old blobs remain reachable.
 
 ## Not a vulnerability
 
