@@ -6,10 +6,16 @@ import java.util.concurrent.TimeUnit
 /**
  * Process helpers that stay safe on API 24–25 where [Process.isAlive],
  * [Process.destroyForcibly], and timed [Process.waitFor] do not exist.
+ *
+ * `SDK_INT == 0` is the JVM unit-test host (same pattern as Ghost's symlink
+ * helper): those APIs exist on the desktop JRE, so use them there.
  */
 internal object ProcessCompat {
+    private val hasApi26ProcessApis: Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O || Build.VERSION.SDK_INT == 0
+
     fun isAlive(process: Process): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (hasApi26ProcessApis) {
             return process.isAlive
         }
         return try {
@@ -21,7 +27,7 @@ internal object ProcessCompat {
     }
 
     fun destroyForcibly(process: Process) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (hasApi26ProcessApis) {
             process.destroyForcibly()
         } else {
             process.destroy()
@@ -30,7 +36,7 @@ internal object ProcessCompat {
 
     /** Returns true when the process has exited within [timeout]. */
     fun waitFor(process: Process, timeout: Long, unit: TimeUnit): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (hasApi26ProcessApis) {
             return process.waitFor(timeout, unit)
         }
         val deadlineNs = System.nanoTime() + unit.toNanos(timeout)
