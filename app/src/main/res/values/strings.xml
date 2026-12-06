@@ -33,6 +33,7 @@
     <string name="paste_msg">Paste URL</string>
     <string name="paste_fail_msg">Could not match the URL in the clipboard</string>
     <string name="ytdlp_version">Yt-dlp version</string>
+    <string name="ytdlp_version_unknown">Not detected yet</string>
     <string name="ytdlp_update">Click to install the latest yt-dlp version</string>
     <string name="ytdlp_update_action">Update yt-dlp</string>
     <string name="ytdlp_update_done">yt-dlp updated</string>

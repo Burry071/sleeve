@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.UpdateDisabled
@@ -21,6 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -44,7 +48,12 @@ import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.PreferenceItem
 import com.sleeve.app.ui.component.PreferencesGroupCard
+import com.sleeve.app.util.PreferenceUtil.getString
 import com.sleeve.app.util.ToastUtil
+import com.sleeve.app.util.YT_DLP_VERSION
+import com.sleeve.app.util.YtdlpVersion
+import com.sleeve.app.util.YtdlpVersionState
+import com.yausername.youtubedl_android.YoutubeDL
 
 private const val repoUrl = "https://github.com/JunkFood02/Seal"
 private const val engineUrl = "https://github.com/XiaoYouChR/Ghost-Downloader-3"
@@ -77,8 +86,18 @@ fun AboutPage(
     //            .append("Device information: Android $release (API ${Build.VERSION.SDK_INT})\n")
     //            .append("Supported ABIs: ${Build.SUPPORTED_ABIS.contentToString()}\n")
     //            .append("\nScreen resolution: $screenHeight x $screenWidth")
-    //            .append("Yt-dlp Version:
-    // ${YoutubeDL.version(context.applicationContext)}").toString()
+
+    // The stored version is rewritten after every install or update, but this page
+    // can already be open when that happens, so the flow drives a re-read.
+    val liveYtdlpVersion by YtdlpVersionState.version.collectAsState()
+    val ytdlpVersion =
+        remember(liveYtdlpVersion) {
+            YtdlpVersion.display(
+                liveYtdlpVersion,
+                YT_DLP_VERSION.getString(),
+                YoutubeDL.getInstance().version(context.applicationContext),
+            )
+        }
 
     val uriHandler = LocalUriHandler.current
     fun openUrl(url: String) {
@@ -125,6 +144,14 @@ fun AboutPage(
                         ) {
                             clipboardManager.setText(AnnotatedString(info))
                             ToastUtil.makeToast(R.string.info_copied)
+                        }
+                        PreferenceItem(
+                            title = stringResource(R.string.ytdlp_version),
+                            description =
+                                ytdlpVersion ?: stringResource(R.string.ytdlp_version_unknown),
+                            icon = Icons.Outlined.Download,
+                        ) {
+                            openUrl("$YtdlpRepository/releases")
                         }
                         PreferenceItem(
                             title = stringResource(R.string.auto_update),

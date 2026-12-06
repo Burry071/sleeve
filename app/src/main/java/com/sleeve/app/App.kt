@@ -56,6 +56,8 @@ import com.sleeve.app.util.QUICK_NONCE_KEY
 import com.sleeve.app.util.SDCARD_URI
 import com.sleeve.app.util.VIDEO_DIRECTORY
 import com.sleeve.app.util.YT_DLP_VERSION
+import com.sleeve.app.util.YtdlpBaseline
+import com.sleeve.app.util.ytdlpEngineGate
 import com.tencent.mmkv.MMKV
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
@@ -129,6 +131,10 @@ class App : Application(), ImageLoaderFactory {
             Nm3u8TransferEngine.sweepStaleWorkDirs(cacheDir)
             try {
                 YoutubeDL.init(this@App)
+                // Before enginesReady, so before any download or swap: the library
+                // copies its payload only when no binary exists, which would leave an
+                // upgraded install on its old yt-dlp.
+                ytdlpEngineGate.swap { YtdlpBaseline.reconcile(this@App) }
                 FFmpeg.init(this@App)
                 Aria2c.init(this@App)
                 DownloadUtil.getCookiesContentFromDatabase().getOrNull()?.let {
