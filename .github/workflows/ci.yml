@@ -79,6 +79,9 @@ jobs:
       - name: Run JVM unit tests
         run: ./gradlew :app:testGenericDebugUnitTest --stacktrace
 
+      - name: Lint (errors fail the build)
+        run: ./gradlew :app:lintGenericDebug --stacktrace
+
       - name: Build debug APK
         run: |
           ./gradlew :app:assembleGenericDebug \

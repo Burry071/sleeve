@@ -179,7 +179,11 @@ android {
         }
     }
 
-    lint { disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity")) }
+    lint {
+        disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity"))
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
 
     testOptions {
         unitTests.all {

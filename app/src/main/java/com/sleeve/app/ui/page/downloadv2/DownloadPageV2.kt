@@ -904,11 +904,7 @@ fun DownloadPageImplV2(
                                             remember(task.id) {
                                                 GhostEngine.observeProgressFor(task.id)
                                             }
-                                        flow.collectAsStateWithLifecycle(
-                                                initialValue =
-                                                    GhostEngine.allProgressFlow.value[task.id]
-                                            )
-                                            .value
+                                        flow.collectAsStateWithLifecycle(initialValue = null).value
                                     } else null
                                 val liveTelemetry =
                                     if (running != null && !converting) {
@@ -1027,11 +1023,7 @@ fun DownloadPageImplV2(
                                             remember(task.id) {
                                                 GhostEngine.observeProgressFor(task.id)
                                             }
-                                        flow.collectAsStateWithLifecycle(
-                                                initialValue =
-                                                    GhostEngine.allProgressFlow.value[task.id]
-                                            )
-                                            .value
+                                        flow.collectAsStateWithLifecycle(initialValue = null).value
                                     } else null
                                 val liveTelemetry =
                                     if (running != null && !converting) {
