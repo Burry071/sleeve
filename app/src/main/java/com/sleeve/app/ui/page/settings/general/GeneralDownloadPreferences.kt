@@ -84,7 +84,7 @@ import com.sleeve.app.ui.component.PreferenceSubtitle
 import com.sleeve.app.ui.component.PreferenceSwitch
 import com.sleeve.app.ui.component.PreferenceSwitchWithDivider
 import com.sleeve.app.ui.component.PreferencesGroupCard
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.ui.page.download.NotificationPermissionDialog
 import com.sleeve.app.util.CLIPBOARD_QUICK_DOWNLOAD
 import com.sleeve.app.util.CONFIGURE
@@ -552,7 +552,7 @@ fun DownloadArchiveDialog(
 ) {
     var editContent by remember { mutableStateOf(archiveFileContent) }
 
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             ConfirmButton(text = stringResource(id = R.string.save)) {

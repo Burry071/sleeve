@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.ghostengine.GhostEngine.SpotifyTrack
-import com.sleeve.app.ui.component.SealModalBottomSheet
+import com.sleeve.app.ui.component.SleeveModalBottomSheet
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import kotlinx.coroutines.launch
 
@@ -69,7 +69,7 @@ fun MetadataTracksPage(
         if (allSelected) selected.clear() else selected.apply { clear(); addAll(state.tracks.indices) }
     }
 
-    SealModalBottomSheet(
+    SleeveModalBottomSheet(
         sheetState = sheetState,
         onDismissRequest = onDismissRequest,
         contentPadding = PaddingValues(0.dp),

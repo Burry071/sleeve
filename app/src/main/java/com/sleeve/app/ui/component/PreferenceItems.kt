@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sleeve.app.R
 import com.sleeve.app.ui.theme.FixedAccentColors
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.ui.theme.applyOpacity
 import com.sleeve.app.ui.theme.harmonizeWithPrimary
 import com.kyant.monet.LocalTonalPalettes
@@ -154,7 +154,7 @@ fun PreferenceItem(
 @Composable
 @Preview
 fun PreferenceItemPreview() {
-    SealTheme {
+    SleeveTheme {
         Surface {
             Column {
                 PreferenceSubtitle(text = "Preview")
@@ -303,7 +303,7 @@ internal fun PreferenceItemDescription(
 @Preview
 fun PreferenceSwitchPreview() {
     var b by remember { mutableStateOf(false) }
-    SealTheme {
+    SleeveTheme {
         PreferenceSwitch(
             title = "PreferenceSwitch",
             description = "Supporting text",
@@ -636,7 +636,7 @@ fun PreferencesHintCard(
 @Preview(name = "Night", uiMode = Configuration.UI_MODE_NIGHT_YES)
 private fun PreferenceSwitchWithContainerPreview() {
     var isChecked by remember { mutableStateOf(false) }
-    SealTheme {
+    SleeveTheme {
         PreferenceSwitchWithContainer(
             title = "Title ".repeat(2),
             isChecked = isChecked,

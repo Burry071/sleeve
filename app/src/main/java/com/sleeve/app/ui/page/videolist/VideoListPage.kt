@@ -98,8 +98,8 @@ import com.sleeve.app.ui.component.CheckBoxItem
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
 import com.sleeve.app.ui.component.MediaListItem
-import com.sleeve.app.ui.component.SealDialog
-import com.sleeve.app.ui.component.SealSearchBar
+import com.sleeve.app.ui.component.SleeveDialog
+import com.sleeve.app.ui.component.SleeveSearchBar
 import com.sleeve.app.ui.component.VideoFilterChip
 import com.sleeve.app.ui.common.motion.EmphasizedDecelerate
 import com.sleeve.app.ui.svg.drawablevectors.videoSteaming
@@ -492,7 +492,7 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
                 item {
                     Column {
                         AnimatedVisibility(visible = viewState.isSearching) {
-                            SealSearchBar(
+                            SleeveSearchBar(
                                 modifier =
                                     Modifier.padding(horizontal = 12.dp).padding(vertical = 8.dp),
                                 text = viewState.searchText,
@@ -586,7 +586,7 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
     }
 
     if (showRemoveMultipleItemsDialog) {
-        SealDialog(
+        SleeveDialog(
             onDismissRequest = { showRemoveMultipleItemsDialog = false },
             icon = { Icon(Icons.Outlined.DeleteSweep, null) },
             title = { Text(stringResource(R.string.delete_info)) },

@@ -90,7 +90,7 @@ import com.sleeve.app.ui.common.LocalDarkTheme
 import com.sleeve.app.ui.common.LocalFixedColorRoles
 import com.sleeve.app.ui.common.motion.materialSharedAxisY
 import com.sleeve.app.ui.component.GreenTonalPalettes
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.NetworkPolicy
 import com.sleeve.app.util.toDurationText
 import com.sleeve.app.util.toFileSizeText
@@ -397,7 +397,7 @@ fun VideoListItem(
 @Composable
 @Preview(name = "Dark Mode", uiMode = Configuration.UI_MODE_NIGHT_YES)
 private fun VideoListItemPreview() {
-    SealTheme {
+    SleeveTheme {
         val fakeStateList =
             listOf(
                 Running(Job(), "", 0.58f),
@@ -680,7 +680,7 @@ fun VideoCardV2(
 @Preview
 @Preview(name = "Dark Mode", uiMode = Configuration.UI_MODE_NIGHT_YES)
 fun VideoCardV2Preview() {
-    SealTheme {
+    SleeveTheme {
         val downloadState = Error(throwable = Throwable(), action = RestartableAction.Download)
         VideoCardV2(
             thumbnailModel = R.drawable.sample3,

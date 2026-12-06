@@ -48,14 +48,14 @@
             android:name=".CrashReportActivity"
             android:exported="false"
             android:label="CrashReportActivity"
-            android:theme="@style/Theme.Seal" />
+            android:theme="@style/Theme.Sleeve" />
         <activity
             android:name=".QuickDownloadActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/quick_download_label"
             android:launchMode="singleInstance"
-            android:theme="@style/Theme.Seal.Dialog">
+            android:theme="@style/Theme.Sleeve.Dialog">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
 
@@ -101,7 +101,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="unspecified"
-            android:theme="@style/Theme.Seal.Splash">
+            android:theme="@style/Theme.Sleeve.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

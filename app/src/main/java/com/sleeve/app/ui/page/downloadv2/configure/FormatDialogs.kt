@@ -52,10 +52,10 @@ import com.sleeve.app.R
 import com.sleeve.app.ui.component.ClearButton
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
-import com.sleeve.app.ui.component.SealDialog
-import com.sleeve.app.ui.component.SealSearchBar
+import com.sleeve.app.ui.component.SleeveDialog
+import com.sleeve.app.ui.component.SleeveSearchBar
 import com.sleeve.app.ui.page.settings.general.DialogCheckBoxItem
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.ui.theme.generateLabelColor
 import com.sleeve.app.util.Chapter
 import com.sleeve.app.util.SubtitleFormat
@@ -97,7 +97,7 @@ internal fun RenameDialog(
     onConfirm: (String) -> Unit,
 ) {
     var filename by remember { mutableStateOf(initialValue) }
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             ConfirmButton {
@@ -204,7 +204,7 @@ internal fun SubtitleSelectionDialog(
             .filterWithSearchText(searchText)
             .sortedWithSelection(selectedAutoCaptionsState)
 
-    SealDialog(
+    SleeveDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         onDismissRequest = onDismissRequest,
         confirmButton = {
@@ -216,7 +216,7 @@ internal fun SubtitleSelectionDialog(
         text = {
             Column {
                 if (autoCaptions.size + suggestedSubtitles.size > 5) {
-                    SealSearchBar(
+                    SleeveSearchBar(
                         text = searchText,
                         placeholderText = stringResource(R.string.search_in_subtitles),
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -311,7 +311,7 @@ private fun SubtitleSelectionDialogPreview() {
         put("ja", listOf(SubtitleFormat(ext = "ass", url = "", name = "Japanese")))
     }
 
-    SealTheme {
+    SleeveTheme {
         SubtitleSelectionDialog(
             suggestedSubtitles = subMap,
             autoCaptions = captionsMap,

@@ -60,7 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.connectWithBlank
@@ -190,7 +190,7 @@ fun FormatVideoPreview(
 @Composable
 @Preview
 fun VideoInfoPreview() {
-    SealTheme {
+    SleeveTheme {
         Surface {
             Column {
                 FormatVideoPreview(

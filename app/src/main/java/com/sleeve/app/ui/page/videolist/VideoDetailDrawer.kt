@@ -49,8 +49,8 @@ import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
 import com.sleeve.app.ui.component.FilledTonalButtonWithIcon
 import com.sleeve.app.ui.component.LongTapTextButton
 import com.sleeve.app.ui.component.OutlinedButtonWithIcon
-import com.sleeve.app.ui.component.SealModalBottomSheetM2
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.component.SleeveModalBottomSheetM2
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.ArchiveIndex
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.FileUtil.getArchiveFile
@@ -183,7 +183,7 @@ fun VideoDetailDrawer(
 @Preview(uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun DrawerPreview() {
-    SealTheme {
+    SleeveTheme {
         VideoDetailDrawerImpl(
             sheetState =
                 ModalBottomSheetState(
@@ -212,7 +212,7 @@ fun VideoDetailDrawerImpl(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
-    SealModalBottomSheetM2(
+    SleeveModalBottomSheetM2(
         sheetState = sheetState,
         contentPadding = PaddingValues(horizontal = 20.dp),
         sheetContent = {

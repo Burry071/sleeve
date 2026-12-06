@@ -38,7 +38,7 @@ fun Color.harmonizeWithPrimary(): Color =
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SealTheme(
+fun SleeveTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     isHighContrastModeEnabled: Boolean = false,
     content: @Composable () -> Unit,
@@ -110,7 +110,7 @@ fun SealTheme(
 }
 
 @Composable
-@Deprecated("Use SealTheme instead", replaceWith = ReplaceWith("SealTheme(content)"))
+@Deprecated("Use SleeveTheme instead", replaceWith = ReplaceWith("SleeveTheme(content)"))
 fun PreviewThemeLight(content: @Composable () -> Unit) {
-    SealTheme(darkTheme = false, content = content)
+    SleeveTheme(darkTheme = false, content = content)
 }

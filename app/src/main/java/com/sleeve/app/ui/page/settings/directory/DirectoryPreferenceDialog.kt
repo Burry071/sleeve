@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.ui.page.settings.general.DialogCheckBoxItem
 
 @Composable
@@ -41,7 +41,7 @@ fun DirectoryPreferenceDialog(
     var playlistTitle by remember { mutableStateOf(isPlaylistTitleSelected) }
     var numbering by remember { mutableStateOf(isNumberingSelected) }
 
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             ConfirmButton {

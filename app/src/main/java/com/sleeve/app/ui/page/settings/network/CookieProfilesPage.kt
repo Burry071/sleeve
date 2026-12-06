@@ -84,9 +84,9 @@ import com.sleeve.app.ui.component.HelpDialog
 import com.sleeve.app.ui.component.PasteFromClipBoardButton
 import com.sleeve.app.ui.component.PreferenceItemVariant
 import com.sleeve.app.ui.component.PreferenceSwitchWithContainer
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.ui.component.TextButtonWithIcon
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.ui.theme.generateLabelColor
 import com.sleeve.app.util.COOKIES
 import com.sleeve.app.util.DownloadUtil
@@ -422,7 +422,7 @@ fun CookiesQuickSettingsDialog(
     isCookiesEnabled: Boolean = false,
     onCookiesToggled: (Boolean) -> Unit = {},
 ) {
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             ConfirmButton(
@@ -495,7 +495,7 @@ fun CookiesQuickSettingsDialog(
 @Preview(name = "Dark Mode", uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun CookiesQuickSettingsDialogPreview() {
-    SealTheme {
+    SleeveTheme {
         var isCookiesEnabled by remember { mutableStateOf(false) }
         CookiesQuickSettingsDialog(
             cookieProfiles =

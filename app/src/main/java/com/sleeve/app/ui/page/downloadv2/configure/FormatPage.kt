@@ -69,7 +69,7 @@ import com.sleeve.app.ui.component.TextButtonWithIcon
 import com.sleeve.app.ui.component.VideoFilterChip
 import com.sleeve.app.ui.page.download.VideoClipDialog
 import com.sleeve.app.ui.page.download.VideoSelectionSlider
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.EMBED_SUBTITLE
 import com.sleeve.app.util.Format
@@ -253,7 +253,7 @@ fun FormatPagePreview() {
                 },
             duration = 180.0,
         )
-    SealTheme {
+    SleeveTheme {
         var previewState by remember {
             mutableStateOf(
                 FormatPickerState.create(

@@ -70,7 +70,7 @@ import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.ui.common.HapticFeedback.longPressHapticFeedback
 import com.sleeve.app.ui.component.OutlinedButtonWithIcon
-import com.sleeve.app.ui.component.SealModalBottomSheet
+import com.sleeve.app.ui.component.SleeveModalBottomSheet
 import com.sleeve.app.ui.component.SingleChoiceChip
 import com.sleeve.app.ui.component.SingleChoiceSegmentedButton
 import com.sleeve.app.ui.page.downloadv2.configure.ActionButton.Download
@@ -162,7 +162,7 @@ internal fun ErrorPage(
 @Preview
 @Composable
 private fun ErrorPreview() {
-    SealModalBottomSheet(
+    SleeveModalBottomSheet(
         onDismissRequest = {},
         sheetState =
             with(LocalDensity.current) {

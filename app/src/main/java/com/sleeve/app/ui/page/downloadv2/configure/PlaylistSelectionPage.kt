@@ -59,8 +59,8 @@ import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.TaskFactory
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
 import com.sleeve.app.ui.component.PlaylistItem
-import com.sleeve.app.ui.component.SealModalBottomSheet
-import com.sleeve.app.ui.component.SealModalBottomSheetM2Variant
+import com.sleeve.app.ui.component.SleeveModalBottomSheet
+import com.sleeve.app.ui.component.SleeveModalBottomSheetM2Variant
 import com.sleeve.app.ui.page.download.PlaylistSelectionDialog
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.SelectionState
 import com.sleeve.app.ui.page.settings.format.AudioQuickSettingsDialog
@@ -124,7 +124,7 @@ fun PlaylistSelectionPage(
 
     val configureSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    SealModalBottomSheetM2Variant(sheetState = sheetState, sheetGesturesEnabled = false) {
+    SleeveModalBottomSheetM2Variant(sheetState = sheetState, sheetGesturesEnabled = false) {
         PlaylistSelectionPageImpl(result = state.result, onDismissRequest = onBack) {
             taskList = it
             showConfigurationSheet = true
@@ -139,7 +139,7 @@ fun PlaylistSelectionPage(
 
     if (showConfigurationSheet) {
 
-        SealModalBottomSheet(
+        SleeveModalBottomSheet(
             sheetState = configureSheetState,
             contentPadding = PaddingValues(),
             onDismissRequest = onDismissConfigurationSheet,

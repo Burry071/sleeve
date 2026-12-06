@@ -50,7 +50,7 @@ import com.sleeve.app.ui.component.PreferenceSubtitle
 import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.ui.component.PreferencesHintCard
 import com.sleeve.app.ui.page.settings.about.weblate
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.LocaleLanguageCodeMap
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.setLanguage
@@ -261,7 +261,7 @@ private fun LanguagePageImpl(
 private fun LanguagePagePreview() {
     var language by remember { mutableStateOf(Locale.JAPANESE) }
     val map = setOf(Locale.forLanguageTag("en-US"))
-    SealTheme {
+    SleeveTheme {
         LanguagePageImpl(
             suggestedLocales = map,
             otherLocales = map + Locale.forLanguageTag("ja-JP"),

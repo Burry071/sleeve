@@ -14,7 +14,7 @@ import com.sleeve.app.ui.common.Route
 import com.sleeve.app.ui.common.SettingsProvider
 import com.sleeve.app.ui.page.AppEntry
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.NotificationUtil
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.matchAllUrlsFromSharedText
@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
             KoinContext {
                 val windowSizeClass = calculateWindowSizeClass(this)
                 SettingsProvider(windowWidthSizeClass = windowSizeClass.widthSizeClass) {
-                    SealTheme(
+                    SleeveTheme(
                         darkTheme = LocalDarkTheme.current.isDarkTheme(),
                         isHighContrastModeEnabled = LocalDarkTheme.current.isHighContrastModeEnabled,
                     ) {

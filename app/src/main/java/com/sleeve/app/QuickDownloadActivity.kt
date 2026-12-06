@@ -37,7 +37,7 @@ import com.sleeve.app.ui.page.downloadv2.configure.PendingMetered
 import com.sleeve.app.ui.page.downloadv2.configure.PendingMeteredDialog
 import com.sleeve.app.ui.page.downloadv2.configure.PlaylistSelectionPage
 import com.sleeve.app.ui.page.downloadv2.configure.dialogScreen
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.ACTION_QUICK_CLIPBOARD
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.EXTRA_QUICK_NONCE
@@ -326,7 +326,7 @@ class QuickDownloadActivity : ComponentActivity() {
 
         setContent {
             SettingsProvider(calculateWindowSizeClass(this).widthSizeClass) {
-                SealTheme(
+                SleeveTheme(
                     darkTheme = LocalDarkTheme.current.isDarkTheme(),
                     isHighContrastModeEnabled = LocalDarkTheme.current.isHighContrastModeEnabled,
                 ) {

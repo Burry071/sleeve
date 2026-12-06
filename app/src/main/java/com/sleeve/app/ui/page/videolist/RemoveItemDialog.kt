@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.database.objects.DownloadedVideoInfo
 import com.sleeve.app.ui.component.CheckBoxItem
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 
 @Composable
 fun RemoveItemDialog(
@@ -25,7 +25,7 @@ fun RemoveItemDialog(
     onRemoveConfirm: (Boolean) -> Unit = {},
     onDismissRequest: () -> Unit = {},
 ) {
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         title = { Text(text = stringResource(R.string.delete_info)) },
         icon = { Icon(Icons.Outlined.Delete, null) },

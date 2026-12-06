@@ -66,10 +66,10 @@ import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.ui.common.LocalFixedColorRoles
 import com.sleeve.app.ui.component.ActionSheetItem
 import com.sleeve.app.ui.component.ActionSheetPrimaryButton
-import com.sleeve.app.ui.component.SealModalBottomSheet
+import com.sleeve.app.ui.component.SleeveModalBottomSheet
 import com.sleeve.app.ui.page.downloadv2.configure.PreferencesMock
 import com.sleeve.app.ui.theme.ErrorTonalPalettes
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.CookieFileStatus
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.Format
@@ -531,9 +531,9 @@ private fun SheetPreview() {
             audioOnlyFormats = listOf(Format(acodec = "mp4a", abr = 129.0, fileSize = 114514.0)),
         )
 
-    SealTheme {
+    SleeveTheme {
         Surface() {
-            SealModalBottomSheet(
+            SleeveModalBottomSheet(
                 contentPadding = PaddingValues(),
                 onDismissRequest = {},
                 sheetState = sheetState,

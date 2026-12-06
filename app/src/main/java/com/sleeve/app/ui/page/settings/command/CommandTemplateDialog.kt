@@ -52,8 +52,8 @@ import com.sleeve.app.ui.component.ClearButton
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.LinkButton
 import com.sleeve.app.ui.component.PasteFromClipBoardButton
-import com.sleeve.app.ui.component.SealDialog
-import com.sleeve.app.ui.component.SealTextField
+import com.sleeve.app.ui.component.SleeveDialog
+import com.sleeve.app.ui.component.SleeveTextField
 import com.sleeve.app.ui.component.ShortcutChip
 import com.sleeve.app.util.DatabaseUtil
 import kotlinx.coroutines.launch
@@ -165,7 +165,7 @@ fun OptionChipsDialog(onDismissRequest: () -> Unit = {}) {
             }
         }
     }
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         title = { Text(text = stringResource(id = R.string.edit_shortcuts)) },
         icon = { Icon(Icons.Outlined.Edit, null) },
@@ -195,7 +195,7 @@ fun OptionChipsDialog(onDismissRequest: () -> Unit = {}) {
                 val focusManager = LocalFocusManager.current
                 val softwareKeyboardController = LocalSoftwareKeyboardController.current
 
-                SealTextField(
+                SleeveTextField(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                     value = text,
                     onValueChange = { text = it },

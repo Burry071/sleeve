@@ -10,8 +10,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.sleeve.app.R
 import com.sleeve.app.ui.component.BottomButtonShape
 import com.sleeve.app.ui.component.MiddleButtonShape
-import com.sleeve.app.ui.component.SealDialogButtonVariant
-import com.sleeve.app.ui.component.SealDialogVariant
+import com.sleeve.app.ui.component.SleeveDialogButtonVariant
+import com.sleeve.app.ui.component.SleeveDialogVariant
 import com.sleeve.app.ui.component.TopButtonShape
 
 @Composable
@@ -21,7 +21,7 @@ fun MeteredNetworkDialog(
     onAllowOnceConfirm: () -> Unit = {},
     onAllowAlwaysConfirm: () -> Unit = {},
 ) {
-    SealDialogVariant(
+    SleeveDialogVariant(
         onDismissRequest = onDismissRequest,
         icon = {
             Icon(
@@ -39,19 +39,19 @@ fun MeteredNetworkDialog(
         // "metered network"; the resource key keeps its old name for translations.
         title = { Text(text = stringResource(id = R.string.download_with_cellular_request)) },
         buttons = {
-            SealDialogButtonVariant(
+            SleeveDialogButtonVariant(
                 text = stringResource(id = R.string.allow_always),
                 shape = TopButtonShape,
             ) {
                 onAllowAlwaysConfirm()
             }
-            SealDialogButtonVariant(
+            SleeveDialogButtonVariant(
                 text = stringResource(id = R.string.allow_once),
                 shape = MiddleButtonShape,
             ) {
                 onAllowOnceConfirm()
             }
-            SealDialogButtonVariant(
+            SleeveDialogButtonVariant(
                 text = stringResource(id = R.string.dont_allow),
                 shape = BottomButtonShape,
             ) {

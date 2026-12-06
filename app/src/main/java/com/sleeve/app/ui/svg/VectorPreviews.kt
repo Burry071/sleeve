@@ -12,13 +12,13 @@ import com.sleeve.app.ui.svg.drawablevectors.coder
 import com.sleeve.app.ui.svg.drawablevectors.download
 import com.sleeve.app.ui.svg.drawablevectors.videoFiles
 import com.sleeve.app.ui.svg.drawablevectors.videoSteaming
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 
 @Preview(name = "Light", uiMode = Configuration.UI_MODE_NIGHT_NO)
 @Preview(name = "Night", uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun Download() {
-    SealTheme {
+    SleeveTheme {
         Surface {
             Column {
                 Image(

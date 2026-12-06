@@ -72,7 +72,7 @@ import com.sleeve.app.ui.component.ClearButton
 import com.sleeve.app.ui.component.FilledButtonWithIcon
 import com.sleeve.app.ui.component.OutlinedButtonWithIcon
 import com.sleeve.app.ui.component.OutlinedDismissButton
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import com.sleeve.app.ui.theme.ErrorTonalPalettes
 import com.sleeve.app.util.findURLsFromString
@@ -291,7 +291,7 @@ private fun URLSelectionDialog(
             mutableStateListOf<Int>().apply { addAll(urlListFromClipboard.indices) }
         }
 
-    SealDialog(
+    SleeveDialog(
         modifier = modifier,
         onDismissRequest = onDismissRequest,
         title = { Text(stringResource(R.string.select_multiple_link, urlListFromClipboard.size)) },
@@ -465,7 +465,7 @@ private fun SavedUrlDialogImpl(
     var selectedUrl: String? by remember(urls.size) { mutableStateOf(null) }
     val hapticFeedback = LocalHapticFeedback.current
 
-    SealDialog(
+    SleeveDialog(
         modifier = modifier,
         icon = { Icon(Icons.Outlined.Link, contentDescription = null) },
         title = { Text(stringResource(R.string.saved_urls)) },

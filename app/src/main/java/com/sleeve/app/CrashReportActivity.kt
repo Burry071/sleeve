@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.ui.common.LocalDarkTheme
 import com.sleeve.app.ui.common.SettingsProvider
 import com.sleeve.app.ui.component.FilledButtonWithIcon
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 
 class CrashReportActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,7 +38,7 @@ class CrashReportActivity : ComponentActivity() {
 
         setContent {
             SettingsProvider(WindowWidthSizeClass.Compact) {
-                SealTheme(
+                SleeveTheme(
                     darkTheme = LocalDarkTheme.current.isDarkTheme(),
                     isHighContrastModeEnabled = LocalDarkTheme.current.isHighContrastModeEnabled,
                 ) {

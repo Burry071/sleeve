@@ -91,7 +91,7 @@ import com.sleeve.app.ui.component.PreferenceSwitch
 import com.sleeve.app.ui.component.PreferenceSwitchWithDivider
 import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.ui.component.PreferencesHintCard
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.util.COMMAND_DIRECTORY
 import com.sleeve.app.util.CUSTOM_COMMAND
 import com.sleeve.app.util.CUSTOM_OUTPUT_TEMPLATE
@@ -525,7 +525,7 @@ fun OutputTemplateDialog(
     var issues by remember { mutableStateOf(OutputTemplate.validate(editingTemplate)) }
     val hasBlock = issues.any { it.severity == OutputTemplate.Severity.BLOCK }
 
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = {
             ConfirmButton(enabled = selectedItem != 3 || !hasBlock) {

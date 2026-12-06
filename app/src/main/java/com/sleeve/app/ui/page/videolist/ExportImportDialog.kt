@@ -28,9 +28,9 @@ import com.sleeve.app.R
 import com.sleeve.app.database.backup.BackupUtil.BackupDestination
 import com.sleeve.app.database.backup.BackupUtil.BackupType
 import com.sleeve.app.ui.component.DialogSubtitle
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.ui.component.SingleSelectChip
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 
 @Composable
 fun ExportDialog(
@@ -41,7 +41,7 @@ fun ExportDialog(
 ) {
     var type by remember { mutableStateOf(BackupType.DownloadHistory) }
     var destination by remember { mutableStateOf(BackupDestination.File) }
-    SealDialog(
+    SleeveDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier,
         onDismissRequest = onDismissRequest,
@@ -126,7 +126,7 @@ fun ImportDialog(
 ) {
     var destination by remember { mutableStateOf(BackupDestination.File) }
 
-    SealDialog(
+    SleeveDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier,
         onDismissRequest = onDismissRequest,
@@ -195,11 +195,11 @@ fun ImportDialog(
 @Preview(locale = "ja")
 @Composable
 private fun PreviewExport() {
-    SealTheme { ExportDialog() { _, _ -> } }
+    SleeveTheme { ExportDialog() { _, _ -> } }
 }
 
 @Preview(uiMode = Configuration.UI_MODE_NIGHT_YES, name = "Dark")
 @Composable
 private fun PreviewImport() {
-    SealTheme { ImportDialog() { _ -> } }
+    SleeveTheme { ImportDialog() { _ -> } }
 }

@@ -41,7 +41,7 @@ import com.sleeve.app.ui.common.booleanState
 import com.sleeve.app.ui.common.intState
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.util.PreferenceStrings.getUpdateIntervalText
 import com.sleeve.app.util.PreferenceUtil.getLong
 import com.sleeve.app.util.PreferenceUtil.updateBoolean
@@ -101,7 +101,7 @@ fun YtdlpUpdateChannelDialog(modifier: Modifier = Modifier, onDismissRequest: ()
     var ytdlpAutoUpdate by YT_DLP_AUTO_UPDATE.booleanState
     var updateInterval by remember { mutableLongStateOf(YT_DLP_UPDATE_INTERVAL.getLong()) }
 
-    SealDialog(
+    SleeveDialog(
         modifier = modifier,
         onDismissRequest = onDismissRequest,
         confirmButton = {

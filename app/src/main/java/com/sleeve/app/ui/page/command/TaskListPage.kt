@@ -75,8 +75,8 @@ import com.sleeve.app.ui.component.FilledButtonWithIcon
 import com.sleeve.app.ui.component.OutlinedButtonChip
 import com.sleeve.app.ui.component.OutlinedButtonWithIcon
 import com.sleeve.app.ui.component.PasteFromClipBoardButton
-import com.sleeve.app.ui.component.SealDialog
-import com.sleeve.app.ui.component.SealModalBottomSheetM2
+import com.sleeve.app.ui.component.SleeveDialog
+import com.sleeve.app.ui.component.SleeveModalBottomSheetM2
 import com.sleeve.app.ui.component.TaskStatus
 import com.sleeve.app.ui.page.downloadv2.configure.PendingMetered
 import com.sleeve.app.ui.page.downloadv2.configure.PendingMeteredDialog
@@ -199,7 +199,7 @@ fun TaskListPage(
     BackHandler(showBottomSheet) { onDismissRequest() }
 
     if (showBottomSheet)
-        SealModalBottomSheetM2(
+        SleeveModalBottomSheetM2(
             sheetState = sheetState,
             sheetContent = {
                 val clipboardManager = LocalClipboardManager.current
@@ -381,7 +381,7 @@ fun TemplatePickerDialog(onDismissRequest: () -> Unit = {}) {
                     .run { if (this == -1) 0 else this }
         )
 
-    SealDialog(
+    SleeveDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = { DismissButton(onClick = onDismissRequest) },
         title = { Text(text = stringResource(id = R.string.template_selection)) },

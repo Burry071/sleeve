@@ -37,7 +37,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.ui.common.AsyncImageImpl
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.toDurationText
 import com.sleeve.app.util.toFileSizeText
 
@@ -159,5 +159,5 @@ fun VideoCard(
 @Preview
 @Preview(name = "Dark Mode", uiMode = Configuration.UI_MODE_NIGHT_YES)
 fun VideoCardPreview() {
-    SealTheme() { VideoCard(isPreview = true) }
+    SleeveTheme() { VideoCard(isPreview = true) }
 }

@@ -40,7 +40,7 @@ import com.sleeve.app.R
 import com.sleeve.app.ui.common.motion.materialSharedAxisX
 import com.sleeve.app.ui.component.ButtonChip
 import com.sleeve.app.ui.component.DrawerSheetSubtitle
-import com.sleeve.app.ui.component.SealModalBottomSheet
+import com.sleeve.app.ui.component.SleeveModalBottomSheet
 import com.sleeve.app.ui.page.command.TemplatePickerDialog
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.SelectionState
@@ -49,7 +49,7 @@ import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Sheet
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.SheetState.InputUrl
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.SheetState.Loading
 import com.sleeve.app.ui.page.settings.command.CommandTemplateDialog
-import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.SleeveTheme
 import com.sleeve.app.util.CUSTOM_COMMAND
 import com.sleeve.app.util.DownloadType
 import com.sleeve.app.util.DownloadType.Audio
@@ -121,7 +121,7 @@ fun DownloadDialog(
         }
     }
 
-    SealModalBottomSheet(
+    SleeveModalBottomSheet(
         sheetState = sheetState,
         contentPadding = PaddingValues(),
         onDismissRequest = { onActionPost(Action.HideSheet) },
@@ -276,7 +276,7 @@ fun FormatPage(
             state.preferences
         }
 
-    SealModalBottomSheet(
+    SleeveModalBottomSheet(
         sheetState = sheetState,
         onDismissRequest = onDismissRequest,
         contentPadding = PaddingValues(0.dp),
@@ -296,8 +296,8 @@ fun FormatPage(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConfigurePagePreview() {
-    SealTheme {
-        SealModalBottomSheet(
+    SleeveTheme {
+        SleeveModalBottomSheet(
             sheetState =
                 with(LocalDensity.current) {
                     SheetState(

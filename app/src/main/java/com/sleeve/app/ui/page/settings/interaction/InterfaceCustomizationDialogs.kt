@@ -9,7 +9,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import com.sleeve.app.R
 import com.sleeve.app.ui.component.DialogSingleChoiceItem
-import com.sleeve.app.ui.component.SealDialog
+import com.sleeve.app.ui.component.SleeveDialog
 import com.sleeve.app.util.NONE
 import com.sleeve.app.util.USE_PREVIOUS_SELECTION
 
@@ -20,7 +20,7 @@ fun DownloadTypeCustomizationDialog(
     selectedItem: Int,
     onSelect: (Int) -> Unit,
 ) {
-    SealDialog(
+    SleeveDialog(
         modifier = modifier,
         onDismissRequest = onDismissRequest,
         confirmButton = null,

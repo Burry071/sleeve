@@ -47,7 +47,7 @@ import com.sleeve.app.download.SwapResult
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.Task.DownloadState.Completed
 import com.sleeve.app.download.phase
-import com.sleeve.app.ui.component.SealModalBottomSheet
+import com.sleeve.app.ui.component.SleeveModalBottomSheet
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -196,7 +196,7 @@ fun MatchReviewSheet(
     // book was found, just never as one file.
     val splitOnly = remember(flagged) { MatchOps.splitOnly(flagged) }
 
-    SealModalBottomSheet(
+    SleeveModalBottomSheet(
         onDismissRequest = onDismissRequest,
         contentPadding = PaddingValues(horizontal = 24.dp),
     ) {
