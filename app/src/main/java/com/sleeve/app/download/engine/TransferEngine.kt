@@ -56,10 +56,8 @@ internal data class TransferJob(
 }
 
 /**
- * One transfer strategy. `null` means the lane declined this job and the
- * caller falls through to the next one; a failure means the lane claimed the
- * job and its verdict stands (the Ghost rung is the exception the ladder
- * documents: it logs and still falls through).
+ * One transfer strategy. `null` means the lane declined this job. A [Result]
+ * means it claimed the job; [TransferLadder] applies the rung's policy.
  */
 internal fun interface TransferEngine {
     suspend fun transfer(job: TransferJob): Result<List<String>>?
