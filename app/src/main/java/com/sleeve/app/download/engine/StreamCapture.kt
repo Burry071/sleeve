@@ -310,16 +310,22 @@ private val BLOCKED_NON_HTTP_SCHEMES =
 
 /**
  * Returns `true` ONLY for valid public `http://` or `https://` URLs with a
- * non-blank host, no control characters, and passing [isSafeRemoteUrl] (blocks
- * `file://`, `content://`, `intent://`, `javascript:`, `data:`, `blob:`,
- * `about:`, and private/loopback SSRF targets).
+ * non-blank host, no control characters, and passing the URL-text SSRF checks
+ * (blocks `file://`, `content://`, `intent://`, `javascript:`, `data:`, `blob:`,
+ * `about:`, and private/loopback IP literals and localhost-style names).
+ *
+ * These checks run in WebViewClient callbacks and the address bar on the main
+ * thread, so they do not resolve DNS: a lookup there throws
+ * NetworkOnMainThreadException, which made every public site look unsafe and
+ * cancelled all navigation. Downloads still go through the DNS-resolving
+ * [isSafeRemoteUrl] and [SsrfFilteringDns] when they are enqueued and fetched.
  */
 fun isAllowedBrowserNavigationUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return false
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return false
-    if (!isSafeRemoteUrl(trimmed)) return false
+    if (evaluateRemoteUrl(trimmed, resolveDns = false) != RemoteUrlVerdict.SAFE) return false
     return SessionHeaderVault.normalizeOrigin(trimmed) != null
 }
 

@@ -61,6 +61,9 @@ private val STATIC_EXTENSIONS =
  */
 internal fun isExtractorPageUrl(url: String): Boolean {
     if (!isAllowedBrowserNavigationUrl(url)) return false
+    // Offers are download targets, so they keep the DNS-resolving check: a
+    // hostname that answers with a private address is not offered.
+    if (!isSafeRemoteUrl(url)) return false
     if (youTubeIdFrom(url) != null) return true
     if (isYouTubePlaylistUrl(url)) return true
     if (isYouTubeUrl(url)) return false

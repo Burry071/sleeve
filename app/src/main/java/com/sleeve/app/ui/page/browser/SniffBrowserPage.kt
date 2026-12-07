@@ -96,8 +96,8 @@ import com.sleeve.app.download.engine.StreamMediaKind
 import com.sleeve.app.download.engine.capturesForBrowserRequest
 import com.sleeve.app.download.engine.capturesFromPlayerProbe
 import com.sleeve.app.download.engine.enqueueCapturedStream
-import com.sleeve.app.download.engine.extractorPageCapture
 import com.sleeve.app.download.engine.formatBrowserDisplayHost
+import com.sleeve.app.download.engine.resolvePageOffer
 import com.sleeve.app.download.engine.isAllowedBrowserNavigationUrl
 import com.sleeve.app.download.engine.isAllowedBrowserSubresourceUrl
 import com.sleeve.app.download.engine.normalizeUserAddressInput
@@ -107,7 +107,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 private const val MAX_CAPTURED_STREAMS_PER_PAGE = 60
@@ -208,10 +211,13 @@ fun SniffBrowserPage(
         addressText = target
         currentPageUrl = target
         currentPageUrlRef.set(target)
-        pageGeneration.incrementAndGet()
-        capturedStreams = listOfNotNull(extractorPageCapture(target))
+        val gen = pageGeneration.incrementAndGet()
+        capturedStreams = emptyList()
         capturedAuthHeaders.clear()
         webViewRef.value?.loadUrl(target)
+        scope.resolvePageOffer(gen, pageGeneration, target) { page ->
+            capturedStreams = mergeCapturedStream(capturedStreams, page)
+        }
     }
 
     BackHandler(enabled = canGoBack) { webViewRef.value?.goBack() }
@@ -448,16 +454,16 @@ fun SniffBrowserPage(
                                         val previousUrl = currentPageUrlRef.getAndSet(safeUrl)
                                         currentPageUrl = safeUrl
                                         addressText = safeUrl
-                                        if (previousUrl != safeUrl) {
-                                            pageGeneration.incrementAndGet()
-                                            capturedAuthHeaders.clear()
-                                            capturedStreams =
-                                                listOfNotNull(extractorPageCapture(safeUrl))
-                                        } else {
-                                            extractorPageCapture(safeUrl)?.let { page ->
-                                                capturedStreams =
-                                                    mergeCapturedStream(capturedStreams, page)
+                                        val gen =
+                                            if (previousUrl != safeUrl) {
+                                                capturedAuthHeaders.clear()
+                                                capturedStreams = emptyList()
+                                                pageGeneration.incrementAndGet()
+                                            } else {
+                                                pageGeneration.get()
                                             }
+                                        scope.resolvePageOffer(gen, pageGeneration, safeUrl) { page ->
+                                            capturedStreams = mergeCapturedStream(capturedStreams, page)
                                         }
                                     }
                                 }
@@ -481,18 +487,30 @@ fun SniffBrowserPage(
                                                     ) {
                                                         return@evaluateJavascript
                                                     }
-                                                    val found =
-                                                        capturesFromPlayerProbe(
-                                                            payload = payload,
-                                                            pageUrl = currentPageUrlRef.get(),
-                                                            userAgent = webViewUaRef.get(),
-                                                        )
-                                                    if (found.isEmpty()) return@evaluateJavascript
-                                                    var next = capturedStreams
-                                                    for (capture in found) {
-                                                        next = mergeCapturedStream(next, capture)
+                                                    val probePageUrl = currentPageUrlRef.get()
+                                                    val probeUserAgent = webViewUaRef.get()
+                                                    scope.launch {
+                                                        val found =
+                                                            withContext(Dispatchers.IO) {
+                                                                capturesFromPlayerProbe(
+                                                                    payload = payload,
+                                                                    pageUrl = probePageUrl,
+                                                                    userAgent = probeUserAgent,
+                                                                )
+                                                            }
+                                                        if (
+                                                            found.isEmpty() ||
+                                                                webViewRef.value !== view ||
+                                                                pageGeneration.get() != gen
+                                                        ) {
+                                                            return@launch
+                                                        }
+                                                        var next = capturedStreams
+                                                        for (capture in found) {
+                                                            next = mergeCapturedStream(next, capture)
+                                                        }
+                                                        capturedStreams = next
                                                     }
-                                                    capturedStreams = next
                                                 }
                                             }
                                         }
@@ -673,24 +691,28 @@ fun SniffBrowserPage(
             onGrabStream = { capture ->
                 view.slightHapticFeedback()
                 showStreamSheet = false
-                val sessionHeaders = buildMap {
-                    if (isAllowedBrowserNavigationUrl(capture.url)) {
-                        runCatching { CookieManager.getInstance().getCookie(capture.url) }
-                            .getOrNull()
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { put("Cookie", it) }
-                        capturedAuthHeaders[StreamCaptureRanker.normalizeUrlKey(capture.url)]?.let {
-                            putAll(it)
+                scope.launch {
+                    // CookieManager wants the UI thread, and this check is text-only.
+                    val sessionHeaders = buildMap {
+                        if (isAllowedBrowserNavigationUrl(capture.url)) {
+                            runCatching { CookieManager.getInstance().getCookie(capture.url) }
+                                .getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { put("Cookie", it) }
+                            capturedAuthHeaders[StreamCaptureRanker.normalizeUrlKey(capture.url)]?.let {
+                                putAll(it)
+                            }
                         }
                     }
-                }
-                val task =
-                    enqueueCapturedStream(
-                        downloader = downloader,
-                        capture = capture,
-                        sessionHeaders = sessionHeaders,
-                    )
-                scope.launch {
+                    // Finish the enqueue even if the browser closes meanwhile.
+                    val task =
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            enqueueCapturedStream(
+                                downloader = downloader,
+                                capture = capture,
+                                sessionHeaders = sessionHeaders,
+                            )
+                        }
                     snackbarHostState.currentSnackbarData?.dismiss()
                     if (task != null) {
                         val result =

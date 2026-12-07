@@ -230,8 +230,18 @@ internal enum class RemoteUrlVerdict {
 internal fun isSafeRemoteUrl(url: String): Boolean =
     evaluateRemoteUrl(url) == RemoteUrlVerdict.SAFE
 
-/** Shared with the direct-lane resolvers: page content decides what gets fetched. */
-internal fun evaluateRemoteUrl(url: String): RemoteUrlVerdict {
+/**
+ * Shared with the direct-lane resolvers: page content decides what gets fetched.
+ *
+ * [resolveDns] = false runs only the URL-text checks (scheme, userinfo, IP
+ * literals, localhost-style names, single-label hosts) and never looks the
+ * host up, so a public-looking hostname comes back [RemoteUrlVerdict.SAFE].
+ * Only for WebView/UI-thread decisions: Android throws
+ * NetworkOnMainThreadException for a DNS lookup on the main thread, which the
+ * catch below turns into UNRESOLVED. Download and probe callers keep the
+ * default and still resolve and pin every address.
+ */
+internal fun evaluateRemoteUrl(url: String, resolveDns: Boolean = true): RemoteUrlVerdict {
     if (url.isBlank()) return RemoteUrlVerdict.UNSAFE
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return RemoteUrlVerdict.UNSAFE
 
@@ -302,6 +312,8 @@ internal fun evaluateRemoteUrl(url: String): RemoteUrlVerdict {
     // all-numeric TLDs which are invalid on public DNS.
     if (labels.size < 2) return RemoteUrlVerdict.UNSAFE
     if (NUMERIC_LABEL_RE.matches(labels.last())) return RemoteUrlVerdict.UNSAFE
+
+    if (!resolveDns) return RemoteUrlVerdict.SAFE
 
     // Hostname text looked public — resolve and validate every address so a
     // DNS name pointing at loopback/private/CGNAT/metadata cannot slip through.
