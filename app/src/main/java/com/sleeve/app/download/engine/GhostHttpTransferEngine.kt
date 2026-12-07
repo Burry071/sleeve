@@ -562,10 +562,11 @@ internal object GhostHttpTransferEngine : TransferEngine {
 
         val reason =
             outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown"
-        val failover = classifyFailoverReason(outcome)
+        val ssrfBlocked = outcome?.ssrfBlocked == true
+        val failover = if (ssrfBlocked) null else classifyFailoverReason(outcome)
         Log.w(TRANSFER_TAG, "Ghost engine failed for $taskId: $reason")
         val downloadDirFile = File(downloadDir)
-        if (shouldPreserveCheckpointOnOutcome(outcome, failover)) {
+        if (!ssrfBlocked && shouldPreserveCheckpointOnOutcome(outcome, failover)) {
             // Keep `$fileName.sleeve.meta.json` and `$fileName.parts-*` intact so
             // Resume picks up where the transfer dropped, while removing any
             // partial output or `.tmp` staging file so retries resolve to the
@@ -577,6 +578,11 @@ internal object GhostHttpTransferEngine : TransferEngine {
             removeTaskArtifact(taskId)
             clearGhostArtifactsForFile(downloadDirFile, fileName)
             deleteSafeRegularFileInDir(downloadDirFile, fileName)
+        }
+        if (ssrfBlocked) {
+            // Fail closed: yt-dlp would re-resolve the same host without the
+            // pin, so this must never fall through the ladder.
+            return Result.failure(GhostSsrfBlockedException("Blocked unsafe direct URL ($reason)"))
         }
         if (failover != null) {
             return Result.failure(GhostFailoverException(failover, "Ghost engine: $reason"))
@@ -606,6 +612,13 @@ internal data class TaskArtifactTarget(val downloadDir: String, val fileName: St
  * sustained throttling so the ladder fails over cleanly to yt-dlp and exposes
  * the failover reason in live telemetry.
  */
+/**
+ * Ghost refused the transfer because a connect or redirect target resolved to
+ * loopback/private/link-local/metadata space. Terminal: the download ladder
+ * must not retry it through yt-dlp, whose own DNS lookup is not pinned.
+ */
+internal class GhostSsrfBlockedException(message: String) : IllegalArgumentException(message)
+
 internal class GhostFailoverException(
     val failoverReason: String,
     message: String,

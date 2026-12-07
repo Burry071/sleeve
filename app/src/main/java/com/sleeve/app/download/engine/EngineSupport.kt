@@ -85,9 +85,22 @@ internal object SsrfDns {
 }
 
 /**
+ * Thrown when a resolved address is loopback/private/link-local/metadata.
+ * A dedicated type (not a message prefix) so callers can tell a real SSRF
+ * block apart from a plain DNS miss even after OkHttp wraps the failure.
+ */
+internal class SsrfBlockedException(val host: String) :
+    UnknownHostException("SSRF blocked host: $host")
+
+/**
  * OkHttp Dns that re-checks every lookup against the SSRF address blocklist.
  * Use on production probe/download clients so a DNS rebind between the URL
  * pre-check and connect cannot land on loopback/private/metadata IPs.
+ *
+ * OkHttp only dials the addresses this returns (trying each in turn), so a
+ * clean answer here pins the socket; nothing re-resolves behind our back.
+ * DNS failures stay plain [UnknownHostException]s (a network error), and only
+ * a private answer becomes [SsrfBlockedException].
  */
 internal object SsrfFilteringDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
@@ -97,10 +110,13 @@ internal object SsrfFilteringDns : Dns {
             } catch (e: UnknownHostException) {
                 throw e
             } catch (t: Throwable) {
-                throw UnknownHostException("SSRF DNS failed for $hostname: ${t.message}")
+                throw UnknownHostException("Unable to resolve host \"$hostname\": ${t.message}")
             }
-        if (addresses.isEmpty() || addresses.any { !isSafeInetAddress(it) }) {
-            throw UnknownHostException("SSRF blocked host: $hostname")
+        if (addresses.isEmpty()) {
+            throw UnknownHostException("Unable to resolve host \"$hostname\": no addresses")
+        }
+        if (addresses.any { !isSafeInetAddress(it) }) {
+            throw SsrfBlockedException(hostname)
         }
         return addresses
     }
@@ -140,36 +156,63 @@ internal val permissiveProbeHttpClient: OkHttpClient =
 internal fun probeHttpClient(enforceSsrfDnsOnConnect: Boolean): OkHttpClient =
     if (enforceSsrfDnsOnConnect) ssrfSafeHttpClient else permissiveProbeHttpClient
 
-private const val SSRF_BLOCKED_HOST_PREFIX = "SSRF blocked host:"
+/**
+ * Resolves a redirect `Location` against [base] the way HTTP clients do.
+ * `java.net.URL` accepts characters `URI` rejects (`|`, raw non-ASCII in
+ * signed CDN query strings), so a valid redirect is not mistaken for an SSRF
+ * block. The result still goes through the SSRF check before it is fetched.
+ */
+internal fun resolveHttpRedirect(base: String, location: String): String? =
+    runCatching { java.net.URL(java.net.URL(base), location).toString() }.getOrNull()
 
 /**
- * True when [error] (or any cause) is the connect-time SSRF DNS rejection.
- * OkHttp wraps [UnknownHostException] from [Dns.lookup] and keeps the original
- * message on the cause, so callers must walk the chain — not only `e.message`.
+ * True when [error], any cause, or any suppressed exception is a
+ * [SsrfBlockedException]. OkHttp wraps [Dns.lookup] failures (and may attach
+ * per-route failures as suppressed), so this walks the whole graph by type —
+ * never by message text.
  */
 internal fun isSsrfBlockedException(error: Throwable?): Boolean {
-    var current = error
-    var depth = 0
-    while (current != null && depth < 8) {
-        val message = current.message
-        if (message != null && message.startsWith(SSRF_BLOCKED_HOST_PREFIX)) {
-            return true
-        }
-        current = current.cause
-        depth++
+    if (error == null) return false
+    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+    val pending = ArrayDeque<Throwable>()
+    pending.add(error)
+    while (pending.isNotEmpty() && seen.size < 32) {
+        val current = pending.removeFirst()
+        if (!seen.add(current)) continue
+        if (current is SsrfBlockedException) return true
+        current.cause?.let(pending::add)
+        current.suppressed.forEach(pending::add)
     }
     return false
 }
 
+/**
+ * Outcome of the SSRF URL check. [UNRESOLVED] means the URL text is fine but
+ * DNS failed or answered nothing — a network problem, not an attack, so
+ * callers must not report it as an SSRF block.
+ */
+internal enum class RemoteUrlVerdict {
+    SAFE,
+    UNSAFE,
+    UNRESOLVED,
+}
+
+/**
+ * Strict boolean form of [evaluateRemoteUrl]: only [RemoteUrlVerdict.SAFE]
+ * passes, so an unresolved host never counts as safe for handoffs.
+ */
+internal fun isSafeRemoteUrl(url: String): Boolean =
+    evaluateRemoteUrl(url) == RemoteUrlVerdict.SAFE
+
 /** Shared with the direct-lane resolvers: page content decides what gets fetched. */
-internal fun isSafeRemoteUrl(url: String): Boolean {
-    if (url.isBlank()) return false
-    if (url.any { it.code < 0x20 || it.code == 0x7F }) return false
+internal fun evaluateRemoteUrl(url: String): RemoteUrlVerdict {
+    if (url.isBlank()) return RemoteUrlVerdict.UNSAFE
+    if (url.any { it.code < 0x20 || it.code == 0x7F }) return RemoteUrlVerdict.UNSAFE
 
     val schemeEnd = url.indexOf("://")
-    if (schemeEnd <= 0) return false
+    if (schemeEnd <= 0) return RemoteUrlVerdict.UNSAFE
     val scheme = url.substring(0, schemeEnd).lowercase()
-    if (scheme != "http" && scheme != "https") return false
+    if (scheme != "http" && scheme != "https") return RemoteUrlVerdict.UNSAFE
 
     val afterScheme = url.substring(schemeEnd + 3)
     val authEnd =
@@ -178,30 +221,30 @@ internal fun isSafeRemoteUrl(url: String): Boolean {
         }
     val authority = afterScheme.substring(0, authEnd)
     // Reject empty authority, userinfo ("user@host"), or backslash parser tricks.
-    if (authority.isEmpty() || '@' in authority || '\\' in authority) return false
+    if (authority.isEmpty() || '@' in authority || '\\' in authority) return RemoteUrlVerdict.UNSAFE
 
-    val uri = runCatching { URI("$scheme://$authority") }.getOrNull() ?: return false
+    val uri = runCatching { URI("$scheme://$authority") }.getOrNull() ?: return RemoteUrlVerdict.UNSAFE
     if (uri.scheme != scheme || uri.rawUserInfo != null || uri.rawAuthority != authority) {
-        return false
+        return RemoteUrlVerdict.UNSAFE
     }
-    val rawHost = uri.host ?: return false
-    if (uri.port == 0 || uri.port > 65535) return false
+    val rawHost = uri.host ?: return RemoteUrlVerdict.UNSAFE
+    if (uri.port == 0 || uri.port > 65535) return RemoteUrlVerdict.UNSAFE
 
     val lower = rawHost.lowercase()
     val startsBracket = lower.startsWith("[")
     val endsBracket = lower.endsWith("]")
-    if (startsBracket != endsBracket) return false
+    if (startsBracket != endsBracket) return RemoteUrlVerdict.UNSAFE
 
     if (startsBracket || ':' in lower) {
         val ipv6Literal =
             (if (startsBracket) lower.substring(1, lower.length - 1) else lower)
                 .substringBefore('%')
-        val bytes = parseIpv6Bytes(ipv6Literal) ?: return false
-        return !isBlockedIpv6(bytes)
+        val bytes = parseIpv6Bytes(ipv6Literal) ?: return RemoteUrlVerdict.UNSAFE
+        return if (isBlockedIpv6(bytes)) RemoteUrlVerdict.UNSAFE else RemoteUrlVerdict.SAFE
     }
 
     val host = lower.trimEnd('.')
-    if (host.isEmpty()) return false
+    if (host.isEmpty()) return RemoteUrlVerdict.UNSAFE
     if (
         host == "localhost" ||
             host == "local" ||
@@ -211,24 +254,28 @@ internal fun isSafeRemoteUrl(url: String): Boolean {
             host.endsWith(".localhost") ||
             host.endsWith(".local")
     ) {
-        return false
+        return RemoteUrlVerdict.UNSAFE
     }
 
     val labels = host.split('.')
-    if (labels.any { it.isEmpty() }) return false
+    if (labels.any { it.isEmpty() }) return RemoteUrlVerdict.UNSAFE
 
     // Any numeric-only hostname (canonical dotted-quad IPv4 or alternative
     // inet_aton encodings like decimal 2130706433, hex 0x7f000001, octal
     // 0177.0.0.1, shorthand 127.1) is handled strictly without DNS.
     if (labels.all { NUMERIC_LABEL_RE.matches(it) }) {
-        val quad = parseCanonicalIpv4(labels) ?: return false
-        return !isBlockedIpv4(quad[0], quad[1], quad[2], quad[3])
+        val quad = parseCanonicalIpv4(labels) ?: return RemoteUrlVerdict.UNSAFE
+        return if (isBlockedIpv4(quad[0], quad[1], quad[2], quad[3])) {
+            RemoteUrlVerdict.UNSAFE
+        } else {
+            RemoteUrlVerdict.SAFE
+        }
     }
 
     // Reject single-label hostnames (e.g. "intranet", "metadata", "redis") and
     // all-numeric TLDs which are invalid on public DNS.
-    if (labels.size < 2) return false
-    if (NUMERIC_LABEL_RE.matches(labels.last())) return false
+    if (labels.size < 2) return RemoteUrlVerdict.UNSAFE
+    if (NUMERIC_LABEL_RE.matches(labels.last())) return RemoteUrlVerdict.UNSAFE
 
     // Hostname text looked public — resolve and validate every address so a
     // DNS name pointing at loopback/private/CGNAT/metadata cannot slip through.
@@ -236,10 +283,13 @@ internal fun isSafeRemoteUrl(url: String): Boolean {
         try {
             SsrfDns.resolver.resolve(host)
         } catch (_: Throwable) {
-            return false
+            // DNS blip / NXDOMAIN / offline: not an attack. Strict callers
+            // still refuse it via [isSafeRemoteUrl]; probes report it as a
+            // network failure instead of an SSRF block.
+            return RemoteUrlVerdict.UNRESOLVED
         }
-    if (addresses.isEmpty()) return false
-    return addresses.all { isSafeInetAddress(it) }
+    if (addresses.isEmpty()) return RemoteUrlVerdict.UNRESOLVED
+    return if (addresses.all { isSafeInetAddress(it) }) RemoteUrlVerdict.SAFE else RemoteUrlVerdict.UNSAFE
 }
 
 /** True when [address] is neither loopback/private/link-local/CGNAT/metadata nor multicast. */

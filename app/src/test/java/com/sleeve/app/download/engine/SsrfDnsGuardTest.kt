@@ -5,6 +5,8 @@ import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -75,7 +77,7 @@ class SsrfDnsGuardTest {
     }
 
     @Test
-    fun `dns failure fails closed`() {
+    fun `dns failure is never treated as safe by the strict check`() {
         SsrfDns.withResolver(
             HostAddressResolver { throw UnknownHostException("nxdomain") },
         ) {
@@ -154,15 +156,158 @@ class SsrfDnsGuardTest {
     }
 
     @Test
-    fun `isSsrfBlockedException walks wrapped cause chain`() {
-        val root = UnknownHostException("SSRF blocked host: evil.example")
+    fun `isSsrfBlockedException matches the typed exception through wrapping`() {
+        val root = SsrfBlockedException("evil.example")
         val wrapped = UnknownHostException("evil.example").initCause(root) as UnknownHostException
         val ioWrapped = java.io.IOException("Failed to connect", wrapped)
+        val suppressed = java.io.IOException("all routes failed").apply { addSuppressed(wrapped) }
         assertTrue(isSsrfBlockedException(root))
         assertTrue(isSsrfBlockedException(wrapped))
         assertTrue(isSsrfBlockedException(ioWrapped))
+        assertTrue(isSsrfBlockedException(suppressed))
         assertFalse(isSsrfBlockedException(UnknownHostException("nxdomain")))
         assertFalse(isSsrfBlockedException(null))
+    }
+
+    @Test
+    fun `message text alone is not treated as an ssrf block`() {
+        // A server- or resolver-supplied message must not be able to fake (or
+        // hide) a block; only the type counts.
+        assertFalse(isSsrfBlockedException(UnknownHostException("SSRF blocked host: evil.example")))
+    }
+
+    @Test
+    fun `cyclic cause chains terminate`() {
+        val a = java.io.IOException("a")
+        val b = java.io.IOException("b", a)
+        a.initCause(b)
+        assertFalse(isSsrfBlockedException(a))
+    }
+
+    @Test
+    fun `production probe client carries the ssrf filtering dns`() {
+        // Regression for the identity bug: the enforce path must select the
+        // client whose Dns is the filter, independent of any lambda identity.
+        assertSame(SsrfFilteringDns, probeHttpClient(enforceSsrfDnsOnConnect = true).dns)
+        assertSame(ssrfSafeHttpClient, probeHttpClient(enforceSsrfDnsOnConnect = true))
+        assertNotSame(SsrfFilteringDns, probeHttpClient(enforceSsrfDnsOnConnect = false).dns)
+        assertFalse(ssrfSafeHttpClient.followRedirects)
+        assertFalse(ssrfSafeHttpClient.followSslRedirects)
+    }
+
+    @Test
+    fun `real okhttp call surfaces a rebind as a detectable ssrf block`() {
+        // Goes through OkHttp's own call/route machinery so any wrapping it
+        // applies to Dns failures is exercised, not simulated.
+        withFakeDns("rebind.example" to listOf("127.0.0.1")) {
+            val request = okhttp3.Request.Builder().url("http://rebind.example:9/").head().build()
+            try {
+                ssrfSafeHttpClient.newCall(request).execute().close()
+                fail("expected the connect-time filter to refuse 127.0.0.1")
+            } catch (e: java.io.IOException) {
+                assertTrue("unexpected: $e", isSsrfBlockedException(e))
+            }
+        }
+    }
+
+    @Test
+    fun `real okhttp call reports a dns miss as a network error not a block`() {
+        SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("nxdomain") }) {
+            val request = okhttp3.Request.Builder().url("http://missing.example:9/").head().build()
+            try {
+                ssrfSafeHttpClient.newCall(request).execute().close()
+                fail("expected a DNS failure")
+            } catch (e: java.io.IOException) {
+                assertFalse("dns miss must not look like ssrf: $e", isSsrfBlockedException(e))
+            }
+        }
+    }
+
+    @Test
+    fun `filtering dns treats an empty answer as unresolved not blocked`() {
+        withFakeDns("empty.example" to emptyList()) {
+            try {
+                SsrfFilteringDns.lookup("empty.example")
+                fail("expected UnknownHostException")
+            } catch (e: UnknownHostException) {
+                assertFalse(e is SsrfBlockedException)
+            }
+        }
+    }
+
+    @Test
+    fun `evaluateRemoteUrl separates unresolved from unsafe`() {
+        SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("nxdomain") }) {
+            assertEquals(RemoteUrlVerdict.UNRESOLVED, evaluateRemoteUrl("https://missing.example/a.mp4"))
+            // Text-level rejections never need DNS and stay UNSAFE.
+            assertEquals(RemoteUrlVerdict.UNSAFE, evaluateRemoteUrl("http://127.0.0.1/a"))
+            assertEquals(RemoteUrlVerdict.UNSAFE, evaluateRemoteUrl("http://localhost/a"))
+        }
+        withFakeDns("empty.example" to emptyList()) {
+            assertEquals(RemoteUrlVerdict.UNRESOLVED, evaluateRemoteUrl("https://empty.example/a"))
+        }
+        withFakeDns("evil.example" to listOf("10.0.0.1")) {
+            assertEquals(RemoteUrlVerdict.UNSAFE, evaluateRemoteUrl("https://evil.example/a"))
+        }
+        withFakeDns("cdn.example" to listOf("93.184.216.34")) {
+            assertEquals(RemoteUrlVerdict.SAFE, evaluateRemoteUrl("https://cdn.example/a"))
+        }
+    }
+
+    @Test
+    fun `classify treats a dns failure as a network fallback not an ssrf block`() {
+        SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("nxdomain") }) {
+            val result = StreamClassifier.classify("https://missing.example/stream.m3u8")
+            assertFalse(result.blockedBySsrf)
+            assertEquals(StreamKind.FALLBACK_YTDLP, result.kind)
+        }
+    }
+
+    @Test
+    fun `classify blocks a private answer with a single dns lookup`() {
+        val lookups = AtomicInteger(0)
+        SsrfDns.withResolver(
+            HostAddressResolver {
+                // A second lookup answering public must never clear the block.
+                if (lookups.getAndIncrement() == 0) listOf(inet("10.0.0.9"))
+                else listOf(inet("93.184.216.34"))
+            },
+        ) {
+            val result = StreamClassifier.classify("https://pivot.example/stream.m3u8")
+            assertTrue(result.blockedBySsrf)
+        }
+        assertEquals(1, lookups.get())
+    }
+
+    @Test
+    fun `direct lane reports dns failure as unresolved and private answers as blocked`() {
+        SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("nxdomain") }) {
+            assertEquals(
+                DirectMedia.UNRESOLVED_HOST_LENGTH,
+                DirectMedia.fetchContentLength("https://missing.example/a.mp4"),
+            )
+            val result = DirectMedia.resolveDirectVideoInfo("https://missing.example/a.mp4", "a")
+            assertEquals(DirectMedia.DirectInfoResult.Unresolved("missing.example"), result)
+            assertEquals(null, DirectMedia.buildDirectVideoInfo("https://missing.example/a.mp4", "a"))
+        }
+        withFakeDns("evil.example" to listOf("127.0.0.1")) {
+            assertEquals(
+                DirectMedia.DirectInfoResult.Blocked,
+                DirectMedia.resolveDirectVideoInfo("https://evil.example/a.mp4", "a"),
+            )
+        }
+    }
+
+    @Test
+    fun `redirect resolution accepts pipes that URI rejects`() {
+        assertEquals(
+            "https://cdn.example/v/a.mp4?sig=a|b",
+            resolveHttpRedirect("https://origin.example/x", "https://cdn.example/v/a.mp4?sig=a|b"),
+        )
+        assertEquals(
+            "https://origin.example/v/b.mp4?t=1|2",
+            resolveHttpRedirect("https://origin.example/v/a.mp4", "b.mp4?t=1|2"),
+        )
     }
 
     @Test

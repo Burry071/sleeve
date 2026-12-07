@@ -345,6 +345,18 @@ class FailoverTrigger(IOError):
         self.reason = reason
 
 
+class SsrfBlocked(IOError):
+    """Raised when a connect target resolves to loopback/private/metadata space.
+
+    Surfaced to Kotlin as `ssrfBlocked` so the ladder fails closed instead of
+    retrying the same URL through yt-dlp (which does its own, unpinned DNS).
+    """
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def should_failover_to_fallback(error="", failover_reason=""):
     """Return True when a Ghost failure indicates host refusal or throttling
     that should automatically fall over to yt-dlp."""
@@ -403,6 +415,7 @@ class SegmentedHttpStep:
         self.state = WAITING
         self.error = ""
         self.failover_reason = ""
+        self.ssrf_blocked = False
         self._downloaded = 0
         self.total = -1
         self._lock = threading.RLock()
@@ -545,6 +558,7 @@ class SegmentedHttpStep:
                 "engine": self._engine_name(),
                 "segments": [dict(seg) for seg in self._segments],
                 "failoverReason": self.failover_reason,
+                "ssrfBlocked": self.ssrf_blocked,
             }
 
     # -- checkpoint resume journal --------------------------------------------
@@ -768,13 +782,88 @@ class SegmentedHttpStep:
 
     # -- HTTP -----------------------------------------------------------------
 
+    def _resolve_pinned_peers(self, host, port):
+        """Resolve `host` once and return every sockaddr, all validated.
+
+        Any blocked A/AAAA on a public-origin download fails closed (no
+        "prefer the public sibling"). DNS failure is a plain network error,
+        not an SSRF block.
+        """
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            raise IOError(f"dns failed for {host}: {exc}") from exc
+        peers = []
+        for _family, _type, _proto, _canon, sockaddr in infos:
+            if not sockaddr:
+                continue
+            try:
+                ip = ipaddress.ip_address(str(sockaddr[0]).split("%", 1)[0])
+            except ValueError:
+                continue
+            if self._initial_is_public and _is_blocked_ip(ip):
+                self._mark_ssrf_blocked()
+                raise SsrfBlocked(f"ssrf blocked: {host} resolved to non-public {ip}")
+            if sockaddr not in peers:
+                peers.append(sockaddr)
+        if not peers:
+            raise IOError(f"dns failed for {host}: no usable address")
+        return peers
+
+    def _mark_ssrf_blocked(self):
+        with self._lock:
+            self.ssrf_blocked = True
+
     def _connect(self, parsed):
+        host = parsed.hostname
+        if not host:
+            raise IOError("missing host")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        # Resolve here and dial only those validated addresses, so a DNS
+        # rebind after the Kotlin-side check cannot land the socket on
+        # loopback/LAN/metadata. http.client keeps the original hostname for
+        # the Host header and TLS SNI/cert checks; only the TCP peer is pinned.
+        peers = self._resolve_pinned_peers(host, port)
+
+        def _dial(timeout):
+            # Walk every validated address like socket.create_connection(host)
+            # would (a dead AAAA must not sink a working A); never re-resolve.
+            last_err = None
+            for peer in peers:
+                family = socket.AF_INET6 if len(peer) == 4 else socket.AF_INET
+                sock = None
+                try:
+                    sock = socket.socket(family, socket.SOCK_STREAM)
+                    if timeout is not None:
+                        sock.settimeout(timeout)
+                    sock.connect(peer)
+                    return sock
+                except OSError as exc:
+                    last_err = exc
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except OSError:
+                            pass
+            raise OSError(f"connect failed for {host}") from last_err
+
         if parsed.scheme == "https":
             conn = http.client.HTTPSConnection(
-                parsed.hostname, parsed.port or 443, context=ssl.create_default_context(), timeout=30
+                host, port, context=ssl.create_default_context(), timeout=30
             )
+
+            def _connect_pinned(connection=conn):
+                sock = _dial(connection.timeout)
+                connection.sock = connection._context.wrap_socket(sock, server_hostname=host)
+
+            conn.connect = _connect_pinned
         else:
-            conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=30)
+            conn = http.client.HTTPConnection(host, port, timeout=30)
+
+            def _connect_pinned_http(connection=conn):
+                connection.sock = _dial(connection.timeout)
+
+            conn.connect = _connect_pinned_http
         round_abort = getattr(self._tls, "round_abort", None)
         with self._lock:
             if self._cancel.is_set():
@@ -811,7 +900,8 @@ class SegmentedHttpStep:
         if not _is_safe_http_url(url, allow_local=True):
             raise IOError(f"blocked url: {url}")
         if self._initial_is_public and not _is_safe_http_url(url, allow_local=False):
-            raise IOError(f"blocked redirect to non-public host: {url}")
+            self._mark_ssrf_blocked()
+            raise SsrfBlocked(f"ssrf blocked redirect to non-public host: {url}")
 
     def _headers_for_url(self, url, base_headers):
         if self._initial_origin is None or _url_origin(url) != self._initial_origin:

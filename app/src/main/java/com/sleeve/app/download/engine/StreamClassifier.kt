@@ -182,22 +182,31 @@ internal object StreamClassifier {
     /**
      * Probes [url] with a bounded 1 KB HTTP GET (`Range: bytes=0-1023`),
      * validating the initial URL and every redirect hop against SSRF rules.
+     *
+     * Production passes no URL overrides and `enforceSsrfDnsOnConnect = true`:
+     * every hop gets one [evaluateRemoteUrl] verdict, and the socket goes
+     * through [SsrfFilteringDns], so a rebind between check and connect is
+     * caught as a typed [SsrfBlockedException] and fails closed
+     * (`blockedBySsrf`). An unresolvable host is a network failure: it falls
+     * back to yt-dlp like any other probe IO error, never as an SSRF block.
+     *
+     * [isAllowedInitialUrl] / [isAllowedRedirectUrl] are test hooks (e.g. to
+     * let a loopback MiniHttpServer through); a `false` from them is treated
+     * as [RemoteUrlVerdict.UNSAFE].
      */
     fun classify(
         url: String,
-        isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedInitialUrl: ((String) -> Boolean)? = null,
         connectTimeoutMs: Int = 3_000,
         readTimeoutMs: Int = 3_000,
         maxRedirects: Int = 5,
-        isAllowedRedirectUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedRedirectUrl: ((String) -> Boolean)? = null,
         enforceSsrfDnsOnConnect: Boolean = true,
     ): StreamClassification {
-        if (!isAllowedInitialUrl(url)) {
-            return StreamClassification(
-                kind = StreamKind.FALLBACK_YTDLP,
-                finalUrl = url,
-                blockedBySsrf = true,
-            )
+        when (verdictOf(url, isAllowedInitialUrl)) {
+            RemoteUrlVerdict.UNSAFE -> return blocked(url)
+            RemoteUrlVerdict.UNRESOLVED -> return fallback(url)
+            RemoteUrlVerdict.SAFE -> Unit
         }
         val client =
             probeHttpClient(enforceSsrfDnsOnConnect)
@@ -209,13 +218,6 @@ internal object StreamClassifier {
         var currentUrl = url
         var hops = 0
         while (hops <= maxRedirects) {
-            if (hops > 0 && !isAllowedRedirectUrl(currentUrl)) {
-                return StreamClassification(
-                    kind = StreamKind.FALLBACK_YTDLP,
-                    finalUrl = currentUrl,
-                    blockedBySsrf = true,
-                )
-            }
             try {
                 val request =
                     Request.Builder()
@@ -230,32 +232,17 @@ internal object StreamClassifier {
                     val statusCode = response.code
                     if (statusCode in REDIRECT_STATUS_CODES) {
                         val location = response.header("Location")?.trim()
-                        if (hops >= maxRedirects) {
-                            return StreamClassification(
-                                kind = StreamKind.FALLBACK_YTDLP,
-                                finalUrl = currentUrl,
-                            )
-                        }
-                        if (location.isNullOrEmpty()) {
-                            return StreamClassification(
-                                kind = StreamKind.FALLBACK_YTDLP,
-                                finalUrl = currentUrl,
-                                blockedBySsrf = true,
-                            )
-                        }
+                        if (hops >= maxRedirects) return fallback(currentUrl)
+                        if (location.isNullOrEmpty()) return blocked(currentUrl)
                         val resolved =
-                            runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
-                                ?: return StreamClassification(
-                                    kind = StreamKind.FALLBACK_YTDLP,
-                                    finalUrl = currentUrl,
-                                    blockedBySsrf = true,
-                                )
-                        if (!isAllowedRedirectUrl(resolved)) {
-                            return StreamClassification(
-                                kind = StreamKind.FALLBACK_YTDLP,
-                                finalUrl = currentUrl,
-                                blockedBySsrf = true,
-                            )
+                            resolveHttpRedirect(currentUrl, location)
+                                ?: return blocked(currentUrl)
+                        // One verdict per hop: a second lookup must never be
+                        // able to clear an UNSAFE answer.
+                        when (verdictOf(resolved, isAllowedRedirectUrl)) {
+                            RemoteUrlVerdict.UNSAFE -> return blocked(currentUrl)
+                            RemoteUrlVerdict.UNRESOLVED -> return fallback(currentUrl)
+                            RemoteUrlVerdict.SAFE -> Unit
                         }
                         currentUrl = resolved
                         hops++
@@ -263,10 +250,7 @@ internal object StreamClassifier {
                     }
 
                     if (statusCode == 403 || statusCode !in 200..299) {
-                        return StreamClassification(
-                            kind = StreamKind.FALLBACK_YTDLP,
-                            finalUrl = currentUrl,
-                        )
+                        return fallback(currentUrl)
                     }
 
                     val contentType = response.header("Content-Type").orEmpty()
@@ -291,27 +275,29 @@ internal object StreamClassifier {
                 }
                 continue
             } catch (e: Exception) {
-                // OkHttp wraps Dns.lookup failures; walk the cause chain.
-                if (isSsrfBlockedException(e)) {
-                    return StreamClassification(
-                        kind = StreamKind.FALLBACK_YTDLP,
-                        finalUrl = currentUrl,
-                        blockedBySsrf = true,
-                    )
-                }
+                // Connect-time DNS filter saw a private answer (rebind).
+                // Matched by type through OkHttp's wrapping; fail closed.
+                if (isSsrfBlockedException(e)) return blocked(currentUrl)
                 // Slow hosts (e.g., archive.org) can exceed the 3s pre-flight
                 // probe budget; DNS misses and other IO errors fail open to yt-dlp.
-                return StreamClassification(
-                    kind = StreamKind.FALLBACK_YTDLP,
-                    finalUrl = currentUrl,
-                )
+                return fallback(currentUrl)
             }
         }
-        return StreamClassification(
-            kind = StreamKind.FALLBACK_YTDLP,
-            finalUrl = currentUrl,
-        )
+        return fallback(currentUrl)
     }
+
+    private fun verdictOf(url: String, override: ((String) -> Boolean)?): RemoteUrlVerdict =
+        when {
+            override == null -> evaluateRemoteUrl(url)
+            override(url) -> RemoteUrlVerdict.SAFE
+            else -> RemoteUrlVerdict.UNSAFE
+        }
+
+    private fun blocked(url: String) =
+        StreamClassification(kind = StreamKind.FALLBACK_YTDLP, finalUrl = url, blockedBySsrf = true)
+
+    private fun fallback(url: String) =
+        StreamClassification(kind = StreamKind.FALLBACK_YTDLP, finalUrl = url)
 
     /**
      * Pure response classifier operating solely on HTTP status, headers, and up

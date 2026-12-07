@@ -46,6 +46,8 @@ object GhostEngine {
         val segments: List<SegmentProgress> = emptyList(),
         val engineName: String = "",
         val failoverReason: String = "",
+        /** Python refused a connect/redirect target as loopback/private/metadata. */
+        val ssrfBlocked: Boolean = false,
     )
 
     data class SelfTestResult(
