@@ -187,9 +187,35 @@ internal fun isSsrfBlockedException(error: Throwable?): Boolean {
 }
 
 /**
+ * True when [error] (or a cause/suppressed exception) is a DNS failure that is
+ * not an SSRF block: the host could not be resolved. Callers must stop on this
+ * (retryable network error) rather than hand the URL to an unpinned client.
+ */
+internal fun isDnsFailureException(error: Throwable?): Boolean {
+    if (error == null) return false
+    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+    val pending = ArrayDeque<Throwable>()
+    pending.add(error)
+    while (pending.isNotEmpty() && seen.size < 32) {
+        val current = pending.removeFirst()
+        if (!seen.add(current)) continue
+        if (current is UnknownHostException && current !is SsrfBlockedException) return true
+        current.cause?.let(pending::add)
+        current.suppressed.forEach(pending::add)
+    }
+    return false
+}
+
+/** Host part of [url] for error messages; empty when it cannot be parsed. */
+internal fun hostOfUrl(url: String): String =
+    runCatching { java.net.URL(url).host }.getOrNull().orEmpty()
+
+/**
  * Outcome of the SSRF URL check. [UNRESOLVED] means the URL text is fine but
  * DNS failed or answered nothing — a network problem, not an attack, so
- * callers must not report it as an SSRF block.
+ * callers must not report it as an SSRF block. It is still not safe: callers
+ * must stop with a retryable "Unable to resolve host" error and never hand the
+ * URL to yt-dlp, which would resolve it again with no address pin.
  */
 internal enum class RemoteUrlVerdict {
     SAFE,

@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -255,11 +256,13 @@ class SsrfDnsGuardTest {
     }
 
     @Test
-    fun `classify treats a dns failure as a network fallback not an ssrf block`() {
+    fun `classify stops on a dns failure as unresolved not ssrf and not a yt-dlp fallback`() {
         SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("nxdomain") }) {
             val result = StreamClassifier.classify("https://missing.example/stream.m3u8")
-            assertFalse(result.blockedBySsrf)
-            assertEquals(StreamKind.FALLBACK_YTDLP, result.kind)
+            assertFalse("a DNS blip is not a security block", result.blockedBySsrf)
+            assertEquals("missing.example", result.unresolvedHost)
+            // Nothing may be built from it, so the worker has nothing to hand yt-dlp.
+            assertNull(DirectMedia.buildVideoInfoFromClassification(result, "t"))
         }
     }
 

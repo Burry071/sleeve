@@ -2297,18 +2297,37 @@ class SsrfPinnedConnectTest(unittest.TestCase):
                 self.assertTrue(step.ssrf_blocked)
                 self.assertTrue(step.snapshot()["ssrfBlocked"])
 
-    def test_dns_failure_is_a_network_error_not_an_ssrf_block(self):
+    def test_dns_failure_is_unresolved_not_an_ssrf_block_and_not_a_fallback(self):
         step = self._make_step("https://missing.example.com/a.mp4")
 
         def nxdomain(*_args, **_kwargs):
             raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
         with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=nxdomain):
-            with self.assertRaises(OSError) as ctx:
+            with self.assertRaises(sleeve_engine.DnsUnresolved) as ctx:
                 step._connect(urllib.parse.urlsplit("https://missing.example.com/a.mp4"))
+        self.assertIn("Unable to resolve host", str(ctx.exception))
         self.assertNotIsInstance(ctx.exception, sleeve_engine.SsrfBlocked)
-        self.assertFalse(step.ssrf_blocked)
-        self.assertFalse(step.snapshot()["ssrfBlocked"])
+        snap = step.snapshot()
+        # Kotlin keys off these: stop (no yt-dlp), but show a network error.
+        self.assertTrue(snap["dnsUnresolved"])
+        self.assertFalse(snap["ssrfBlocked"])
+
+    def test_empty_dns_answer_is_unresolved(self):
+        step = self._make_step("https://empty.example.com/a.mp4")
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", return_value=[]):
+            with self.assertRaises(sleeve_engine.DnsUnresolved):
+                step._connect(urllib.parse.urlsplit("https://empty.example.com/a.mp4"))
+        self.assertTrue(step.snapshot()["dnsUnresolved"])
+
+    def test_non_http_redirect_target_is_a_block_so_yt_dlp_is_not_retried(self):
+        step = self._make_step("https://public.example.com/dl")
+        for bad in ("file:///etc/passwd", "ftp://example.com/f.bin"):
+            with self.subTest(target=bad):
+                step.ssrf_blocked = False
+                with self.assertRaises(sleeve_engine.SsrfBlocked):
+                    step._validate_url(bad)
+                self.assertTrue(step.snapshot()["ssrfBlocked"])
 
     def test_pinned_connect_walks_every_validated_address_without_reresolving(self):
         step = self._make_step("http://cdn.example.com/a.mp4")

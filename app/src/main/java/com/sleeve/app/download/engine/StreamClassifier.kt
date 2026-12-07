@@ -27,6 +27,12 @@ internal data class StreamClassification(
     val acceptRanges: Boolean = false,
     val isLive: Boolean = false,
     val blockedBySsrf: Boolean = false,
+    /**
+     * Set when a hop's host could not be resolved. Terminal like
+     * [blockedBySsrf] (no yt-dlp fallback: it would re-resolve unpinned), but a
+     * retryable network error, not a security block.
+     */
+    val unresolvedHost: String? = null,
     val drmMessage: String? = null,
 )
 
@@ -187,8 +193,10 @@ internal object StreamClassifier {
      * every hop gets one [evaluateRemoteUrl] verdict, and the socket goes
      * through [SsrfFilteringDns], so a rebind between check and connect is
      * caught as a typed [SsrfBlockedException] and fails closed
-     * (`blockedBySsrf`). An unresolvable host is a network failure: it falls
-     * back to yt-dlp like any other probe IO error, never as an SSRF block.
+     * (`blockedBySsrf`). An unresolvable host (pre-check, a redirect hop, or a
+     * connect-time DNS miss) sets `unresolvedHost`: a retryable network error
+     * that stops here. It never falls back to yt-dlp, which would resolve the
+     * name again with no address pin, and it is never reported as SSRF.
      *
      * [isAllowedInitialUrl] / [isAllowedRedirectUrl] are test hooks (e.g. to
      * let a loopback MiniHttpServer through); a `false` from them is treated
@@ -205,7 +213,7 @@ internal object StreamClassifier {
     ): StreamClassification {
         when (verdictOf(url, isAllowedInitialUrl)) {
             RemoteUrlVerdict.UNSAFE -> return blocked(url)
-            RemoteUrlVerdict.UNRESOLVED -> return fallback(url)
+            RemoteUrlVerdict.UNRESOLVED -> return unresolved(url)
             RemoteUrlVerdict.SAFE -> Unit
         }
         val client =
@@ -241,7 +249,7 @@ internal object StreamClassifier {
                         // able to clear an UNSAFE answer.
                         when (verdictOf(resolved, isAllowedRedirectUrl)) {
                             RemoteUrlVerdict.UNSAFE -> return blocked(currentUrl)
-                            RemoteUrlVerdict.UNRESOLVED -> return fallback(currentUrl)
+                            RemoteUrlVerdict.UNRESOLVED -> return unresolved(resolved)
                             RemoteUrlVerdict.SAFE -> Unit
                         }
                         currentUrl = resolved
@@ -278,6 +286,9 @@ internal object StreamClassifier {
                 // Connect-time DNS filter saw a private answer (rebind).
                 // Matched by type through OkHttp's wrapping; fail closed.
                 if (isSsrfBlockedException(e)) return blocked(currentUrl)
+                // A DNS miss on the pinned client is a failed check, not a
+                // slow host: stop instead of letting yt-dlp resolve it again.
+                if (isDnsFailureException(e)) return unresolved(currentUrl)
                 // Slow hosts (e.g., archive.org) can exceed the 3s pre-flight
                 // probe budget; DNS misses and other IO errors fail open to yt-dlp.
                 return fallback(currentUrl)
@@ -295,6 +306,13 @@ internal object StreamClassifier {
 
     private fun blocked(url: String) =
         StreamClassification(kind = StreamKind.FALLBACK_YTDLP, finalUrl = url, blockedBySsrf = true)
+
+    private fun unresolved(url: String) =
+        StreamClassification(
+            kind = StreamKind.FALLBACK_YTDLP,
+            finalUrl = url,
+            unresolvedHost = hostOfUrl(url),
+        )
 
     private fun fallback(url: String) =
         StreamClassification(kind = StreamKind.FALLBACK_YTDLP, finalUrl = url)

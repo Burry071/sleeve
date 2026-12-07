@@ -249,8 +249,17 @@ internal class TaskWorker(
                 val classification =
                     StreamClassifier.classify(task.url, enforceSsrfDnsOnConnect = true)
                 if (!isThisAttempt(store.downloadStateOf(task))) return@launch
-                if (classification.blockedBySsrf) {
-                    val throwable = IllegalArgumentException("Blocked unsafe direct URL")
+                // Both stop here and never reach yt-dlp, which would resolve
+                // the host again with no address pin. A DNS miss is a
+                // retryable network error, not a security block.
+                val unresolved = classification.unresolvedHost
+                if (classification.blockedBySsrf || unresolved != null) {
+                    val throwable =
+                        if (unresolved != null) {
+                            UnknownHostException("Unable to resolve host \"$unresolved\"")
+                        } else {
+                            IllegalArgumentException("Blocked unsafe direct URL")
+                        }
                     val friendly = DownloadErrorMessages.asFriendly(throwable)
                     store.applyTransition(
                         task,

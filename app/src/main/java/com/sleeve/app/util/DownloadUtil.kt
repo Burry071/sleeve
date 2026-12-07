@@ -13,6 +13,7 @@ import com.sleeve.app.download.engine.DirectMedia
 import com.sleeve.app.download.engine.DownloadSettingsSnapshot
 import com.sleeve.app.download.engine.GhostFailoverException
 import com.sleeve.app.download.engine.GhostSsrfBlockedException
+import com.sleeve.app.download.engine.GhostUnresolvedHostException
 import com.sleeve.app.download.engine.GhostHttpTransferEngine
 import com.sleeve.app.download.engine.Nm3u8TransferEngine
 import com.sleeve.app.download.engine.TransferJob
@@ -401,8 +402,11 @@ object DownloadUtil {
             GhostHttpTransferEngine.transfer(job)?.let { ghostResult ->
                 if (ghostResult.isSuccess) return ghostResult
                 val cause = ghostResult.exceptionOrNull()
-                // An SSRF block is terminal: never retry it unpinned via yt-dlp.
-                if (cause is GhostSsrfBlockedException) return ghostResult
+                // SSRF blocks and DNS failures in the pin are terminal: never retry
+                // them through yt-dlp, whose own lookup is not pinned.
+                if (cause is GhostSsrfBlockedException || cause is GhostUnresolvedHostException) {
+                    return ghostResult
+                }
                 val failoverReason = (cause as? GhostFailoverException)?.failoverReason.orEmpty()
                 if (failoverReason.isNotEmpty()) {
                     fallbackJob = job.copy(failoverReason = failoverReason)

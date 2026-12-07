@@ -584,6 +584,12 @@ internal object GhostHttpTransferEngine : TransferEngine {
             // pin, so this must never fall through the ladder.
             return Result.failure(GhostSsrfBlockedException("Blocked unsafe direct URL ($reason)"))
         }
+        if (outcome?.dnsUnresolved == true) {
+            // Fail closed, retryable: yt-dlp would resolve the same host
+            // without the pin, so a lookup failure must not fall through.
+            // The checkpoint is kept above like any other transfer error.
+            return Result.failure(GhostUnresolvedHostException("Unable to resolve host ($reason)"))
+        }
         if (failover != null) {
             return Result.failure(GhostFailoverException(failover, "Ghost engine: $reason"))
         }
@@ -618,6 +624,13 @@ internal data class TaskArtifactTarget(val downloadDir: String, val fileName: St
  * must not retry it through yt-dlp, whose own DNS lookup is not pinned.
  */
 internal class GhostSsrfBlockedException(message: String) : IllegalArgumentException(message)
+
+/**
+ * Ghost could not resolve the host it pins its socket to. A plain network
+ * error (shown as "Unable to resolve host", retryable), but terminal for the
+ * ladder: yt-dlp does its own unpinned DNS, so it must not get a second try.
+ */
+internal class GhostUnresolvedHostException(message: String) : java.net.UnknownHostException(message)
 
 internal class GhostFailoverException(
     val failoverReason: String,

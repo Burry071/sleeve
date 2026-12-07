@@ -357,6 +357,19 @@ class SsrfBlocked(IOError):
         self.reason = reason
 
 
+class DnsUnresolved(IOError):
+    """Raised when the host a connect is pinned to cannot be resolved.
+
+    A retryable network error, but terminal for the ladder: yt-dlp would do its
+    own unpinned lookup, so Kotlin must not hand the URL to it. Reported as
+    `dnsUnresolved`, never as an SSRF block.
+    """
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def should_failover_to_fallback(error="", failover_reason=""):
     """Return True when a Ghost failure indicates host refusal or throttling
     that should automatically fall over to yt-dlp."""
@@ -416,6 +429,7 @@ class SegmentedHttpStep:
         self.error = ""
         self.failover_reason = ""
         self.ssrf_blocked = False
+        self.dns_unresolved = False
         self._downloaded = 0
         self.total = -1
         self._lock = threading.RLock()
@@ -559,6 +573,7 @@ class SegmentedHttpStep:
                 "segments": [dict(seg) for seg in self._segments],
                 "failoverReason": self.failover_reason,
                 "ssrfBlocked": self.ssrf_blocked,
+                "dnsUnresolved": self.dns_unresolved,
             }
 
     # -- checkpoint resume journal --------------------------------------------
@@ -792,7 +807,8 @@ class SegmentedHttpStep:
         try:
             infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         except socket.gaierror as exc:
-            raise IOError(f"dns failed for {host}: {exc}") from exc
+            self._mark_dns_unresolved()
+            raise DnsUnresolved(f"Unable to resolve host {host}: {exc}") from exc
         peers = []
         for _family, _type, _proto, _canon, sockaddr in infos:
             if not sockaddr:
@@ -807,8 +823,13 @@ class SegmentedHttpStep:
             if sockaddr not in peers:
                 peers.append(sockaddr)
         if not peers:
-            raise IOError(f"dns failed for {host}: no usable address")
+            self._mark_dns_unresolved()
+            raise DnsUnresolved(f"Unable to resolve host {host}: no usable address")
         return peers
+
+    def _mark_dns_unresolved(self):
+        with self._lock:
+            self.dns_unresolved = True
 
     def _mark_ssrf_blocked(self):
         with self._lock:
@@ -898,7 +919,10 @@ class SegmentedHttpStep:
 
     def _validate_url(self, url):
         if not _is_safe_http_url(url, allow_local=True):
-            raise IOError(f"blocked url: {url}")
+            # Non-http(s)/malformed target (e.g. a redirect to file://): refuse
+            # it as a block so yt-dlp is not handed the same URL.
+            self._mark_ssrf_blocked()
+            raise SsrfBlocked(f"ssrf blocked url: {url}")
         if self._initial_is_public and not _is_safe_http_url(url, allow_local=False):
             self._mark_ssrf_blocked()
             raise SsrfBlocked(f"ssrf blocked redirect to non-public host: {url}")

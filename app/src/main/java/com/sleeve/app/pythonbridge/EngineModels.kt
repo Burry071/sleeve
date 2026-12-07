@@ -89,6 +89,7 @@ internal fun parseEngineProgress(
         engineName = obj["engine"]?.jsonPrimitive?.contentOrNull ?: "",
         failoverReason = obj["failoverReason"]?.jsonPrimitive?.contentOrNull ?: "",
         ssrfBlocked = obj["ssrfBlocked"]?.jsonPrimitive?.booleanOrNull ?: false,
+        dnsUnresolved = obj["dnsUnresolved"]?.jsonPrimitive?.booleanOrNull ?: false,
     )
 }
 

@@ -212,6 +212,16 @@ class GhostPerTaskFlowTest {
         // Older payloads without the key stay unblocked.
         val legacy = json.parseToJsonElement("""{"state":"error","error":"boom"}""").jsonObject
         assertFalse(parseEngineProgress("t-legacy", legacy).ssrfBlocked)
+        assertFalse(parseEngineProgress("t-legacy", legacy).dnsUnresolved)
+        // A DNS miss in the pin is its own flag, not an SSRF block.
+        val dns =
+            json.parseToJsonElement(
+                    """{"state":"error","error":"Unable to resolve host x","dnsUnresolved":true}"""
+                )
+                .jsonObject
+        val parsedDns = parseEngineProgress("t-dns", dns)
+        assertTrue(parsedDns.dnsUnresolved)
+        assertFalse(parsedDns.ssrfBlocked)
     }
 
     @Test

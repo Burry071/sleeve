@@ -56,8 +56,29 @@ internal object DirectMedia {
         url: String,
         isAllowedInitialUrl: ((String) -> Boolean)? = null,
         enforceSsrfDnsOnConnect: Boolean = true,
-    ): Long {
-        verdictLength(url, isAllowedInitialUrl)?.let { return it }
+    ): Long =
+        when (val probe = probeContentLength(url, isAllowedInitialUrl, enforceSsrfDnsOnConnect)) {
+            is LengthProbe.Length -> probe.value
+            LengthProbe.Blocked -> BLOCKED_REDIRECT_LENGTH
+            is LengthProbe.Unresolved -> UNRESOLVED_HOST_LENGTH
+        }
+
+    /** Result of the bounded HEAD probe, keeping which host failed DNS. */
+    internal sealed interface LengthProbe {
+        data class Length(val value: Long) : LengthProbe
+
+        data object Blocked : LengthProbe
+
+        /** [host] is the hop that failed to resolve (may be a redirect target). */
+        data class Unresolved(val host: String) : LengthProbe
+    }
+
+    internal fun probeContentLength(
+        url: String,
+        isAllowedInitialUrl: ((String) -> Boolean)? = null,
+        enforceSsrfDnsOnConnect: Boolean = true,
+    ): LengthProbe {
+        verdictProbe(url, isAllowedInitialUrl)?.let { return it }
         val client =
             probeHttpClient(enforceSsrfDnsOnConnect)
                 .newBuilder()
@@ -78,32 +99,36 @@ internal object DirectMedia {
                     val code = response.code
                     if (code in 300..399) {
                         val location = response.header("Location")
-                        if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) return 0L
+                        if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) {
+                            return LengthProbe.Length(0L)
+                        }
                         val resolved =
-                            resolveHttpRedirect(currentUrl, location)
-                                ?: return BLOCKED_REDIRECT_LENGTH
+                            resolveHttpRedirect(currentUrl, location) ?: return LengthProbe.Blocked
                         // Redirect hops always use the production check.
-                        verdictLength(resolved, null)?.let { return it }
+                        verdictProbe(resolved, null)?.let { return it }
                         currentUrl = resolved
                         hops++
                         return@use
                     }
                     val len = response.header("Content-Length")?.toLongOrNull() ?: -1L
-                    return if (code in 200..299 && len > 0) len else 0L
+                    return LengthProbe.Length(if (code in 200..299 && len > 0) len else 0L)
                 }
                 continue
             } catch (e: Throwable) {
                 // Connect-time DNS filter rejected a rebind / private answer.
                 // Matched by exception type through OkHttp's wrapping.
-                if (isSsrfBlockedException(e)) return BLOCKED_REDIRECT_LENGTH
-                return 0L
+                if (isSsrfBlockedException(e)) return LengthProbe.Blocked
+                // A DNS miss is a failed check, not "unknown size": stop here
+                // so nothing downstream resolves the name again unpinned.
+                if (isDnsFailureException(e)) return LengthProbe.Unresolved(hostOfUrl(currentUrl))
+                return LengthProbe.Length(0L)
             }
         }
-        return 0L
+        return LengthProbe.Length(0L)
     }
 
-    /** Null when [url] passes; otherwise the sentinel length for its verdict. */
-    private fun verdictLength(url: String, override: ((String) -> Boolean)?): Long? {
+    /** Null when [url] passes; otherwise the probe result for its verdict. */
+    private fun verdictProbe(url: String, override: ((String) -> Boolean)?): LengthProbe? {
         val verdict =
             when {
                 override == null -> evaluateRemoteUrl(url)
@@ -112,8 +137,8 @@ internal object DirectMedia {
             }
         return when (verdict) {
             RemoteUrlVerdict.SAFE -> null
-            RemoteUrlVerdict.UNSAFE -> BLOCKED_REDIRECT_LENGTH
-            RemoteUrlVerdict.UNRESOLVED -> UNRESOLVED_HOST_LENGTH
+            RemoteUrlVerdict.UNSAFE -> LengthProbe.Blocked
+            RemoteUrlVerdict.UNRESOLVED -> LengthProbe.Unresolved(hostOfUrl(url))
         }
     }
 
@@ -159,21 +184,24 @@ internal object DirectMedia {
         fallbackExt: String? = null,
         enforceSsrfDnsOnConnect: Boolean = true,
     ): DirectInfoResult {
-        val resolvedLength =
+        val probe =
             if (contentLength != null) {
-                verdictLength(url, isAllowedInitialUrl) ?: contentLength
+                verdictProbe(url, isAllowedInitialUrl)
+                    ?: when (contentLength) {
+                        // Callers may pass a sentinel from an earlier probe.
+                        BLOCKED_REDIRECT_LENGTH -> LengthProbe.Blocked
+                        UNRESOLVED_HOST_LENGTH -> LengthProbe.Unresolved(hostOfUrl(url))
+                        else -> LengthProbe.Length(contentLength)
+                    }
             } else {
-                fetchContentLength(
-                    url = url,
-                    isAllowedInitialUrl = isAllowedInitialUrl,
-                    enforceSsrfDnsOnConnect = enforceSsrfDnsOnConnect,
-                )
+                probeContentLength(url, isAllowedInitialUrl, enforceSsrfDnsOnConnect)
             }
-        if (resolvedLength == BLOCKED_REDIRECT_LENGTH) return DirectInfoResult.Blocked
-        if (resolvedLength == UNRESOLVED_HOST_LENGTH) {
-            val host = runCatching { java.net.URL(url).host }.getOrNull().orEmpty()
-            return DirectInfoResult.Unresolved(host)
-        }
+        val resolvedLength =
+            when (probe) {
+                LengthProbe.Blocked -> return DirectInfoResult.Blocked
+                is LengthProbe.Unresolved -> return DirectInfoResult.Unresolved(probe.host)
+                is LengthProbe.Length -> probe.value
+            }
         return DirectInfoResult.Ready(directVideoInfo(url, title, resolvedLength, fallbackExt))
     }
 
@@ -236,7 +264,7 @@ internal object DirectMedia {
         classification: StreamClassification,
         title: String,
     ): VideoInfo? {
-        if (classification.blockedBySsrf) return null
+        if (classification.blockedBySsrf || classification.unresolvedHost != null) return null
         return when (classification.kind) {
             StreamKind.DRM_PROTECTED ->
                 throw DrmProtectedStreamException(

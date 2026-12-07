@@ -48,6 +48,8 @@ object GhostEngine {
         val failoverReason: String = "",
         /** Python refused a connect/redirect target as loopback/private/metadata. */
         val ssrfBlocked: Boolean = false,
+        /** Python could not resolve the host it pins the socket to. */
+        val dnsUnresolved: Boolean = false,
     )
 
     data class SelfTestResult(
