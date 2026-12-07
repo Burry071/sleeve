@@ -1,6 +1,5 @@
 package com.sleeve.app.util
 
-import android.util.Log
 import androidx.annotation.CheckResult
 import com.sleeve.app.App.Companion.context
 import com.sleeve.app.R
@@ -11,14 +10,11 @@ import com.sleeve.app.download.MatchResult
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.engine.DirectMedia
 import com.sleeve.app.download.engine.DownloadSettingsSnapshot
-import com.sleeve.app.download.engine.GhostFailoverException
-import com.sleeve.app.download.engine.GhostSsrfBlockedException
-import com.sleeve.app.download.engine.GhostUnresolvedHostException
 import com.sleeve.app.download.engine.GhostHttpTransferEngine
 import com.sleeve.app.download.engine.Nm3u8TransferEngine
 import com.sleeve.app.download.engine.TransferJob
+import com.sleeve.app.download.engine.TransferLadder
 import com.sleeve.app.download.engine.YtDlpExtractor
-import com.sleeve.app.download.engine.YtDlpTransferEngine
 import com.sleeve.app.download.engine.formatSorter
 import com.sleeve.app.download.engine.isSafeRemoteUrl as engineUrlIsSafe
 import com.sleeve.app.download.engine.uniqueFileName as engineUniqueFileName
@@ -386,43 +382,7 @@ object DownloadUtil {
                 onLocalDurationMs = onLocalDurationMs,
             )
 
-        try {
-            // HLS/DASH first: the bundled N_m3u8DL-RE handles segmented
-            // manifests; direct progressive files fall through to the engine.
-            Nm3u8TransferEngine.transfer(job)?.let { return it }
-
-            // Ghost engine handoff: when the embedded engine can transfer this
-            // download itself, it reports progress through the same callback and
-            // finishes through the same history insertion as the yt-dlp path.
-            // A failed handoff must not end the task: CDNs can reject the plain
-            // transfer (googlevideo answers 403 for range GETs) or throttle it
-            // while yt-dlp succeeds with its own headers, so fall through to
-            // that ladder with the failover reason attached.
-            var fallbackJob = job
-            GhostHttpTransferEngine.transfer(job)?.let { ghostResult ->
-                if (ghostResult.isSuccess) return ghostResult
-                val cause = ghostResult.exceptionOrNull()
-                // SSRF blocks and DNS failures in the pin are terminal: never retry
-                // them through yt-dlp, whose own lookup is not pinned.
-                if (cause is GhostSsrfBlockedException || cause is GhostUnresolvedHostException) {
-                    return ghostResult
-                }
-                val failoverReason = (cause as? GhostFailoverException)?.failoverReason.orEmpty()
-                if (failoverReason.isNotEmpty()) {
-                    fallbackJob = job.copy(failoverReason = failoverReason)
-                }
-                Log.w(
-                    TAG,
-                    "Ghost handoff failed, retrying via yt-dlp: ${cause?.message}",
-                )
-            }
-
-            // The stock ladder claims every job it is given.
-            return YtDlpTransferEngine.transfer(fallbackJob)
-                ?: Result.failure(IllegalStateException("download failed"))
-        } finally {
-            GhostEngine.clearProgress(taskId)
-        }
+        return TransferLadder.transfer(job)
     }
 
     /**
