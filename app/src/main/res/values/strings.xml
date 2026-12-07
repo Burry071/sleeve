@@ -639,7 +639,8 @@
     <string name="browser_refresh">Refresh</string>
     <string name="browser_stop">Stop loading</string>
     <string name="browser_empty_title">Browse &amp; grab public streams</string>
-    <string name="browser_empty_hint">Open a website above and start playback. Sleeve detects public, unencrypted video and audio streams automatically.</string>
+    <string name="browser_empty_hint">Open a website above. Supported video pages can be downloaded directly. Public, unencrypted streams show up during playback.</string>
+    <string name="browser_download_this_page">Download this page</string>
     <string name="browser_streams_found_one">1 stream found</string>
     <string name="browser_streams_found_many">%1$d streams found</string>
     <string name="browser_detected_streams">Detected streams</string>
@@ -648,6 +649,7 @@
     <string name="browser_added_to_downloads">Added to Active downloads</string>
     <string name="browser_view_downloads">View</string>
     <string name="browser_stream_blocked">Stream URL is not supported</string>
+    <string name="browser_badge_page">Page</string>
     <string name="browser_badge_stream">Stream</string>
     <string name="browser_badge_hls" translatable="false">HLS</string>
     <string name="browser_badge_dash" translatable="false">DASH</string>

@@ -88,10 +88,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.BROWSER_PLAYER_PROBE_JS
 import com.sleeve.app.download.engine.SniffAdBlocker
 import com.sleeve.app.download.engine.StreamCapture
 import com.sleeve.app.download.engine.StreamCaptureRanker
+import com.sleeve.app.download.engine.StreamMediaKind
+import com.sleeve.app.download.engine.capturesForBrowserRequest
+import com.sleeve.app.download.engine.capturesFromPlayerProbe
 import com.sleeve.app.download.engine.enqueueCapturedStream
+import com.sleeve.app.download.engine.extractorPageCapture
 import com.sleeve.app.download.engine.formatBrowserDisplayHost
 import com.sleeve.app.download.engine.isAllowedBrowserNavigationUrl
 import com.sleeve.app.download.engine.isAllowedBrowserSubresourceUrl
@@ -165,15 +170,18 @@ fun SniffBrowserPage(
 
     val rankedBuckets =
         remember(capturedStreams) { StreamCaptureRanker.rankAndPartition(capturedStreams) }
-    val totalStreams = rankedBuckets.primary.size + rankedBuckets.other.size
+    val visibleOffers = rankedBuckets.primary + rankedBuckets.other
+    val offerCount = visibleOffers.size
+    val pageDownloadOnly =
+        offerCount == 1 && visibleOffers[0].mediaKind == StreamMediaKind.PAGE
     val displayHost = remember(currentPageUrl) { formatBrowserDisplayHost(currentPageUrl) }
     var previousStreamCount by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(totalStreams, reducedMotion) {
-        if (!reducedMotion && previousStreamCount == 0 && totalStreams >= 1) {
+    LaunchedEffect(offerCount, reducedMotion) {
+        if (!reducedMotion && previousStreamCount == 0 && offerCount >= 1) {
             view.slightHapticFeedback()
         }
-        previousStreamCount = totalStreams
+        previousStreamCount = offerCount
     }
 
     LaunchedEffect(urlFieldFocused) {
@@ -201,7 +209,7 @@ fun SniffBrowserPage(
         currentPageUrl = target
         currentPageUrlRef.set(target)
         pageGeneration.incrementAndGet()
-        capturedStreams = emptyList()
+        capturedStreams = listOfNotNull(extractorPageCapture(target))
         capturedAuthHeaders.clear()
         webViewRef.value?.loadUrl(target)
     }
@@ -442,16 +450,54 @@ fun SniffBrowserPage(
                                         addressText = safeUrl
                                         if (previousUrl != safeUrl) {
                                             pageGeneration.incrementAndGet()
-                                            capturedStreams = emptyList()
                                             capturedAuthHeaders.clear()
+                                            capturedStreams =
+                                                listOfNotNull(extractorPageCapture(safeUrl))
+                                        } else {
+                                            extractorPageCapture(safeUrl)?.let { page ->
+                                                capturedStreams =
+                                                    mergeCapturedStream(capturedStreams, page)
+                                            }
                                         }
                                     }
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    if (webViewRef.value !== view) return
+                                    if (webViewRef.value !== view || view == null) return
                                     isLoading = false
-                                    canGoBack = view?.canGoBack() == true
+                                    canGoBack = view.canGoBack()
+                                    if (!isAllowedBrowserNavigationUrl(url)) return
+                                    val gen = pageGeneration.get()
+                                    val probe =
+                                        Runnable {
+                                            if (webViewRef.value !== view || pageGeneration.get() != gen) {
+                                                return@Runnable
+                                            }
+                                            runCatching {
+                                                view.evaluateJavascript(BROWSER_PLAYER_PROBE_JS) { payload ->
+                                                    if (
+                                                        webViewRef.value !== view ||
+                                                            pageGeneration.get() != gen
+                                                    ) {
+                                                        return@evaluateJavascript
+                                                    }
+                                                    val found =
+                                                        capturesFromPlayerProbe(
+                                                            payload = payload,
+                                                            pageUrl = currentPageUrlRef.get(),
+                                                            userAgent = webViewUaRef.get(),
+                                                        )
+                                                    if (found.isEmpty()) return@evaluateJavascript
+                                                    var next = capturedStreams
+                                                    for (capture in found) {
+                                                        next = mergeCapturedStream(next, capture)
+                                                    }
+                                                    capturedStreams = next
+                                                }
+                                            }
+                                        }
+                                    view.post(probe)
+                                    view.postDelayed(probe, PLAYER_PROBE_DELAY_MS)
                                 }
 
                                 override fun shouldInterceptRequest(
@@ -481,28 +527,34 @@ fun SniffBrowserPage(
                                     }
                                     val gen = pageGeneration.get()
                                     val reqHeaders = request.requestHeaders ?: emptyMap()
-                                    val capture =
-                                        StreamCaptureRanker.classifyInterceptedStream(
+                                    val pageUrl = currentPageUrlRef.get()
+                                    val captures =
+                                        capturesForBrowserRequest(
                                             url = reqUrl,
                                             requestHeaders = reqHeaders,
-                                            pageUrl = currentPageUrlRef.get(),
+                                            pageUrl = pageUrl,
                                             userAgent = webViewUaRef.get(),
                                         )
-                                    if (capture != null && pageGeneration.get() == gen) {
+                                    if (captures.isNotEmpty() && pageGeneration.get() == gen) {
                                         val authHeaders = extractAuthHeaders(reqHeaders)
                                         if (authHeaders.isNotEmpty()) {
-                                            val authKey =
-                                                StreamCaptureRanker.normalizeUrlKey(capture.url)
-                                            if (
-                                                capturedAuthHeaders.size >=
-                                                    MAX_AUTH_HEADER_ENTRIES &&
-                                                    !capturedAuthHeaders.containsKey(authKey)
-                                            ) {
-                                                capturedAuthHeaders.keys.firstOrNull()?.let {
-                                                    capturedAuthHeaders.remove(it)
+                                            for (capture in captures) {
+                                                if (capture.mediaKind == StreamMediaKind.PAGE) {
+                                                    continue
                                                 }
+                                                val authKey =
+                                                    StreamCaptureRanker.normalizeUrlKey(capture.url)
+                                                if (
+                                                    capturedAuthHeaders.size >=
+                                                        MAX_AUTH_HEADER_ENTRIES &&
+                                                        !capturedAuthHeaders.containsKey(authKey)
+                                                ) {
+                                                    capturedAuthHeaders.keys.firstOrNull()?.let {
+                                                        capturedAuthHeaders.remove(it)
+                                                    }
+                                                }
+                                                capturedAuthHeaders[authKey] = authHeaders
                                             }
-                                            capturedAuthHeaders[authKey] = authHeaders
                                         }
                                         view?.post {
                                             if (
@@ -511,8 +563,11 @@ fun SniffBrowserPage(
                                             ) {
                                                 return@post
                                             }
-                                            capturedStreams =
-                                                mergeCapturedStream(capturedStreams, capture)
+                                            var next = capturedStreams
+                                            for (capture in captures) {
+                                                next = mergeCapturedStream(next, capture)
+                                            }
+                                            capturedStreams = next
                                         }
                                     }
                                     return null
@@ -549,7 +604,7 @@ fun SniffBrowserPage(
             }
 
             AnimatedVisibility(
-                visible = totalStreams >= 1,
+                visible = offerCount >= 1,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
                 enter =
                     if (reducedMotion) {
@@ -594,10 +649,12 @@ fun SniffBrowserPage(
                         )
                         Text(
                             text =
-                                if (totalStreams == 1) {
+                                if (pageDownloadOnly) {
+                                    stringResource(R.string.browser_download_this_page)
+                                } else if (offerCount == 1) {
                                     stringResource(R.string.browser_streams_found_one)
                                 } else {
-                                    stringResource(R.string.browser_streams_found_many, totalStreams)
+                                    stringResource(R.string.browser_streams_found_many, offerCount)
                                 },
                             style =
                                 MaterialTheme.typography.labelLarge.copy(
@@ -765,6 +822,8 @@ private fun BrowserEmptyOverlay(
         }
     }
 }
+
+private const val PLAYER_PROBE_DELAY_MS = 1_600L
 
 private fun extractAuthHeaders(requestHeaders: Map<String, String>?): Map<String, String> {
     if (requestHeaders.isNullOrEmpty()) return emptyMap()

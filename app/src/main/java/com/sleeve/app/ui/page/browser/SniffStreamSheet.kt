@@ -227,6 +227,12 @@ private fun StreamKindBadge(kind: StreamMediaKind) {
 @Composable
 private fun streamKindStyle(kind: StreamMediaKind): Triple<String, Color, Color> =
     when (kind) {
+        StreamMediaKind.PAGE ->
+            Triple(
+                stringResource(R.string.browser_badge_page),
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         StreamMediaKind.HLS ->
             Triple(
                 stringResource(R.string.browser_badge_hls),
