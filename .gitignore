@@ -27,3 +27,5 @@ local.properties
 __pycache__/
 *.pyc
 gitleaks
+/scripts/bench/.cache/
+/scripts/bench/work/
