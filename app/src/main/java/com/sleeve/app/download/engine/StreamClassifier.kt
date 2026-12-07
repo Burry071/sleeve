@@ -153,7 +153,7 @@ internal object StreamClassifier {
         return true
     }
 
-    private fun isKnownExtractorHost(host: String): Boolean {
+    internal fun isKnownExtractorHost(host: String): Boolean {
         if (host == "audible.com" || host.startsWith("audible.") || ".audible." in host) {
             return true
         }

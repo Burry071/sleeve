@@ -8,6 +8,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 enum class StreamMediaKind {
+    /** Watch page (or embedded player page) downloaded through yt-dlp. */
+    PAGE,
     HLS,
     DASH,
     MP4,
@@ -432,6 +434,18 @@ fun enqueueCapturedStream(
         DownloadUtil.DownloadPreferences.createFromPreferences(),
 ): Task? {
     if (!isSafeRemoteUrl(capture.url)) return null
+    if (capture.mediaKind == StreamMediaKind.PAGE) {
+        // Same task shape as pasting the URL. Known extractor pages run yt-dlp.
+        // galleryDirect stays off so this is never saved as a raw file.
+        if (!isExtractorPageUrl(capture.url)) return null
+        val task =
+            Task(
+                url = capture.url,
+                preferences = basePreferences.copy(galleryDirect = false),
+            )
+        downloader.enqueue(task)
+        return task
+    }
     val prefs = buildCapturePreferences(capture, basePreferences)
     val task = Task(url = capture.url, preferences = prefs)
     if (sessionHeaders.isNotEmpty()) {
