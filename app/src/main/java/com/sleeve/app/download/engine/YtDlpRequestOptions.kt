@@ -52,6 +52,16 @@ internal fun YoutubeDLRequest.useDownloadArchive(): YoutubeDLRequest =
 internal fun YoutubeDLRequest.enableAria2c(): YoutubeDLRequest =
     this.addOption("--downloader", "libaria2c.so")
 
+/** aria2c only takes plain files, so `-N` still applies to HLS/DASH with aria2c on. */
+internal fun YoutubeDLRequest.applyTransferOptions(
+    aria2c: Boolean,
+    concurrentFragments: Int,
+): YoutubeDLRequest =
+    apply {
+        if (aria2c) enableAria2c()
+        if (concurrentFragments > 1) addOption("--concurrent-fragments", concurrentFragments)
+    }
+
 internal fun audioFormatSorter(preferences: DownloadUtil.DownloadPreferences): String =
     preferences.run {
         if (!useCustomAudioPreset) return@run ""

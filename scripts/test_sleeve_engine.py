@@ -514,6 +514,52 @@ class RedirectSafetyTest(unittest.TestCase):
             self.assertNotIn("referer", lowered)
             self.assertEqual("SleeveTest/1.0", req["headers"]["User-Agent"])
 
+    def test_retried_range_on_a_cross_origin_host_never_carries_credentials(self):
+        step = sleeve_engine.SegmentedHttpStep(
+            "https://origin.example.com/start",
+            os.path.join(tempfile.mkdtemp(), "file.bin"),
+            headers={
+                "Authorization": "Bearer secret",
+                "Cookie": "sid=abc",
+                "Proxy-Authorization": "Basic xyz",
+            },
+            user_agent="SleeveTest/1.0",
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(
+                os.path.dirname(step.output_path), ignore_errors=True
+            )
+        )
+        data_path = step.output_path + ".data"
+        with open(data_path, "wb") as fh:
+            fh.write(b"\0" * 10)
+        data_fd = os.open(data_path, os.O_RDWR)
+        self.addCleanup(os.close, data_fd)
+        step.total = 10
+        step._active_workers = 4
+        step._segment_bounds = [(0, 9)]
+        step._segments = [{"index": 0, "downloaded": 0, "total": 10, "active": False}]
+        recorded = []
+        responses = [
+            FakeHttpResp(status=429, headers={"Retry-After": "0"}),
+            FakeHttpResp(status=206, headers={"Content-Range": "bytes 0-9/10"}, body=b"0123456789"),
+        ]
+
+        def fake_https(host, port, **kwargs):
+            return RecordingConn(host, port, "https", responses, recorded)
+
+        with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
+            step._run_segment(0, "https://cdn.other.example/file.bin", 0, 9, data_fd)
+
+        self.assertEqual(2, len(recorded))
+        for req in recorded:
+            self.assertEqual("cdn.other.example", req["host"])
+            lowered = {k.lower() for k in req["headers"]}
+            self.assertFalse(lowered & {"authorization", "cookie", "proxy-authorization"})
+            self.assertEqual("SleeveTest/1.0", req["headers"]["User-Agent"])
+
     def test_https_to_http_downgrade_strips_sensitive_headers(self):
         step = self._make_step(
             "https://media.example.com/start",
@@ -832,9 +878,8 @@ class SegmentedRunSafetyTest(unittest.TestCase):
         step.total = 1024
         started = threading.Event()
 
-        def fake_fetch(url, start, end, part_path):
-            with open(part_path, "wb") as fh:
-                fh.write(b"partial")
+        def fake_fetch(url, start, end, data_fd, done=0):
+            os.pwrite(data_fd, b"partial", start)
             if start == 0:
                 started.set()
                 step._cancel.wait(2.0)
@@ -862,7 +907,11 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
 
     def test_fetch_range_rejects_http_200_and_closes_response(self):
         tmp, step = self._make_step()
-        part_path = os.path.join(tmp, "000.part")
+        data_path = os.path.join(tmp, "data.part")
+        with open(data_path, "wb") as fh:
+            fh.write(b"\0" * 16)
+        data_fd = os.open(data_path, os.O_RDWR)
+        self.addCleanup(os.close, data_fd)
         resp = FakeHttpResp(status=200, headers={"Content-Length": "100"}, body=b"A" * 100)
         recorded = []
         conns = []
@@ -874,13 +923,14 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
 
         with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
             with self.assertRaises(RuntimeError) as ctx:
-                step._fetch_range(step.url, 0, 15, part_path)
+                step._fetch_range(step.url, 0, 15, data_fd)
 
         self.assertIn("200", str(ctx.exception))
         self.assertTrue(resp.closed)
         self.assertTrue(conns[0].closed)
         self.assertEqual(0, len(step._conns))
-        self.assertFalse(os.path.exists(part_path))
+        with open(data_path, "rb") as fh:
+            self.assertEqual(b"\0" * 16, fh.read())
 
     def test_fetch_range_rejects_mismatched_content_range_start(self):
         cases = (
@@ -891,10 +941,14 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
         for existing, start, end, bad_cr in cases:
             with self.subTest(existing_len=len(existing), start=start, bad_cr=bad_cr):
                 tmp, step = self._make_step()
-                part_path = os.path.join(tmp, "seg.part")
-                if existing:
-                    with open(part_path, "wb") as fh:
+                data_path = os.path.join(tmp, "data.part")
+                with open(data_path, "wb") as fh:
+                    fh.write(b"\0" * 64)
+                    if existing:
+                        fh.seek(start)
                         fh.write(existing)
+                data_fd = os.open(data_path, os.O_RDWR)
+                self.addCleanup(os.close, data_fd)
                 resp = FakeHttpResp(
                     status=206,
                     headers={"Content-Range": bad_cr},
@@ -907,7 +961,7 @@ class SegmentedRangeIntegrityTest(unittest.TestCase):
 
                 with mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=fake_https):
                     with self.assertRaises(RuntimeError) as ctx:
-                        step._fetch_range(step.url, start, end, part_path)
+                        step._fetch_range(step.url, start, end, data_fd, len(existing))
 
                 self.assertIn("Content-Range", str(ctx.exception))
                 self.assertTrue(resp.closed)
@@ -1235,18 +1289,16 @@ class SegmentTelemetryAndFailoverTest(unittest.TestCase):
         release = threading.Event()
         observed = []
 
-        def fake_fetch(url, start, end, part_path):
+        def fake_fetch(url, start, end, data_fd, done=0):
             expected = end - start + 1
             half = expected // 2
-            with open(part_path, "wb") as fh:
-                fh.write(b"a" * half)
+            os.pwrite(data_fd, b"a" * half, start)
             step._add_bytes(half)
             if start == 0:
                 observed.append(step.snapshot())
                 seg0_mid.set()
                 release.wait(2.0)
-            with open(part_path, "ab") as fh:
-                fh.write(b"b" * (expected - half))
+            os.pwrite(data_fd, b"b" * (expected - half), start + half)
             step._add_bytes(expected - half)
 
         step._fetch_range = fake_fetch
@@ -1560,7 +1612,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
 
         with open(meta_path, "r", encoding="utf-8") as fh:
             journal = json.load(fh)
-        self.assertEqual(1, journal["version"])
+        self.assertEqual(2, journal["version"])
         self.assertEqual(etag, journal["etag"])
         self.assertEqual(len(payload), journal["contentLength"])
         part_dir = os.path.join(tmp, journal["partDir"])
@@ -1679,11 +1731,13 @@ class CheckpointResumeJournalTest(unittest.TestCase):
         with open(meta_path, "r", encoding="utf-8") as fh:
             journal = json.load(fh)
         part_dir = os.path.join(tmp, journal["partDir"])
-        part2 = os.path.join(part_dir, "002.part")
+        data_path = os.path.join(part_dir, "data.part")
         recorded_d = journal["segments"][2]["downloaded"]
         self.assertLess(recorded_d, 2048 - 100)
-        # Append unjournaled garbage bytes (within segment length) to simulate crash mid-write.
-        with open(part2, "ab") as fh:
+        # Unjournaled garbage right past segment 2's offset (within the segment)
+        # simulates a crash mid-write.
+        with open(data_path, "r+b") as fh:
+            fh.seek(journal["segments"][2]["start"] + recorded_d)
             fh.write(b"\xff" * 64)
 
         port2 = self._start_checkpoint_server(payload, etag=etag)
@@ -1706,6 +1760,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
             "missing_part_file",
             "oversized_part_file",
             "symlink_part_file",
+            "old_journal_version",
         )
         for case in cases:
             with self.subTest(case=case):
@@ -1755,16 +1810,19 @@ class CheckpointResumeJournalTest(unittest.TestCase):
                 elif case == "corrupted_truncated_json":
                     with open(meta_path, "w", encoding="utf-8") as fh:
                         fh.write('{"version": 1, "etag":')
+                elif case == "old_journal_version":
+                    # A checkpoint from the per-part layout (version 1).
+                    journal["version"] = 1
+                    with open(meta_path, "w", encoding="utf-8") as fh:
+                        json.dump(journal, fh)
                 elif case == "missing_part_file":
-                    # Find a segment with downloaded > 0 and delete its .part file.
-                    for seg in journal["segments"]:
-                        if seg["downloaded"] > 0:
-                            os.remove(os.path.join(old_part_dir, f"{seg['index']:03d}.part"))
-                            break
+                    # Progress is journaled, but the data file it lives in is gone.
+                    self.assertTrue(any(seg["downloaded"] > 0 for seg in journal["segments"]))
+                    os.remove(os.path.join(old_part_dir, "data.part"))
                 elif case == "oversized_part_file":
-                    part0 = os.path.join(old_part_dir, "000.part")
-                    with open(part0, "wb") as fh:
-                        fh.write(b"Z" * (len(payload1) // 4 + 100))
+                    part0 = os.path.join(old_part_dir, "data.part")
+                    with open(part0, "ab") as fh:
+                        fh.write(b"Z" * 100)
                 elif case == "symlink_part_file":
                     external_dir = tempfile.mkdtemp()
                     self.addCleanup(
@@ -1773,7 +1831,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
                     external_file = os.path.join(external_dir, "keep.txt")
                     with open(external_file, "wb") as fh:
                         fh.write(b"untouched-secret")
-                    part0 = os.path.join(old_part_dir, "000.part")
+                    part0 = os.path.join(old_part_dir, "data.part")
                     if os.path.exists(part0):
                         os.remove(part0)
                     try:
@@ -2379,6 +2437,507 @@ class SsrfPinnedConnectTest(unittest.TestCase):
             conn = step._connect(urllib.parse.urlsplit("http://127.0.0.1:8080/a.bin"))
         self.assertIsNotNone(conn)
         self.assertFalse(step.ssrf_blocked)
+
+
+class _ScriptedRangeServer:
+    """Local 206 server. `plan(start, end, nth)` picks what one GET gets:
+    None serves it, ("status", code, headers) answers with a bare status, and
+    ("reset",) drops the connection before any response."""
+
+    def __init__(self, test, payload, plan=None, etag='"scripted-v1"'):
+        import http.server
+
+        self.payload = payload
+        self.requests = []
+        lock = threading.Lock()
+        counts = {}
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("ETag", etag)
+                self.end_headers()
+
+            def do_GET(self):
+                spec = self.headers.get("Range", "bytes=0-")[6:]
+                s_str, _, e_str = spec.partition("-")
+                start = int(s_str)
+                end = int(e_str) if e_str else len(payload) - 1
+                with lock:
+                    nth = counts.get(start, 0)
+                    counts[start] = nth + 1
+                    outer.requests.append((start, end, time.monotonic()))
+                action = plan(start, end, nth) if plan is not None else None
+                if action is not None and action[0] == "reset":
+                    self.close_connection = True
+                    try:
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
+                if action is not None and action[0] == "status":
+                    self.send_response(action[1])
+                    for key, value in (action[2] if len(action) > 2 else {}).items():
+                        self.send_header(key, value)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                chunk = payload[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("ETag", etag)
+                self.end_headers()
+                try:
+                    self.wfile.write(chunk)
+                except OSError:
+                    pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        test.addCleanup(self.server.server_close)
+        test.addCleanup(self.server.shutdown)
+        self.url_base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def starts(self):
+        return [s for s, _, _ in self.requests]
+
+
+def _scripted_payload(size, seed=7):
+    return bytes(((i * seed) + (i // 509)) % 256 for i in range(size))
+
+
+class RangeRetryAndInPlaceWriteTest(unittest.TestCase):
+    """Per-range retries, throttle step-down and in-place writes."""
+
+    def _tmp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        return tmp
+
+    def test_one_429_retries_only_that_range_and_keeps_all_workers(self):
+        payload = _scripted_payload(64 * 1024)
+        span = len(payload) // 4
+
+        def plan(start, end, nth):
+            if start == 2 * span and nth == 0:
+                return ("status", 429, {"Retry-After": "0"})
+            return None
+
+        srv = _ScriptedRangeServer(self, payload, plan)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "one429.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/one429.bin",
+            out,
+            subworkers=4,
+            on_failover=reasons.append,
+            step_down_base_delay=0.01,
+            step_down_max_delay=0.02,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertEqual([], reasons)
+        self.assertEqual("Ghost 4x", step.snapshot()["engine"])
+        starts = srv.starts()
+        # Healthy ranges were never restarted; only the throttled one retried.
+        for i in (0, 1, 3):
+            self.assertEqual(1, starts.count(i * span), starts)
+        self.assertEqual(2, starts.count(2 * span), starts)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(["one429.bin"], os.listdir(tmp))
+
+    def test_retry_after_is_honored_before_the_range_is_retried(self):
+        payload = _scripted_payload(16 * 1024)
+
+        def plan(start, end, nth):
+            if start == 0 and nth == 0:
+                return ("status", 503, {"Retry-After": "1"})
+            return None
+
+        srv = _ScriptedRangeServer(self, payload, plan)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "ra.bin")
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/ra.bin",
+            out,
+            subworkers=2,
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        first, retry = [t for s, _, t in srv.requests if s == 0]
+        self.assertGreaterEqual(retry - first, 0.9)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+
+    def test_reset_and_handshake_timeout_are_retried_per_range(self):
+        payload = _scripted_payload(32 * 1024)
+        span = len(payload) // 4
+
+        def plan(start, end, nth):
+            if start == span and nth == 0:
+                return ("reset",)
+            return None
+
+        srv = _ScriptedRangeServer(self, payload, plan)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "flaky.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/flaky.bin",
+            out,
+            subworkers=4,
+            on_failover=reasons.append,
+            step_down_base_delay=0.01,
+            step_down_max_delay=0.02,
+        )
+        real_request_range = step._request_range
+        timed_out = []
+
+        def handshake_timeout_once(url, start, end):
+            if start == 3 * span and not timed_out:
+                timed_out.append(start)
+                raise OSError("connect failed for 127.0.0.1") from socket.timeout(
+                    "_ssl.c:989: The handshake operation timed out"
+                )
+            return real_request_range(url, start, end)
+
+        step._request_range = handshake_timeout_once
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertEqual([], reasons)
+        self.assertEqual([3 * span], timed_out)
+        self.assertEqual(2, srv.starts().count(span))
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+
+    def test_a_range_that_keeps_failing_gives_up_and_keeps_the_others(self):
+        payload = _scripted_payload(32 * 1024)
+        span = len(payload) // 4
+
+        def plan(start, end, nth):
+            return ("reset",) if start == span else None
+
+        srv = _ScriptedRangeServer(self, payload, plan)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "dead.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/dead.bin",
+            out,
+            subworkers=4,
+            on_failover=reasons.append,
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual([], reasons)
+        self.assertEqual("", step.failover_reason)
+        self.assertEqual(sleeve_engine._RANGE_RETRIES + 1, srv.starts().count(span))
+        with open(out + ".sleeve.meta.json", "r", encoding="utf-8") as fh:
+            journal = json.load(fh)
+        self.assertEqual(0, journal["segments"][1]["downloaded"])
+        # Ranges that finished are journaled as finished; a resume skips them.
+        for i in (0, 3):
+            seg = journal["segments"][i]
+            self.assertEqual(seg["end"] - seg["start"] + 1, seg["downloaded"])
+
+    def test_repeated_429_steps_down_one_level_without_failing_over(self):
+        payload = _scripted_payload(64 * 1024)
+        span = len(payload) // 8
+        seen_levels = []
+        step_holder = []
+
+        def plan(start, end, nth):
+            with step_holder[0]._lock:
+                seen_levels.append(step_holder[0]._active_workers)
+            if start in (span, 5 * span) and nth == 0:
+                return ("status", 429)
+            return None
+
+        srv = _ScriptedRangeServer(self, payload, plan)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "twice.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/twice.bin",
+            out,
+            subworkers=8,
+            on_failover=reasons.append,
+            step_down_base_delay=0.01,
+            step_down_max_delay=0.02,
+        )
+        step_holder.append(step)
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertEqual([], reasons)
+        self.assertEqual(4, step._active_workers)
+        self.assertNotIn(2, seen_levels)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+
+    def test_a_range_throttled_further_apart_than_the_window_still_fails_over(self):
+        # Retry-After is capped at 30 s, the same as the window, so on one
+        # worker two 429s never landed in one window and the range retried forever.
+        payload = _scripted_payload(16 * 1024)
+
+        def plan(start, end, nth):
+            return ("status", 429) if start == 0 else None
+
+        srv = _ScriptedRangeServer(self, payload, plan)
+        out = os.path.join(self._tmp(), "slow429.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/slow429.bin",
+            out,
+            subworkers=2,
+            on_failover=reasons.append,
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        runner = threading.Thread(target=step.run, daemon=True)
+        with mock.patch.object(sleeve_engine, "_THROTTLE_WINDOW_SECONDS", 0.0):
+            runner.start()
+            runner.join(10.0)
+        if runner.is_alive():
+            step.cancel()
+            runner.join(5.0)
+            self.fail("a range that stays throttled never failed over")
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual(["HTTP 429"], reasons)
+        self.assertEqual(4, srv.starts().count(0))
+
+    def test_not_enough_free_space_fails_before_any_download(self):
+        payload = _scripted_payload(64 * 1024)
+        srv = _ScriptedRangeServer(self, payload)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "full.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/full.bin", out, subworkers=4, on_failover=reasons.append
+        )
+        tiny = os.statvfs_result((4096, 4096, 100, 1, 1, 0, 0, 0, 0, 255))
+        with mock.patch.object(sleeve_engine.os, "statvfs", return_value=tiny):
+            step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertIn("not enough free space", step.error)
+        self.assertEqual([], reasons)
+        # No range was requested.
+        self.assertEqual([], srv.starts())
+        self.assertEqual([], os.listdir(tmp))
+
+    def test_logs_name_the_host_never_the_url_or_its_token(self):
+        import contextlib
+        import io
+
+        payload = _scripted_payload(32 * 1024)
+        srv = _ScriptedRangeServer(self, payload)
+        out = os.path.join(self._tmp(), "log.bin")
+        step = sleeve_engine.SegmentedHttpStep(
+            f"{srv.url_base}/log.bin?token=SECRETTOKEN&sig=abc", out, subworkers=4
+        )
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertIn("step started: 127.0.0.1", printed.getvalue())
+        self.assertNotIn("SECRETTOKEN", printed.getvalue())
+
+    def test_ranges_land_in_place_and_publish_with_one_rename(self):
+        payload = _scripted_payload(256 * 1024)
+        srv = _ScriptedRangeServer(self, payload)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "inplace.bin")
+        step = sleeve_engine.SegmentedHttpStep(f"{srv.url_base}/inplace.bin", out, subworkers=4)
+        events = []
+        read_sizes = []
+        real_replace = os.replace
+        real_sync = sleeve_engine._sync_data
+        real_request_range = step._request_range
+
+        def recording_replace(src, dst):
+            events.append(("replace", os.path.basename(str(src)), os.path.basename(str(dst))))
+            return real_replace(src, dst)
+
+        def recording_sync(fd):
+            events.append(("sync",))
+            return real_sync(fd)
+
+        def recording_request_range(url, start, end):
+            conn, target, final, resp = real_request_range(url, start, end)
+            real_read1 = resp.read1
+
+            def read1(n=-1):
+                read_sizes.append(n)
+                return real_read1(n)
+
+            resp.read1 = read1
+            return conn, target, final, resp
+
+        step._request_range = recording_request_range
+        with mock.patch.object(sleeve_engine.os, "replace", side_effect=recording_replace), mock.patch.object(
+            sleeve_engine, "_sync_data", side_effect=recording_sync
+        ):
+            step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        # The output is the data file renamed, never a stitched copy.
+        publishes = [e for e in events if e[0] == "replace" and e[2] == "inplace.bin"]
+        self.assertEqual([("replace", "data.part", "inplace.bin")], publishes)
+        # Every journal or output replace follows a data sync.
+        for i, event in enumerate(events):
+            if event[0] == "replace" and event[2] in ("inplace.bin", "inplace.bin.sleeve.meta.json"):
+                self.assertEqual(("sync",), events[i - 1], events)
+        self.assertGreaterEqual(min(read_sizes), 1)
+        self.assertGreaterEqual(max(read_sizes), 64 * 1024)
+        self.assertGreaterEqual(sleeve_engine._CHUNK, 256 * 1024)
+        self.assertEqual(["inplace.bin"], os.listdir(tmp))
+
+    def test_a_throttled_size_probe_is_retried_before_failing_over(self):
+        import http.server
+
+        payload = _scripted_payload(16 * 1024)
+        probes = []
+
+        class NoRangesHeadHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                # No Accept-Ranges and no length: the engine must ask with bytes=0-0.
+                self.send_response(200)
+                self.end_headers()
+
+            def do_GET(self):
+                spec = self.headers.get("Range", "bytes=0-")[6:]
+                s_str, _, e_str = spec.partition("-")
+                start, end = int(s_str), int(e_str) if e_str else len(payload) - 1
+                if (start, end) == (0, 0):
+                    probes.append(time.monotonic())
+                    if len(probes) == 1:
+                        self.send_response(429)
+                        self.send_header("Retry-After", "0")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                chunk = payload[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.end_headers()
+                self.wfile.write(chunk)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NoRangesHeadHandler)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "probe.bin")
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/probe.bin",
+            out,
+            subworkers=4,
+            on_failover=reasons.append,
+            step_down_base_delay=0.01,
+            step_down_max_delay=0.02,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        self.assertEqual([], reasons)
+        self.assertEqual(2, len(probes))
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+
+    def test_a_size_probe_that_stays_throttled_still_fails_over(self):
+        import http.server
+
+        class Always429Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(429)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Always429Handler)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        tmp = self._tmp()
+        reasons = []
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/p.bin",
+            os.path.join(tmp, "p.bin"),
+            subworkers=4,
+            on_failover=reasons.append,
+            step_down_base_delay=0.01,
+            step_down_max_delay=0.02,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual(["HTTP 429"], reasons)
+        self.assertEqual([], os.listdir(tmp))
+
+    def test_retry_after_parsing(self):
+        self.assertIsNone(sleeve_engine._retry_after_seconds(None))
+        self.assertIsNone(sleeve_engine._retry_after_seconds(""))
+        self.assertIsNone(sleeve_engine._retry_after_seconds("soon"))
+        self.assertEqual(3.0, sleeve_engine._retry_after_seconds("3"))
+        self.assertEqual(
+            sleeve_engine._MAX_RETRY_AFTER_SECONDS, sleeve_engine._retry_after_seconds("86400")
+        )
+        # Date form: ignored, the normal backoff applies.
+        self.assertIsNone(sleeve_engine._retry_after_seconds("Wed, 21 Oct 2015 07:28:00 GMT"))
+        self.assertIsNone(sleeve_engine._retry_after_seconds("Fri, 31 Dec 2099 23:59:59 GMT"))
+
+    def test_only_transient_network_errors_are_retried(self):
+        transient = sleeve_engine._is_transient_network_error
+        self.assertTrue(transient(socket.timeout("timed out")))
+        self.assertTrue(transient(TimeoutError()))
+        self.assertTrue(transient(ConnectionResetError()))
+        self.assertTrue(transient(ConnectionRefusedError()))
+        self.assertTrue(transient(sleeve_engine.http.client.RemoteDisconnected("closed")))
+        self.assertTrue(transient(sleeve_engine.ssl.SSLError("handshake failure")))
+        wrapped = OSError("connect failed for host")
+        wrapped.__cause__ = socket.timeout("handshake timed out")
+        self.assertTrue(transient(wrapped))
+        self.assertFalse(transient(sleeve_engine.ssl.SSLCertVerificationError("bad cert")))
+        self.assertFalse(transient(sleeve_engine.SsrfBlocked("blocked")))
+        self.assertFalse(transient(sleeve_engine.DnsUnresolved("no dns")))
+        self.assertFalse(transient(sleeve_engine.FailoverTrigger("HTTP 403")))
+        self.assertFalse(transient(IOError("segment truncated: 1/2")))
+        self.assertFalse(transient(OSError("connect failed for host")))
 
 
 if __name__ == "__main__":

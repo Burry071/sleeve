@@ -30,6 +30,7 @@ import kotlinx.serialization.json.jsonPrimitive
 object RedditResolver {
 
     private const val TAG = "RedditResolver"
+    private const val MAX_REDIRECTS = 3
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -145,27 +146,48 @@ object RedditResolver {
                 .joinToString("; ") { "${it.name}=${it.value}" }
         }.getOrDefault("")
 
+    /**
+     * The next hop of a redirect, only while it stays on an https reddit host.
+     * HttpURLConnection would resend the Cookie header to any host.
+     */
+    internal fun redditRedirectTarget(from: String, location: String?): String? {
+        val next = runCatching { URL(URL(from), location ?: return null) }.getOrNull() ?: return null
+        val host = next.host.lowercase()
+        val onReddit =
+            listOf("reddit.com", "redd.it").any { host == it || host.endsWith(".$it") }
+        return next.toString().takeIf { next.protocol == "https" && onReddit }
+    }
+
     /** One anonymous GET; null unless the answer is a JSON listing array. */
     private fun fetch(endpoint: String, cookies: String): String? {
-        val conn = URL(endpoint).openConnection() as HttpURLConnection
-        return try {
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 12_000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", BROWSER_UA)
-            conn.setRequestProperty("Accept", "application/json,text/json;q=0.9,*/*;q=0.8")
-            conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
-            if (conn.responseCode != 200) return null
-            val body = conn.inputStream.use { it.readBytes().decodeToString() }.trim()
-            if (!body.startsWith("[")) return null
-            body
-        } catch (e: Exception) {
-            Log.d(TAG, "fetch failed: $endpoint ${e.message}")
-            null
-        } finally {
-            conn.disconnect()
+        var url = endpoint
+        repeat(MAX_REDIRECTS + 1) {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 12_000
+                conn.instanceFollowRedirects = false
+                conn.setRequestProperty("User-Agent", BROWSER_UA)
+                conn.setRequestProperty("Accept", "application/json,text/json;q=0.9,*/*;q=0.8")
+                conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                if (cookies.isNotEmpty()) conn.setRequestProperty("Cookie", cookies)
+                when (conn.responseCode) {
+                    200 -> {
+                        val body = conn.inputStream.use { it.readBytes().decodeToString() }.trim()
+                        return body.takeIf { it.startsWith("[") }
+                    }
+                    301, 302, 303, 307, 308 ->
+                        url = redditRedirectTarget(url, conn.getHeaderField("Location")) ?: return null
+                    else -> return null
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "fetch failed: $endpoint ${e.message}")
+                return null
+            } finally {
+                conn.disconnect()
+            }
         }
+        return null
     }
 
     /**
