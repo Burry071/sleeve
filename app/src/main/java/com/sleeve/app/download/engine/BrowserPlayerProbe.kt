@@ -58,6 +58,80 @@ internal val BROWSER_PLAYER_PROBE_JS: String =
     })()
     """.trimIndent()
 
+/** Briefly set as document.title by [BROWSER_PAGE_WATCH_JS]; never shown or saved. */
+internal const val PLAYBACK_SIGNAL_TITLE = "\u2063sleeve:play"
+internal const val MEDIA_SIGNAL_TITLE = "\u2063sleeve:media"
+
+internal enum class PageSignal { PLAYBACK, NEW_MEDIA }
+
+internal fun pageSignalOf(title: String?): PageSignal? =
+    when (title) {
+        PLAYBACK_SIGNAL_TITLE -> PageSignal.PLAYBACK
+        MEDIA_SIGNAL_TITLE -> PageSignal.NEW_MEDIA
+        else -> null
+    }
+
+/**
+ * Installs once per document. Tells the app when the user starts playback or
+ * the page adds a player, without a JS bridge: the title flips to a marker
+ * that onReceivedTitle reads, then goes back. Debounced and capped at 8
+ * signals, so an ad carousel cannot keep it busy.
+ */
+internal val BROWSER_PAGE_WATCH_JS: String =
+    """
+    (function(){
+      if (window.__sleeveWatch) return;
+      window.__sleeveWatch = true;
+      var PLAY = '\u2063sleeve:play', MEDIA = '\u2063sleeve:media';
+      var sent = 0, busy = false, pending = {};
+      function flip(marker) {
+        if (busy) { setTimeout(function(){ flip(marker); }, 80); return; }
+        busy = true;
+        var real = document.title;
+        document.title = marker;
+        setTimeout(function(){
+          if (document.title === marker) document.title = real;
+          busy = false;
+        }, 50);
+      }
+      function signal(marker) {
+        if (sent >= 8 || pending[marker]) return;
+        pending[marker] = true;
+        setTimeout(function(){
+          pending[marker] = false;
+          if (sent >= 8) return;
+          sent++;
+          flip(marker);
+        }, 500);
+      }
+      document.addEventListener('play', function(){ signal(PLAY); }, true);
+      document.addEventListener('playing', function(){ signal(PLAY); }, true);
+      var MEDIA_TAGS = {IFRAME: 1, VIDEO: 1, AUDIO: 1, SOURCE: 1};
+      function isMedia(n) { return !!(n && n.tagName && MEDIA_TAGS[n.tagName.toUpperCase()]); }
+      function hasMedia(nodes) {
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          if (isMedia(n)) return true;
+          if (n.querySelector && n.querySelector('iframe,video,audio,source')) return true;
+        }
+        return false;
+      }
+      try {
+        new MutationObserver(function(list){
+          for (var i = 0; i < list.length; i++) {
+            var m = list[i];
+            if (m.type === 'attributes' ? isMedia(m.target) : hasMedia(m.addedNodes)) {
+              signal(MEDIA);
+              return;
+            }
+          }
+        }).observe(document.documentElement || document, {
+          childList: true, subtree: true, attributes: true, attributeFilter: ['src']
+        });
+      } catch (e) {}
+    })()
+    """.trimIndent()
+
 private const val MAX_PROBE_PAYLOAD_CHARS = 100_000
 private const val MAX_PROBE_HITS = 40
 

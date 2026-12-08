@@ -14,6 +14,7 @@ import com.sleeve.app.download.Task.DownloadState.Completed
 import com.sleeve.app.download.Task.DownloadState.FetchingInfo
 import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.Running
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.VideoInfo
 import kotlinx.coroutines.FlowPreview
@@ -61,12 +62,27 @@ internal fun capTaskBackup(
     return (active + completed).associate { it.key to it.value }
 }
 
+/**
+ * A sniffed stream's Referer is the page the user watched. An unfinished task
+ * keeps it so a resume after the app is killed still passes the CDN's hotlink
+ * check; a finished one drops it. copy() keeps the old id, so the backup
+ * writes that id instead of recomputing it from the changed preferences.
+ */
+internal fun dropFinishedReferers(state: Map<Task, Task.State>): Map<Task, Task.State> =
+    state.mapKeys { (task, taskState) ->
+        if (taskState.downloadState is Completed && task.preferences.referer.isNotEmpty()) {
+            task.copy(preferences = task.preferences.copy(referer = ""))
+        } else {
+            task
+        }
+    }
+
 @OptIn(FlowPreview::class)
 internal fun Flow<Map<Task, Task.State>>.coalesceForBackup(
     debounceMs: Long = BACKUP_DEBOUNCE_MS,
     maxCompleted: Int = MAX_BACKUP_COMPLETED,
 ): Flow<Map<Task, Task.State>> =
-    map { state -> capTaskBackup(state, maxCompleted) }
+    map { state -> dropFinishedReferers(capTaskBackup(state, maxCompleted)) }
         .distinctUntilChangedBy { map ->
             map.mapValues { (_, taskState) -> taskState.backupComparisonKey() }
         }
@@ -158,7 +174,7 @@ internal class TaskStore(
             if (!accept(from)) return false
             if (!TaskTransitions.isLegal(from, next)) {
                 runCatching {
-                    Log.w(TAG, "${task.id} illegal transition ${from.label} -> ${next.label}")
+                    Log.w(TAG, "${taskIdForLog(task.id)} illegal transition ${from.label} -> ${next.label}")
                 }
                 return false
             }

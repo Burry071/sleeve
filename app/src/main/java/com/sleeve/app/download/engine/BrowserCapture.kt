@@ -175,6 +175,17 @@ internal fun shouldShowNoVideoHint(
 }
 
 /**
+ * Players often ask for protected media only to check support, so that counts
+ * as DRM once playback started. A manifest that names a DRM key system counts
+ * right away.
+ */
+internal fun pageDrmSignal(
+    protectedMediaRequested: Boolean,
+    playbackStarted: Boolean,
+    buckets: RankedStreamBuckets,
+): Boolean = (protectedMediaRequested && playbackStarted) || buckets.other.any { it.drm }
+
+/**
  * Players often ask for DRM only to check support and then play a clear
  * stream. Once a real stream was found, the DRM note would be wrong.
  */

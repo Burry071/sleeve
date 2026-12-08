@@ -21,6 +21,7 @@ import com.sleeve.app.download.engine.YtDlpExtractor
 import com.sleeve.app.download.engine.YtDlpTransferEngine
 import com.sleeve.app.download.engine.formatSorter
 import com.sleeve.app.download.engine.isSafeRemoteUrl as engineUrlIsSafe
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.download.engine.uniqueFileName as engineUniqueFileName
 import com.sleeve.app.download.model.DownloadPreferencesFactory
 import com.sleeve.app.ghostengine.GhostEngine
@@ -413,7 +414,7 @@ object DownloadUtil {
                 }
                 Log.w(
                     TAG,
-                    "Ghost handoff failed, retrying via yt-dlp: ${cause?.message}",
+                    "Ghost handoff failed, retrying via yt-dlp: ${redactUrls(cause?.message)}",
                 )
             }
 

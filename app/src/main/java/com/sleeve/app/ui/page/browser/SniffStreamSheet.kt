@@ -215,19 +215,26 @@ private fun StreamCaptureRow(
             .joinToString(" · ")
     val bestText = stringResource(R.string.browser_best)
     val bestColor = MaterialTheme.colorScheme.primary
+    val drmText = stringResource(R.string.browser_drm_protected)
+    val drmColor = MaterialTheme.colorScheme.error
     val metadata =
         buildAnnotatedString {
-            if (best) {
-                withStyle(SpanStyle(color = bestColor, fontWeight = FontWeight.SemiBold)) {
-                    append(bestText)
+            val tag = if (capture.drm) drmText else if (best) bestText else null
+            if (tag != null) {
+                withStyle(
+                    SpanStyle(color = if (capture.drm) drmColor else bestColor, fontWeight = FontWeight.SemiBold),
+                ) {
+                    append(tag)
                 }
                 if (details.isNotEmpty()) append(" · ")
             }
             append(details)
         }
 
+    // A DRM row says why it is listed and offers nothing to tap.
     Surface(
         onClick = onClick,
+        enabled = !capture.drm,
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.fillMaxWidth(),
@@ -262,11 +269,13 @@ private fun StreamCaptureRow(
                 }
             }
 
-            Icon(
-                imageVector = Icons.Rounded.Download,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
+            if (!capture.drm) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }

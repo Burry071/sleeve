@@ -3,6 +3,7 @@ package com.sleeve.app.util
 import android.content.Context
 import android.util.Log
 import com.sleeve.app.download.CompletedNote
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
 import java.io.File
 import java.security.MessageDigest
@@ -504,7 +505,7 @@ private fun exportNow(context: Context, plan: M4bPlan, isActive: () -> Boolean):
         keptScratch = true
         return M4bExportResult.Verified(target)
     } catch (e: Exception) {
-        Log.w(TAG, "m4b: export failed: ${e.message}")
+        Log.w(TAG, "m4b: export failed: ${redactUrls(e.message)}")
         return M4bExportResult.Failed
     } finally {
         sidecar?.delete()

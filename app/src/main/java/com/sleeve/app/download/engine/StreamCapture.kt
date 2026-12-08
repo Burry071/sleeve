@@ -30,6 +30,10 @@ data class StreamCapture(
     val embedded: Boolean = false,
     /** The page's document.title, used for the row and the file name. */
     val pageTitle: String = "",
+    /** The manifest names a DRM key system. Listed so the user knows why, never downloaded. */
+    val drm: Boolean = false,
+    /** Normalized keys of the variant playlists this master lists; those rows fold into it. */
+    val variantKeys: Set<String> = emptySet(),
 ) {
     /** Clean lowercase host stripped of `www.`, using `java.net.URI`, never throwing. */
     fun hostDisplay(): String =
@@ -472,6 +476,20 @@ internal fun buildCapturePreferences(
 }
 
 /**
+ * Referer and User-Agent the in-app browser used for a captured stream. Hotlink
+ * checks answer 403 without them. Empty for links that were not captured.
+ */
+internal fun captureRequestHeaders(
+    preferences: DownloadUtil.DownloadPreferences,
+): Map<String, String> {
+    if (preferences.referer.isBlank()) return emptyMap()
+    return buildMap {
+        put("Referer", preferences.referer)
+        if (preferences.userAgentString.isNotBlank()) put("User-Agent", preferences.userAgentString)
+    }
+}
+
+/**
  * Enqueues a captured stream onto [downloader], keeping any sensitive session
  * headers strictly in-memory in [SessionHeaderVault] and never writing them
  * into [Task] or [DownloadUtil.DownloadPreferences].
@@ -483,7 +501,7 @@ fun enqueueCapturedStream(
     basePreferences: DownloadUtil.DownloadPreferences =
         DownloadUtil.DownloadPreferences.createFromPreferences(),
 ): Task? {
-    if (!isSafeRemoteUrl(capture.url)) return null
+    if (!isSafeRemoteUrl(capture.url) || capture.drm) return null
     if (capture.mediaKind == StreamMediaKind.PAGE) {
         // Same task shape as pasting the URL. Known extractor pages run yt-dlp.
         // galleryDirect stays off so this is never saved as a raw file.

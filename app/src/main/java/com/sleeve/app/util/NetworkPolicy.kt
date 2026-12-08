@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.util.Log
 import com.sleeve.app.download.Task
+import com.sleeve.app.download.engine.redactUrls
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,7 +113,7 @@ object NetworkPolicy {
             .onFailure {
                 // No callback on this device/build: the active-network read
                 // still answers, so only live switching is lost.
-                Log.w(TAG, "network callback unavailable: ${it.message}")
+                Log.w(TAG, "network callback unavailable: ${redactUrls(it.message)}")
             }
     }
 

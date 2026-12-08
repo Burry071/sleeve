@@ -622,7 +622,7 @@ internal fun embedMetadataWithFfmpeg(
             tmpOut.delete()
         }
     }.onFailure {
-        Log.w(TRANSFER_TAG, "ffmpeg: embed failed: ${it.message}")
+        Log.w(TRANSFER_TAG, "ffmpeg: embed failed: ${redactUrls(it.message)}")
         tmpOut.delete()
     }
 }
@@ -652,3 +652,24 @@ internal fun replaceFileSafely(source: File, target: File): Boolean {
 /** Host only, for logs: a media URL's path and query can carry signed tokens. */
 internal fun hostForLog(url: String): String =
     runCatching { URI(url.trim()).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "?"
+
+private val URL_IN_TEXT_REGEX = Regex("""\b(?:https?|wss?)://[^\s"'<>\[\]]+""", RegexOption.IGNORE_CASE)
+
+/**
+ * Exception messages and yt-dlp output quote the URL they failed on. Logs keep
+ * the host and drop the path and query.
+ */
+internal fun redactUrls(text: String?): String =
+    text.orEmpty().replace(URL_IN_TEXT_REGEX) { match ->
+        // Sentence punctuation and a closing bracket around the URL stay in the text.
+        var url = match.value
+        while (url.isNotEmpty() && (url.last() in ".,:;!?" || (url.last() == ')' && '(' !in url))) {
+            url = url.dropLast(1)
+        }
+        val scheme = url.substringBefore("://")
+        val host = url.substringAfter("://").takeWhile { it !in "/?#" }.substringAfterLast('@')
+        "$scheme://$host/…" + match.value.substring(url.length)
+    }
+
+/** A task id starts with its URL, so logs get a short stable tag instead. */
+internal fun taskIdForLog(taskId: String): String = "task-" + taskId.hashCode().toUInt().toString(16)

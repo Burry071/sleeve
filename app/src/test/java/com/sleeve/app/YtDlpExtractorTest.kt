@@ -299,6 +299,55 @@ class YtDlpExtractorTest {
         )
     }
 
+    @Test
+    fun `buildVideoInfoRequest passes a captured stream's Referer, UA and same-origin cookie`() {
+        val captured =
+            DownloadPreferencesFactory.EMPTY.copy(
+                cookies = false,
+                referer = "https://movies.example/watch/9",
+                userAgentString = "PageUA/1",
+            )
+        val command =
+            YtDlpExtractor.buildVideoInfoRequest(
+                    url = "https://cdn.example.com/hls/stream",
+                    clients = null,
+                    playlistIndex = null,
+                    preferences = captured,
+                    customUserAgentEnabled = false,
+                    sessionCookie = "sid=1",
+                )
+                .buildCommand()
+        assertTrue(command.containsPair("--add-headers", "Referer:https://movies.example/watch/9"))
+        assertTrue(command.containsPair("--add-headers", "Cookie:sid=1"))
+        assertTrue(command.containsPair("--user-agent", "PageUA/1"))
+        assertEquals(1, command.count { it == "--user-agent" })
+
+        val withCookieFile =
+            YtDlpExtractor.buildVideoInfoRequest(
+                    url = "https://cdn.example.com/hls/stream",
+                    clients = null,
+                    playlistIndex = null,
+                    preferences = captured.copy(cookies = true),
+                    customUserAgentEnabled = false,
+                    applyCookies = { addOption("--cookies", "/tmp/c.txt") },
+                )
+                .buildCommand()
+        assertTrue(withCookieFile.containsPair("--add-headers", "Referer:https://movies.example/watch/9"))
+        assertFalse(withCookieFile.contains("--user-agent"))
+
+        val plain =
+            YtDlpExtractor.buildVideoInfoRequest(
+                    url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    clients = null,
+                    playlistIndex = null,
+                    preferences = DownloadPreferencesFactory.EMPTY.copy(cookies = false, userAgentString = "UA"),
+                    customUserAgentEnabled = false,
+                )
+                .buildCommand()
+        assertFalse(plain.contains("--add-headers"))
+        assertFalse(plain.contains("--user-agent"))
+    }
+
     private fun List<String>.containsPair(option: String, value: String): Boolean =
         withIndex().any { (index, item) -> item == option && getOrNull(index + 1) == value }
 }

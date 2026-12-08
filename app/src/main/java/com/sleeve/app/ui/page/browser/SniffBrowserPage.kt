@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -89,12 +90,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.BROWSER_PAGE_WATCH_JS
 import com.sleeve.app.download.engine.BROWSER_PLAYER_PROBE_JS
 import com.sleeve.app.download.engine.BrowserPageChange
+import com.sleeve.app.download.engine.ManifestProbeBudget
+import com.sleeve.app.download.engine.PageSignal
 import com.sleeve.app.download.engine.SniffAdBlocker
 import com.sleeve.app.download.engine.StreamCapture
 import com.sleeve.app.download.engine.StreamCaptureRanker
 import com.sleeve.app.download.engine.StreamMediaKind
+import com.sleeve.app.download.engine.applyManifestFacts
 import com.sleeve.app.download.engine.capturesForBrowserRequest
 import com.sleeve.app.download.engine.capturesFromPlayerProbe
 import com.sleeve.app.download.engine.classifyBrowserPageChange
@@ -103,8 +108,13 @@ import com.sleeve.app.download.engine.formatBrowserDisplayHost
 import com.sleeve.app.download.engine.freshPageTitle
 import com.sleeve.app.download.engine.isAllowedBrowserNavigationUrl
 import com.sleeve.app.download.engine.isAllowedBrowserSubresourceUrl
+import com.sleeve.app.download.engine.manifestProbeCap
+import com.sleeve.app.download.engine.needsManifestProbe
 import com.sleeve.app.download.engine.normalizeUserAddressInput
+import com.sleeve.app.download.engine.pageDrmSignal
+import com.sleeve.app.download.engine.pageSignalOf
 import com.sleeve.app.download.engine.probeFoundPlayer
+import com.sleeve.app.download.engine.probeManifest
 import com.sleeve.app.download.engine.resolvePageOffer
 import com.sleeve.app.download.engine.shouldShowNoVideoHint
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
@@ -116,6 +126,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
@@ -175,6 +187,11 @@ fun SniffBrowserPage(
     var previousPageTitle by remember { mutableStateOf("") }
     var pageHasPlayer by remember { mutableStateOf(false) }
     var drmDetected by remember { mutableStateOf(false) }
+    var pagePlaybackStarted by remember { mutableStateOf(false) }
+    val lastSignalProbeMs = remember { AtomicLong(0L) }
+    val manifestBudget =
+        remember { ManifestProbeBudget(manifestProbeCapFor(context)) }
+    val manifestProbeLock = remember { Mutex() }
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val webViewUaRef = remember { AtomicReference("") }
@@ -187,6 +204,7 @@ fun SniffBrowserPage(
             if (pageTitle.isBlank()) ranked
             else ranked.copy(primary = ranked.primary.map { it.copy(pageTitle = pageTitle) })
         }
+    val pageDrm = pageDrmSignal(drmDetected, pagePlaybackStarted, rankedBuckets)
     val offerCount =
         rankedBuckets.primary.size + rankedBuckets.embedded.size + rankedBuckets.other.size
     val pageDownloadOnly =
@@ -228,6 +246,7 @@ fun SniffBrowserPage(
         pageTitle = ""
         pageHasPlayer = false
         drmDetected = false
+        pagePlaybackStarted = false
         pageGeneration.incrementAndGet()
         resolveOffer(url)
     }
@@ -271,6 +290,28 @@ fun SniffBrowserPage(
         webViewRef.value?.loadUrl(target)
     }
 
+    // One capped read per manifest, one at a time, so the row shows the real
+    // kind, the best height and DRM, and a master's variants fold into it.
+    fun probeManifests(captures: List<StreamCapture>, gen: Long) {
+        for (capture in captures) {
+            if (!needsManifestProbe(capture)) continue
+            val key = StreamCaptureRanker.normalizeUrlKey(capture.url)
+            if (capturedStreams.any { key in it.variantKeys }) continue
+            if (!manifestBudget.tryStart(gen, capture.url)) continue
+            scope.launch {
+                val facts =
+                    manifestProbeLock.withLock {
+                        if (pageGeneration.get() != gen) null
+                        else withContext(Dispatchers.IO) { probeManifest(capture) }
+                    } ?: return@launch
+                if (pageGeneration.get() != gen) return@launch
+                val current =
+                    capturedStreams.firstOrNull { StreamCaptureRanker.normalizeUrlKey(it.url) == key }
+                capturedStreams = putProbedStream(capturedStreams, applyManifestFacts(current ?: capture, facts))
+            }
+        }
+    }
+
     // Embedded players are found by reading the DOM. onPageFinished runs this,
     // and so does a pushState navigation, which never reaches onPageFinished.
     fun schedulePlayerProbe(view: WebView) {
@@ -281,6 +322,7 @@ fun SniffBrowserPage(
                     return@Runnable
                 }
                 runCatching {
+                    view.evaluateJavascript(BROWSER_PAGE_WATCH_JS, null)
                     view.evaluateJavascript(BROWSER_PLAYER_PROBE_JS) { payload ->
                         if (webViewRef.value !== view || pageGeneration.get() != gen) {
                             return@evaluateJavascript
@@ -305,12 +347,22 @@ fun SniffBrowserPage(
                                 next = mergeCapturedStream(next, capture)
                             }
                             capturedStreams = next
+                            probeManifests(found, gen)
                         }
                     }
                 }
             }
         view.post(probe)
         view.postDelayed(probe, PLAYER_PROBE_DELAY_MS)
+    }
+
+    // Play pressed or a player added after load: look again, at most every 2 s.
+    fun onPageSignal(view: WebView, signal: PageSignal) {
+        if (signal == PageSignal.PLAYBACK) pagePlaybackStarted = true
+        val now = SystemClock.uptimeMillis()
+        if (now - lastSignalProbeMs.get() < PAGE_SIGNAL_PROBE_GAP_MS) return
+        lastSignalProbeMs.set(now)
+        schedulePlayerProbe(view)
     }
 
     BackHandler(enabled = canGoBack) { webViewRef.value?.goBack() }
@@ -602,10 +654,23 @@ fun SniffBrowserPage(
                                             pageUrl = pageUrl,
                                             userAgent = webViewUaRef.get(),
                                         )
-                                    if (captures.isNotEmpty() && pageGeneration.get() == gen) {
+                                    // Listed only once the probe confirms it is a manifest.
+                                    val candidate =
+                                        if (captures.isEmpty() && !request.isForMainFrame) {
+                                            StreamCaptureRanker.manifestCandidate(
+                                                url = reqUrl,
+                                                requestHeaders = reqHeaders,
+                                                pageUrl = pageUrl,
+                                                userAgent = webViewUaRef.get(),
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    val found = captures + listOfNotNull(candidate)
+                                    if (found.isNotEmpty() && pageGeneration.get() == gen) {
                                         val authHeaders = extractAuthHeaders(reqHeaders)
                                         if (authHeaders.isNotEmpty()) {
-                                            for (capture in captures) {
+                                            for (capture in found) {
                                                 if (capture.mediaKind == StreamMediaKind.PAGE) {
                                                     continue
                                                 }
@@ -635,6 +700,7 @@ fun SniffBrowserPage(
                                                 next = mergeCapturedStream(next, capture)
                                             }
                                             capturedStreams = next
+                                            probeManifests(found, gen)
                                         }
                                     }
                                     return null
@@ -650,7 +716,11 @@ fun SniffBrowserPage(
                                 }
 
                                 override fun onReceivedTitle(view: WebView?, title: String?) {
-                                    if (webViewRef.value !== view) return
+                                    if (webViewRef.value !== view || view == null) return
+                                    pageSignalOf(title)?.let { signal ->
+                                        onPageSignal(view, signal)
+                                        return
+                                    }
                                     pageTitle =
                                         freshPageTitle(title, currentPageUrlRef.get(), previousPageTitle)
                                 }
@@ -760,7 +830,7 @@ fun SniffBrowserPage(
                         offerCount = offerCount,
                         isLoading = isLoading,
                         hasPlayer = pageHasPlayer,
-                        drmDetected = drmDetected,
+                        drmDetected = pageDrm,
                     ),
                 modifier =
                     Modifier.align(Alignment.BottomCenter)
@@ -777,7 +847,7 @@ fun SniffBrowserPage(
                     Text(
                         text =
                             stringResource(
-                                if (drmDetected) R.string.card_error_drm_unsupported
+                                if (pageDrm) R.string.card_error_drm_unsupported
                                 else R.string.browser_no_video_yet
                             ),
                         style = MaterialTheme.typography.labelLarge,
@@ -792,7 +862,7 @@ fun SniffBrowserPage(
     if (showStreamSheet) {
         SniffStreamSheet(
             buckets = rankedBuckets,
-            drmDetected = drmDetected,
+            drmDetected = pageDrm,
             onGrabStream = { capture ->
                 view.slightHapticFeedback()
                 showStreamSheet = false
@@ -951,6 +1021,21 @@ private fun BrowserEmptyOverlay(
 }
 
 private const val PLAYER_PROBE_DELAY_MS = 1_600L
+private const val PAGE_SIGNAL_PROBE_GAP_MS = 2_000L
+
+private fun manifestProbeCapFor(context: Context): Int {
+    val am =
+        context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return manifestProbeCap(0L, false)
+    val memInfo = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    return manifestProbeCap(memInfo.totalMem, am.isLowRamDevice)
+}
+
+private fun putProbedStream(existing: List<StreamCapture>, probed: StreamCapture): List<StreamCapture> {
+    val key = StreamCaptureRanker.normalizeUrlKey(probed.url)
+    val index = existing.indexOfFirst { StreamCaptureRanker.normalizeUrlKey(it.url) == key }
+    return if (index >= 0) existing.toMutableList().apply { set(index, probed) } else mergeCapturedStream(existing, probed)
+}
 
 private fun extractAuthHeaders(requestHeaders: Map<String, String>?): Map<String, String> {
     if (requestHeaders.isNullOrEmpty()) return emptyMap()
@@ -976,9 +1061,13 @@ private fun mergeCapturedStream(
         existing.indexOfFirst { StreamCaptureRanker.normalizeUrlKey(it.url) == incomingKey }
     if (existingIndex >= 0) {
         val current = existing[existingIndex]
+        if (incoming.estimatedSizeBytes <= current.estimatedSizeBytes) return existing
+        // Keep what the manifest probe learned about this URL.
         val updated =
-            if (incoming.estimatedSizeBytes > current.estimatedSizeBytes) incoming else current
-        if (updated === current) return existing
+            incoming.copy(
+                drm = current.drm || incoming.drm,
+                variantKeys = current.variantKeys + incoming.variantKeys,
+            )
         return existing.toMutableList().apply { set(existingIndex, updated) }
     }
     val next =

@@ -101,7 +101,7 @@ object FileUtil {
                     ?: throw IOException("no activity can open $path")
             }
             .onFailure {
-                Log.w(TAG, "open failed for $path: ${it.message}")
+                Log.w(TAG, "open failed: ${it.javaClass.simpleName}")
                 onFailureCallback(it)
             }
     }
@@ -137,7 +137,7 @@ object FileUtil {
                 return it
             }
             .onFailure {
-                Log.d(TAG, "not under a provider root, staging for sharing: ${file.absolutePath}")
+                Log.d(TAG, "not under a provider root, staging for sharing")
             }
 
         return withContext(Dispatchers.IO) {
@@ -146,7 +146,7 @@ object FileUtil {
                     FileProvider.getUriForFile(context, context.getFileProvider(), staged)
                 }
                 .onFailure {
-                    Log.e(TAG, "share staging failed for ${file.absolutePath}: ${it.message}")
+                    Log.e(TAG, "share staging failed: ${it.javaClass.simpleName}")
                 }
                 .getOrNull()
         }
@@ -208,7 +208,7 @@ object FileUtil {
         source.copyTo(target, overwrite = true)
         // Housekeeping never blocks the share that is already in flight.
         runCatching { purgeStagedShareFiles() }
-            .onFailure { Log.w(TAG, "staged share purge failed: ${it.message}") }
+            .onFailure { Log.w(TAG, "staged share purge failed: ${it.javaClass.simpleName}") }
         return target
     }
 
@@ -592,7 +592,7 @@ object FileUtil {
                 mkdirs()
                 resolve(fileName).apply { this@apply.createNewFile() }
             }
-            .onFailure { it.printStackTrace() }
+            .onFailure { Log.w(TAG, "could not create a file: ${it.javaClass.simpleName}") }
 
     fun writeContentToFile(content: String, file: File): File = file.apply { writeText(content) }
 

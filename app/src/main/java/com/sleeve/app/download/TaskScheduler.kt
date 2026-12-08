@@ -22,8 +22,12 @@ internal const val MAX_CONCURRENCY = 3
 private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 private const val METERED_LOG_THROTTLE_MS = 30_000L
 
+/** 4 GB or less, or a device Android itself flags as low-RAM. */
+internal fun isLowRamProfile(totalRamBytes: Long, isLowRamDevice: Boolean): Boolean =
+    isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)
+
 internal fun maxConcurrencyForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
-    if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+    if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
         2
     } else {
         MAX_CONCURRENCY

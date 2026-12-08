@@ -7,6 +7,8 @@ import com.sleeve.app.download.MatchOps
 import com.sleeve.app.download.MatchResult
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskAuditLog
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.PreferenceUtil.getInt
 import kotlinx.serialization.encodeToString
@@ -136,13 +138,13 @@ internal object MetadataMatch {
     /** Logs every ranker score so the pick is auditable on the device later. */
     private fun logMatch(taskKey: String, track: GhostEngine.SpotifyTrack, ranked: List<MatchCandidate>, flagged: Boolean) {
         val header = "match: \"${track.title}\" by \"${track.artist}\" — ${ranked.size} candidate(s)"
-        Log.i(TAG, "$taskKey $header")
+        Log.i(TAG, "${taskIdForLog(taskKey)} $header")
         TaskAuditLog.append(taskKey, header)
         ranked.forEachIndexed { i, c ->
             val why = c.reasons.joinToString(", ")
             val line =
                 "match: #${i + 1} ${c.percent}% \"${c.title}\"" + if (why.isBlank()) "" else " ($why)"
-            Log.i(TAG, "$taskKey $line")
+            Log.i(TAG, "${taskIdForLog(taskKey)} $line")
             TaskAuditLog.append(taskKey, line)
         }
         val verdict =
@@ -153,7 +155,7 @@ internal object MetadataMatch {
             } else {
                 "match: confident — top ${ranked.first().percent}%"
             }
-        Log.i(TAG, "$taskKey $verdict")
+        Log.i(TAG, "${taskIdForLog(taskKey)} $verdict")
         TaskAuditLog.append(taskKey, verdict)
     }
 
@@ -173,7 +175,7 @@ internal object MetadataMatch {
         if (gate == null) {
             val reason =
                 attempt.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "unknown error"
-            Log.w(TAG, "$taskKey audible gate unavailable: $reason")
+            Log.w(TAG, "${taskIdForLog(taskKey)} audible gate unavailable: ${redactUrls(reason)}")
             TaskAuditLog.append(taskKey, "gate: unavailable — $reason; using rank #1")
             return null
         }
@@ -184,7 +186,7 @@ internal object MetadataMatch {
                 } else {
                     " (best ${(gate.bestRatio * 100).roundToInt()}% of book)"
                 }
-        Log.i(TAG, "$taskKey $line")
+        Log.i(TAG, "${taskIdForLog(taskKey)} $line")
         TaskAuditLog.append(taskKey, line)
         return gate
     }
@@ -312,7 +314,7 @@ internal object MetadataMatch {
                 val reason =
                     "no confident match for \"${track.title}\" by \"${track.artist}\"" +
                         (rankError?.message?.let { ": $it" } ?: "")
-                Log.i(TAG, "$taskKey gate: no_source — $reason")
+                Log.i(TAG, "${taskIdForLog(taskKey)} gate: no_source — ${redactUrls(reason)}")
                 TaskAuditLog.append(taskKey, "gate: no_source — $reason")
                 return@runCatching noSourceResolution(metadata, reason)
             }

@@ -1,6 +1,7 @@
 package com.sleeve.app.pythonbridge
 
 import android.util.Log
+import com.sleeve.app.download.engine.redactUrls
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -42,7 +43,7 @@ object GalleryBridge {
                     "gallery-dl warmup failed: ${obj["error"]?.jsonPrimitive?.contentOrNull}",
                 )
             }
-        }.onFailure { Log.w(TAG, "gallery-dl warmup unavailable: ${it.message}") }
+        }.onFailure { Log.w(TAG, "gallery-dl warmup unavailable: ${redactUrls(it.message)}") }
     }
 
     /** Resolve a page into direct media items (image sites, albums, sniffed pages). */

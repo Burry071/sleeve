@@ -22,7 +22,10 @@ import com.sleeve.app.download.engine.DrmProtectedStreamException
 import com.sleeve.app.download.engine.PreferredEngine
 import com.sleeve.app.download.engine.SessionHeaderVault
 import com.sleeve.app.download.engine.StreamClassifier
+import com.sleeve.app.download.engine.captureRequestHeaders
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.download.engine.routeForClassification
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.AudioVerify
 import com.sleeve.app.util.DownloadErrorMessages
 import com.sleeve.app.util.DownloadUtil
@@ -247,7 +250,11 @@ internal class TaskWorker(
                     state is FetchingInfo && state.job === runJob
                 }
                 val classification =
-                    StreamClassifier.classify(task.url, enforceSsrfDnsOnConnect = true)
+                    StreamClassifier.classify(
+                        task.url,
+                        enforceSsrfDnsOnConnect = true,
+                        requestHeaders = captureRequestHeaders(task.preferences),
+                    )
                 if (!isThisAttempt(store.downloadStateOf(task))) return@launch
                 // Both stop here and never reach yt-dlp, which would resolve
                 // the host again with no address pin. A DNS miss is a
@@ -552,7 +559,7 @@ internal class TaskWorker(
                         if (!retryable) throw throwable
                         Log.w(
                             TAG,
-                            "aria2c failed, retrying with the built-in downloader: ${throwable.message?.take(120)}",
+                            "aria2c failed, retrying with the built-in downloader: ${redactUrls(throwable.message?.take(120))}",
                         )
                         DownloadUtil.downloadVideo(
                                 videoInfo = store.stateOf(task).videoInfo,
@@ -909,7 +916,7 @@ internal class TaskWorker(
         val verdict = if (result.ok) "ok" else "mismatch"
         val measured = "${result.actualMs / 1000L}s of ${result.expectedMs / 1000L}s"
         val line = "verify: $verdict: ${result.reason.ifBlank { "within tolerance" }} ($measured)"
-        Log.i(TAG, "${task.id} $line")
+        Log.i(TAG, "${taskIdForLog(task.id)} ${redactUrls(line)}")
         TaskAuditLog.append(task.id, line)
         val currentMatch = store.stateOf(task).match
         store.setMatch(

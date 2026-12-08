@@ -63,6 +63,17 @@ object StreamCaptureRanker {
             RegexOption.IGNORE_CASE,
         )
 
+    private val TRAILER_TOKEN_REGEX =
+        Regex("""(?:^|[/_.-])(trailers?|previews?|teasers?)(?:$|[/_.-])""", RegexOption.IGNORE_CASE)
+
+    private val MANIFEST_TOKEN_REGEX =
+        Regex(
+            """(?:^|[/?&_=.-])(hls|dash|m3u8|mpd|manifest|playlist|master)(?:$|[/?&_=.-])""",
+            RegexOption.IGNORE_CASE,
+        )
+
+    private val PAGE_EXTENSIONS = setOf("html", "htm", "xml", "txt")
+
     private val MASTER_PLAYLIST_REGEX =
         Regex(
             """(?:^|[/?&_=-])(master|index|playlist|manifest)(?:$|[/?&_=.-])""",
@@ -147,6 +158,42 @@ object StreamCaptureRanker {
         )
     }
 
+    /**
+     * An extensionless request whose path or query names a manifest, such as
+     * `/api/hls/stream?id=9`. Nothing in the URL proves it is media, so the
+     * page probes it (capped) before it is ever listed.
+     */
+    fun manifestCandidate(
+        url: String,
+        requestHeaders: Map<String, String> = emptyMap(),
+        pageUrl: String = "",
+        userAgent: String = "",
+        detectedAtMs: Long = System.currentTimeMillis(),
+    ): StreamCapture? {
+        val trimmedUrl = url.trim()
+        if (!isSafeRemoteUrl(trimmedUrl) || isYouTubeFragmentCdn(trimmedUrl)) return null
+        val leaf = extractPath(trimmedUrl).trimEnd('/').substringAfterLast('/').lowercase()
+        val ext = if ('.' in leaf) leaf.substringAfterLast('.') else ""
+        if (
+            ext in IGNORED_EXTENSIONS || ext in MP4_VIDEO_EXTENSIONS ||
+                ext in AUDIO_EXTENSIONS || ext in PAGE_EXTENSIONS || ext == "m3u8" || ext == "mpd"
+        ) {
+            return null
+        }
+        if (!MANIFEST_TOKEN_REGEX.containsMatchIn(extractPathAndQuery(trimmedUrl))) return null
+        return StreamCapture(
+            url = trimmedUrl,
+            mediaKind = StreamMediaKind.OTHER,
+            referer =
+                sanitizeLine(
+                    findHeaderIgnoreCase(requestHeaders, "Referer").ifBlank { pageUrl },
+                ),
+            origin = SessionHeaderVault.normalizeOrigin(trimmedUrl).orEmpty(),
+            userAgent = sanitizeLine(findHeaderIgnoreCase(requestHeaders, "User-Agent").ifBlank { userAgent }),
+            detectedAtMs = detectedAtMs,
+        )
+    }
+
     fun rankAndPartition(captures: List<StreamCapture>): RankedStreamBuckets {
         if (captures.isEmpty()) {
             return RankedStreamBuckets(primary = emptyList(), other = emptyList())
@@ -164,14 +211,21 @@ object StreamCaptureRanker {
                 }
         }
 
+        val variantKeys = deduped.values.flatMapTo(HashSet()) { it.variantKeys }
+        val drmKeys = deduped.filterValues { it.drm }.keys
         val primary = mutableListOf<StreamCapture>()
         val other = mutableListOf<StreamCapture>()
         val embedded = mutableListOf<StreamCapture>()
-        for (capture in deduped.values) {
+        for ((key, found) in deduped) {
+            // A master whose variant turned out to be DRM is DRM too.
+            val capture =
+                if (!found.drm && found.variantKeys.any { it in drmKeys }) found.copy(drm = true) else found
             when {
+                // A variant of a probed master: the master row already covers it.
+                key in variantKeys && capture.variantKeys.isEmpty() -> Unit
                 capture.embedded && capture.mediaKind == StreamMediaKind.PAGE ->
                     embedded.add(capture)
-                isSecondaryCapture(capture) -> other.add(capture)
+                capture.drm || isSecondaryCapture(capture) -> other.add(capture)
                 else -> primary.add(capture)
             }
         }
@@ -198,6 +252,7 @@ object StreamCaptureRanker {
         if (SniffAdBlocker.isBlockedAdOrTrackerUrl(capture.url)) return true
         val pathAndQuery = extractPathAndQuery(capture.url)
         if (AD_OR_PREROLL_TOKEN_REGEX.containsMatchIn(pathAndQuery)) return true
+        if (TRAILER_TOKEN_REGEX.containsMatchIn(extractPath(capture.url))) return true
         if (
             capture.mediaKind == StreamMediaKind.MP4 &&
                 capture.estimatedSizeBytes in 1L until TINY_VIDEO_THRESHOLD_BYTES
@@ -345,6 +400,8 @@ object StreamCaptureRanker {
             // Seen once as the page itself, it is not just an embed.
             embedded = existing.embedded && incoming.embedded,
             pageTitle = existing.pageTitle.ifBlank { incoming.pageTitle },
+            drm = existing.drm || incoming.drm,
+            variantKeys = existing.variantKeys + incoming.variantKeys,
         )
     }
 

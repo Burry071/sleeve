@@ -2,6 +2,7 @@ package com.sleeve.app.ui.page.settings.general
 
 import android.Manifest
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,6 +75,7 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ui.common.booleanState
 import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.ConfirmButton
@@ -239,7 +241,7 @@ fun GeneralDownloadPreferences(
                                                         (outcome.version?.let { " ($it)" } ?: "")
                                                 )
                                             is UpdateOutcome.Failed -> {
-                                                outcome.cause.printStackTrace()
+                                                Log.w("GeneralDownload", "yt-dlp update failed: ${redactUrls(outcome.cause.message)}")
                                                 ToastUtil.makeToastSuspend(
                                                     context.getString(R.string.yt_dlp_update_fail)
                                                 )

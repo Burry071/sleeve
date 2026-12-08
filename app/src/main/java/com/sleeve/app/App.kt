@@ -29,6 +29,8 @@ import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.DownloaderV2Impl
 import com.sleeve.app.download.engine.GhostHttpTransferEngine
 import com.sleeve.app.download.engine.Nm3u8TransferEngine
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.isLowRamProfile
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.sleeve.app.ui.page.settings.directory.Directory
 import com.sleeve.app.ui.page.settings.network.CookiesViewModel
@@ -79,10 +81,9 @@ import org.koin.dsl.module
 
 private const val TAG = "App"
 private const val IMAGE_DISK_CACHE_MAX_BYTES = 50L * 1024 * 1024
-private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 
 internal fun imageMemoryCachePercentForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Double =
-    if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+    if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
         0.12
     } else {
         0.20
@@ -210,7 +211,7 @@ class App : Application(), ImageLoaderFactory {
     }
 
     private fun startCrashReportActivity(th: Throwable) {
-        th.printStackTrace()
+        Log.e(TAG, redactUrls(th.stackTraceToString()))
         startActivity(
             Intent(this, CrashReportActivity::class.java)
                 .setAction("$packageName.error_report")
@@ -354,7 +355,7 @@ class App : Application(), ImageLoaderFactory {
                         }
                     quickPushed && clipboardOk
                 }
-                .onFailure { Log.w(TAG, "shortcut publish failed: ${it.message}") }
+                .onFailure { Log.w(TAG, "shortcut publish failed: ${redactUrls(it.message)}") }
                 .getOrDefault(false)
 
         private fun shortcutFor(
@@ -390,7 +391,7 @@ class App : Application(), ImageLoaderFactory {
                         Intent(context.applicationContext, DownloadService::class.java),
                     )
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Log.w(TAG, "stopService failed: ${redactUrls(e.message)}")
                 }
             }
             if (!serviceState.bound) return
@@ -398,7 +399,7 @@ class App : Application(), ImageLoaderFactory {
             try {
                 context.applicationContext.run { unbindService(connection) }
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w(TAG, "unbindService failed: ${redactUrls(e.message)}")
             }
         }
 

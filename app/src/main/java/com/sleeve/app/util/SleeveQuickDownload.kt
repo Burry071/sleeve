@@ -7,6 +7,7 @@ import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskOrigin
 import com.sleeve.app.download.engine.hostForLog
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
 import kotlinx.coroutines.Dispatchers
@@ -165,7 +166,7 @@ object SleeveQuickDownload {
                         )
                         queued++
                     }.onFailure {
-                        Log.e(TAG, "enqueue failed for ${hostForLog(item.url)}: ${it.message}")
+                        Log.e(TAG, "enqueue failed for ${hostForLog(item.url)}: ${redactUrls(it.message)}")
                     }
                 }
                 if (queued == 0) error("could not queue any of the resolved items")
