@@ -6,8 +6,10 @@ import com.sleeve.app.database.objects.CommandTemplate
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskFactory
+import com.sleeve.app.download.engine.hostForLog
 import com.sleeve.app.App
 import com.sleeve.app.R
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
 import com.sleeve.app.ghostengine.GhostEngine.SpotifyTrack
@@ -458,9 +460,9 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 val matched =
                     runCatching { GhostEngine.galleryMatches(candidate) }
-                        .onFailure { Log.e(TAG, "galleryMatches error: ${it.message}") }
+                        .onFailure { Log.e(TAG, "galleryMatches error: ${redactUrls(it.message)}") }
                         .getOrDefault(false)
-                Log.i(TAG, "gallery pre-route: candidate=$candidate matched=$matched")
+                Log.i(TAG, "gallery pre-route: host=${hostForLog(candidate)} matched=$matched")
                 withContext(Dispatchers.Main) {
                     if (matched) {
                         if (!NetworkPolicy.canStartDownloads()) {
@@ -494,7 +496,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         }
                     }
                     .onFailure { th ->
-                        Log.e(TAG, "gallery resolve failed: ${th.message}")
+                        Log.e(TAG, "gallery resolve failed: ${redactUrls(th.message)}")
                         val message = th.message ?: ""
                         val friendly =
                             if (

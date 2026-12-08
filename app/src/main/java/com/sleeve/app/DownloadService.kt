@@ -3,6 +3,7 @@ package com.sleeve.app
 import android.app.Service
 import android.content.Context.POWER_SERVICE
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -24,10 +25,30 @@ class DownloadService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
 
-    /** Both callbacks that raise the badge go through here. The lock is what an
-     * OEM process killer is least likely to ignore once the badge exists. */
-    private fun enterForeground() {
-        startForeground(SERVICE_NOTIFICATION_ID, makeServiceNotification())
+    /** Only the started path (onStartCommand, after startForegroundService)
+     * goes through here. The lock is what an OEM process killer is least likely
+     * to ignore once the badge exists. Returns false when Android refused the
+     * foreground promotion instead of crashing the app. */
+    private fun enterForeground(): Boolean {
+        val notification = makeServiceNotification()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    SERVICE_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(SERVICE_NOTIFICATION_ID, notification)
+            }
+        } catch (e: RuntimeException) {
+            // Android 12+ throws ForegroundServiceStartNotAllowedException when
+            // the app may not start a foreground service right now. Anything
+            // else here is unexpected too, but a download must not take the
+            // app down with it.
+            Log.w(TAG, "foreground promotion failed, running without it", e)
+            return false
+        }
         val lock =
             wakeLock
                 ?: (getSystemService(POWER_SERVICE) as PowerManager)
@@ -35,6 +56,7 @@ class DownloadService : Service() {
                     .apply { setReferenceCounted(false) }
                     .also { wakeLock = it }
         lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        return true
     }
 
     /** The single release point, so the lock cannot outlive the badge on a
@@ -53,13 +75,25 @@ class DownloadService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (!enterForeground()) {
+            // Android refused the badge. The system clears the
+            // startForegroundService deadline before it throws that refusal,
+            // so stopping here is safe. Tasks keep running in the app process,
+            // and the next task that starts tries the service again.
+            App.onDownloadServiceStopped()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         isStartedMode = true
-        enterForeground()
         return START_STICKY
     }
 
     override fun onBind(intent: Intent): IBinder {
-        enterForeground()
+        // No startForeground here. A bound-only service was never started with
+        // startForegroundService(), and on Android 12+ promoting it can throw
+        // ForegroundServiceStartNotAllowedException, which crashed the app when
+        // the browser queued a download. The scheduler starts the service when
+        // a task runs, and onStartCommand raises the badge.
         return DownloadServiceBinder()
     }
 
@@ -97,7 +131,7 @@ class DownloadService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         // The started half died with us: App must not believe a later start
         // would be a no-op, or downloads would queue behind a dead service.
-        App.onDownloadServiceDestroyed()
+        App.onDownloadServiceStopped()
         super.onDestroy()
     }
 

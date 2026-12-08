@@ -12,6 +12,8 @@ import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.TypeInfo
 import com.sleeve.app.download.engine.SessionHeaderVault
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.ArchiveIndex
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.NetworkPolicy
@@ -311,7 +313,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             // starts, so the entry must be gone before the task leaves Idle.
             runCatching { with(FileUtil) { appContext.getArchiveFile() } }
                 .onSuccess { ArchiveIndex.forget(it, info.extractorKey, info.id) }
-                .onFailure { Log.w(TAG, "could not open download archive: ${it.message}") }
+                .onFailure { Log.w(TAG, "could not open download archive: ${redactUrls(it.message)}") }
         }
         enqueue(task)
         return true
@@ -366,7 +368,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     /** Runtime evidence that the quick fence held (or that a user task uses cookies). */
     private fun auditCookieState(task: Task) {
         val line = task.cookieAudit
-        Log.i(TAG, "${task.id} $line")
+        Log.i(TAG, "${taskIdForLog(task.id)} ${redactUrls(line)}")
         if (TaskAuditLog.read(task.id).none { it.startsWith("cookies:") }) {
             TaskAuditLog.append(task.id, line)
         }

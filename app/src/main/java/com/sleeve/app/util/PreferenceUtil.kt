@@ -1,6 +1,7 @@
 package com.sleeve.app.util
 
 import android.os.Build
+import android.util.Log
 import androidx.annotation.DeprecatedSinceApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
@@ -492,13 +493,13 @@ object PreferenceUtil {
     fun encodeTaskListBackup(map: Map<Task, Task.State>) =
         runCatching { json.encodeToString<Map<Task, Task.State>>(map) }
             .onSuccess { kv.encode(TASK_LIST, it) }
-            .onFailure { it.printStackTrace() }
+            .onFailure { Log.w(TAG, "task list backup failed: ${it.javaClass.simpleName}") }
 
     fun decodeTaskListBackup(): Map<Task, Task.State> =
         runCatching {
                 kv.decodeString(TASK_LIST)?.let { decodeTaskListBackupJson(it) }
             }
-            .onFailure { it.printStackTrace() }
+            .onFailure { Log.w(TAG, "task list backup unreadable: ${it.javaClass.simpleName}") }
             .getOrNull() ?: emptyMap()
 
     fun getSavedLinks(): Set<String> = kv.decodeStringSet(SAVED_LINKS) ?: emptySet()

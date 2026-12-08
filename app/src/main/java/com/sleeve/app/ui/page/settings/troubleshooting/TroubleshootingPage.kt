@@ -1,5 +1,6 @@
 package com.sleeve.app.ui.page.settings.troubleshooting
 
+import android.util.Log
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ui.common.Route
 import com.sleeve.app.ui.common.booleanState
 import com.sleeve.app.ui.component.PreferenceInfo
@@ -170,7 +172,7 @@ fun TroubleShootingPage(
                                                     (outcome.version?.let { " ($it)" } ?: "")
                                             )
                                         is UpdateOutcome.Failed -> {
-                                            outcome.cause.printStackTrace()
+                                            Log.w("Troubleshooting", "yt-dlp update failed: ${redactUrls(outcome.cause.message)}")
                                             context.makeToast(
                                                 context.getString(R.string.yt_dlp_update_fail)
                                             )

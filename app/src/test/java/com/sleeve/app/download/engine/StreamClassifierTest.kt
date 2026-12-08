@@ -939,4 +939,116 @@ class StreamClassifierTest {
             serverThread.join(1_000L)
         }
     }
+
+    @Test
+    fun `probe sends the page Referer and UA but never session headers or injected lines`() {
+        val seen = java.util.concurrent.atomic.AtomicReference<Map<String, String>>()
+        MiniHttpServer { req, out ->
+            seen.set(req.headers)
+            val body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720\nv/720.m3u8\n".toByteArray()
+            writeResponse(out, "200 OK", listOf("Content-Type" to "application/vnd.apple.mpegurl"), body)
+        }.use { server ->
+            val url = "http://127.0.0.1:${server.port}/api/hls/stream"
+            val result =
+                StreamClassifier.classify(
+                    url = url,
+                    isAllowedInitialUrl = { it == url },
+                    enforceSsrfDnsOnConnect = false,
+                    requestHeaders =
+                        mapOf(
+                            "Referer" to "https://movies.example/watch/9\r\nX-Evil: 1",
+                            "User-Agent" to "PageUA/1",
+                            "Cookie" to "sid=secret",
+                            "Authorization" to "Bearer secret",
+                        ),
+                    maxBodyBytes = MAX_MANIFEST_PROBE_BYTES,
+                )
+            assertEquals(StreamKind.HLS_MANIFEST, result.kind)
+            assertTrue(result.manifestText.contains("RESOLUTION=1280x720"))
+            val headers = seen.get()
+            assertEquals("https://movies.example/watch/9X-Evil: 1", headers["referer"])
+            assertEquals("PageUA/1", headers["user-agent"])
+            assertEquals(null, headers["cookie"])
+            assertEquals(null, headers["authorization"])
+            assertEquals(null, headers["x-evil"])
+            assertEquals("bytes=0-${MAX_MANIFEST_PROBE_BYTES - 1}", headers["range"])
+        }
+    }
+
+    @Test
+    fun `a header value OkHttp would refuse is dropped instead of failing the probe`() {
+        val seen = java.util.concurrent.atomic.AtomicReference<Map<String, String>>()
+        MiniHttpServer { req, out ->
+            seen.set(req.headers)
+            writeResponse(out, "200 OK", listOf("Content-Type" to "application/vnd.apple.mpegurl"), "#EXTM3U\n".toByteArray())
+        }.use { server ->
+            val url = "http://127.0.0.1:${server.port}/live.m3u8"
+            val result =
+                StreamClassifier.classify(
+                    url = url,
+                    isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false,
+                    requestHeaders = mapOf("Referer" to "https://filme.example/pagină", "User-Agent" to "UA/1"),
+                )
+            assertEquals(StreamKind.HLS_MANIFEST, result.kind)
+            assertEquals(null, seen.get()["referer"])
+            assertEquals("UA/1", seen.get()["user-agent"])
+        }
+    }
+
+    @Test
+    fun `a DRM key past the first 1 KB is caught by the 64 KB manifest read`() {
+        val body =
+            buildString {
+                    append("#EXTM3U\n#EXT-X-TARGETDURATION:4\n")
+                    repeat(200) { append("#EXTINF:4.0,\nseg$it.ts\n") }
+                    append("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key\"\n")
+                    repeat(10) { append("#EXTINF:4.0,\nenc$it.ts\n") }
+                    append("#EXT-X-ENDLIST\n")
+                }
+                .toByteArray()
+        assertTrue(body.size > StreamClassifier.MAX_PROBE_BYTES)
+        MiniHttpServer { _, out ->
+            writeResponse(out, "200 OK", listOf("Content-Type" to "application/vnd.apple.mpegurl"), body)
+        }.use { server ->
+            val url = "http://127.0.0.1:${server.port}/media.m3u8"
+            val small = StreamClassifier.classify(url = url, isAllowedInitialUrl = { true }, enforceSsrfDnsOnConnect = false)
+            assertEquals(StreamKind.HLS_MANIFEST, small.kind)
+            val full =
+                StreamClassifier.classify(
+                    url = url,
+                    isAllowedInitialUrl = { true },
+                    enforceSsrfDnsOnConnect = false,
+                    maxBodyBytes = MAX_MANIFEST_PROBE_BYTES,
+                )
+            assertEquals(StreamKind.DRM_PROTECTED, full.kind)
+            assertEquals(true, manifestFactsFrom(full)?.drm)
+        }
+    }
+
+    @Test
+    fun `probe headers do not let a redirect reach a private address`() {
+        val targetHits = AtomicInteger(0)
+        MiniHttpServer { _, out ->
+            targetHits.incrementAndGet()
+            writeResponse(out, "200 OK", body = "#EXTM3U\n".toByteArray())
+        }.use { target ->
+            MiniHttpServer { _, out ->
+                writeResponse(out, "302 Found", listOf("Location" to "http://127.0.0.1:${target.port}/m.m3u8"))
+            }.use { redirect ->
+                val url = "http://127.0.0.1:${redirect.port}/api/hls/stream"
+                val result =
+                    StreamClassifier.classify(
+                        url = url,
+                        isAllowedInitialUrl = { it == url },
+                        enforceSsrfDnsOnConnect = false,
+                        requestHeaders = mapOf("Referer" to "https://movies.example/watch/9"),
+                        maxBodyBytes = MAX_MANIFEST_PROBE_BYTES,
+                    )
+                assertTrue(result.blockedBySsrf)
+                assertEquals(null, manifestFactsFrom(result))
+                assertEquals(0, targetHits.get())
+            }
+        }
+    }
 }

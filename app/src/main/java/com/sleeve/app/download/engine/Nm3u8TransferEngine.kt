@@ -7,6 +7,7 @@ import android.util.Log
 import com.sleeve.app.App
 import com.sleeve.app.App.Companion.audioDownloadDir
 import com.sleeve.app.App.Companion.videoDownloadDir
+import com.sleeve.app.download.isLowRamProfile
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.ProcessCompat
@@ -27,7 +28,6 @@ import java.util.concurrent.TimeUnit
 internal object Nm3u8TransferEngine : TransferEngine {
 
     internal const val MIN_FREE_DISK_BYTES = 500L * 1024L * 1024L
-    private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024L * 1024L * 1024L
     private const val DISK_CHECK_INTERVAL_MS = 5_000L
 
     /** Live N_m3u8DL-RE processes by task id, so cancel can kill them. */
@@ -39,7 +39,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
 
     /** RAM-aware thread budget for N_m3u8DL-RE segment workers. */
     internal fun nm3u8ThreadsForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
-        if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+        if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
             4
         } else {
             8
@@ -426,7 +426,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 )
             )
 
-            Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over $taskId -> $manifestUrl")
+            Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over ${taskIdForLog(taskId)} (${hostForLog(manifestUrl)})")
             process =
                 runCatching {
                     ProcessBuilder(args)
@@ -444,7 +444,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                         }
                         .start()
                 }.getOrElse {
-                    Log.w(TRANSFER_TAG, "N_m3u8DL-RE unavailable, falling back to yt-dlp: ${it.message}")
+                    Log.w(TRANSFER_TAG, "N_m3u8DL-RE unavailable, falling back to yt-dlp: ${redactUrls(it.message)}")
                     return null
                 }
             // Registered so a task cancel can terminate the process; waitFor

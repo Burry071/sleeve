@@ -230,8 +230,18 @@ internal enum class RemoteUrlVerdict {
 internal fun isSafeRemoteUrl(url: String): Boolean =
     evaluateRemoteUrl(url) == RemoteUrlVerdict.SAFE
 
-/** Shared with the direct-lane resolvers: page content decides what gets fetched. */
-internal fun evaluateRemoteUrl(url: String): RemoteUrlVerdict {
+/**
+ * Shared with the direct-lane resolvers: page content decides what gets fetched.
+ *
+ * [resolveDns] = false runs only the URL-text checks (scheme, userinfo, IP
+ * literals, localhost-style names, single-label hosts) and never looks the
+ * host up, so a public-looking hostname comes back [RemoteUrlVerdict.SAFE].
+ * Only for WebView/UI-thread decisions: Android throws
+ * NetworkOnMainThreadException for a DNS lookup on the main thread, which the
+ * catch below turns into UNRESOLVED. Download and probe callers keep the
+ * default and still resolve and pin every address.
+ */
+internal fun evaluateRemoteUrl(url: String, resolveDns: Boolean = true): RemoteUrlVerdict {
     if (url.isBlank()) return RemoteUrlVerdict.UNSAFE
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return RemoteUrlVerdict.UNSAFE
 
@@ -302,6 +312,8 @@ internal fun evaluateRemoteUrl(url: String): RemoteUrlVerdict {
     // all-numeric TLDs which are invalid on public DNS.
     if (labels.size < 2) return RemoteUrlVerdict.UNSAFE
     if (NUMERIC_LABEL_RE.matches(labels.last())) return RemoteUrlVerdict.UNSAFE
+
+    if (!resolveDns) return RemoteUrlVerdict.SAFE
 
     // Hostname text looked public — resolve and validate every address so a
     // DNS name pointing at loopback/private/CGNAT/metadata cannot slip through.
@@ -610,7 +622,7 @@ internal fun embedMetadataWithFfmpeg(
             tmpOut.delete()
         }
     }.onFailure {
-        Log.w(TRANSFER_TAG, "ffmpeg: embed failed: ${it.message}")
+        Log.w(TRANSFER_TAG, "ffmpeg: embed failed: ${redactUrls(it.message)}")
         tmpOut.delete()
     }
 }
@@ -636,3 +648,28 @@ internal fun replaceFileSafely(source: File, target: File): Boolean {
     backup.renameTo(target)
     return false
 }
+
+/** Host only, for logs: a media URL's path and query can carry signed tokens. */
+internal fun hostForLog(url: String): String =
+    runCatching { URI(url.trim()).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "?"
+
+private val URL_IN_TEXT_REGEX = Regex("""\b(?:https?|wss?)://[^\s"'<>\[\]]+""", RegexOption.IGNORE_CASE)
+
+/**
+ * Exception messages and yt-dlp output quote the URL they failed on. Logs keep
+ * the host and drop the path and query.
+ */
+internal fun redactUrls(text: String?): String =
+    text.orEmpty().replace(URL_IN_TEXT_REGEX) { match ->
+        // Sentence punctuation and a closing bracket around the URL stay in the text.
+        var url = match.value
+        while (url.isNotEmpty() && (url.last() in ".,:;!?" || (url.last() == ')' && '(' !in url))) {
+            url = url.dropLast(1)
+        }
+        val scheme = url.substringBefore("://")
+        val host = url.substringAfter("://").takeWhile { it !in "/?#" }.substringAfterLast('@')
+        "$scheme://$host/…" + match.value.substring(url.length)
+    }
+
+/** A task id starts with its URL, so logs get a short stable tag instead. */
+internal fun taskIdForLog(taskId: String): String = "task-" + taskId.hashCode().toUInt().toString(16)

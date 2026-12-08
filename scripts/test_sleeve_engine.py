@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -2379,6 +2380,21 @@ class SsrfPinnedConnectTest(unittest.TestCase):
             conn = step._connect(urllib.parse.urlsplit("http://127.0.0.1:8080/a.bin"))
         self.assertIsNotNone(conn)
         self.assertFalse(step.ssrf_blocked)
+
+
+class LogRedactionTest(unittest.TestCase):
+    """stdout goes to logcat on Android, so a print must never carry a full URL."""
+
+    def test_no_print_includes_a_raw_url(self):
+        path = os.path.join(_ROOT, "app", "src", "main", "python", "sleeve_engine.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        raw = re.findall(r"print\(f[\"'][^\n]*\{(?:self\.)?url(?:\[[^\]]*\])?\}", source)
+        self.assertEqual(raw, [])
+        # netloc keeps user:password@ from the URL, hostname does not.
+        self.assertEqual(re.findall(r"print\(f[^\n]*\.netloc", source), [])
+        # A redirect Location is a full URL too.
+        self.assertEqual(re.findall(r"print\(f[^\n]*\{location", source), [])
 
 
 if __name__ == "__main__":

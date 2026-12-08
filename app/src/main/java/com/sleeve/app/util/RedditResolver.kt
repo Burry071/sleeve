@@ -1,6 +1,7 @@
 package com.sleeve.app.util
 
 import android.util.Log
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
 import java.net.HttpURLConnection
 import java.net.URL
@@ -161,7 +162,7 @@ object RedditResolver {
             if (!body.startsWith("[")) return null
             body
         } catch (e: Exception) {
-            Log.d(TAG, "fetch failed: $endpoint ${e.message}")
+            Log.d(TAG, "fetch failed: ${redactUrls("$endpoint ${e.message}")}")
             null
         } finally {
             conn.disconnect()

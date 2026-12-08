@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.sleeve.app.download.engine.redactUrls
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -55,7 +56,7 @@ object ChaquopyGateway {
                 .getModule("os")
                 .get("environ")
                 ?.callAttr("pop", "PYTHONPATH", null)
-        }.onFailure { Log.w(TAG, "PYTHONPATH scrub failed: ${it.message}") }
+        }.onFailure { Log.w(TAG, "PYTHONPATH scrub failed: ${redactUrls(it.message)}") }
         Log.i(TAG, "Embedded engine runtime started")
     }
 

@@ -622,4 +622,77 @@ class TaskCollaboratorsTest {
             scope.cancel()
         }
     }
+
+    // --- Referer in the task backup ---
+
+    private fun capturedTask(): Task =
+        Task(
+            url = "https://cdn.example.com/hls/master.m3u8",
+            preferences = DownloadPreferences.EMPTY.copy(referer = "https://movies.example/watch/42"),
+        )
+
+    private fun backupRoundTrip(state: Map<Task, Task.State>): Map<Task, Task.State> {
+        val json = kotlinx.serialization.json.Json { allowStructuredMapKeys = true }
+        val encoded = json.encodeToString(
+            kotlinx.serialization.builtins.MapSerializer(Task.serializer(), Task.State.serializer()),
+            dropFinishedReferers(state),
+        )
+        return com.sleeve.app.util.decodeTaskListBackupJson(encoded)
+    }
+
+    @Test
+    fun `a finished task drops its Referer from the backup and keeps its id`() {
+        val t = capturedTask()
+        val restored = backupRoundTrip(mapOf(t to state(Completed("/tmp/movie.mp4")))).keys.single()
+        assertEquals("", restored.preferences.referer)
+        assertEquals(t.id, restored.id)
+        assertEquals(t.url, restored.url)
+    }
+
+    @Test
+    fun `an unfinished task keeps its Referer across a backup so resume still passes the hotlink check`() {
+        val t = capturedTask()
+        for (s in listOf(state(Idle), state(Running(Job(), t.id, 0.4f, "40%")), state(Canceled(RestartableAction.Download, 0.4f)))) {
+            val restored = backupRoundTrip(mapOf(t to s)).keys.single()
+            assertEquals("https://movies.example/watch/42", restored.preferences.referer)
+            assertEquals(t.id, restored.id)
+            assertEquals(t, restored)
+        }
+    }
+
+    @Test
+    fun `a deleted task leaves no Referer in the next backup`() = runBlocking {
+        val store = TaskStore(onTransition = { _, _ -> }, sendApplyNotifications = {})
+        val kept = task("kept")
+        val removed = capturedTask()
+        store.put(kept, state(Idle))
+        store.put(removed, state(Idle))
+        store.remove(removed)
+        val written =
+            flow { emit(store.taskStateMap.toMap()) }.coalesceForBackup(debounceMs = 0L, maxCompleted = 3).toList()
+        val json = kotlinx.serialization.json.Json { allowStructuredMapKeys = true }
+        val encoded = json.encodeToString(
+            kotlinx.serialization.builtins.MapSerializer(Task.serializer(), Task.State.serializer()),
+            written.last(),
+        )
+        assertEquals(setOf(kept), written.last().keys)
+        assertFalse(encoded.contains("movies.example"))
+    }
+
+    @Test
+    fun `backup coalescing wipes the Referer once the task completes`() = runBlocking {
+        val t = capturedTask()
+        val emissions =
+            flow {
+                    emit(mapOf(t to state(Idle)))
+                    delay(40L)
+                    emit(mapOf(t to state(Completed("/tmp/movie.mp4"))))
+                    delay(40L)
+                }
+                .coalesceForBackup(debounceMs = 10L, maxCompleted = 3)
+                .toList()
+        assertEquals("https://movies.example/watch/42", emissions.first().keys.single().preferences.referer)
+        assertEquals("", emissions.last().keys.single().preferences.referer)
+        assertEquals(t.id, emissions.last().keys.single().id)
+    }
 }

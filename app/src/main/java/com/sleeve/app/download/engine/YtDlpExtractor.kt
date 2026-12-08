@@ -117,6 +117,7 @@ internal object YtDlpExtractor {
         preferences: DownloadPreferences,
         customUserAgentEnabled: Boolean = USER_AGENT.getBoolean(),
         applyCookies: YoutubeDLRequest.(String) -> YoutubeDLRequest = { enableCookies(it) },
+        sessionCookie: String = "",
     ): YoutubeDLRequest =
         with(preferences) {
             val youtubeArgs =
@@ -142,6 +143,11 @@ internal object YtDlpExtractor {
                     if (cookies) {
                         applyCookies(userAgentString)
                     }
+                    addCaptureHeaders(
+                        referer = referer,
+                        userAgent = if (referer.isNotBlank() && !cookies) userAgentString else "",
+                        cookie = sessionCookie,
+                    )
                     if (proxy) {
                         enableProxy(proxyUrl)
                     }
@@ -196,6 +202,8 @@ internal object YtDlpExtractor {
                     clients = clients,
                     playlistIndex = playlistIndex,
                     preferences = preferences,
+                    sessionCookie =
+                        taskKey?.let { SessionHeaderVault.headersForTarget(it, url)["Cookie"] }.orEmpty(),
                 )
             val result = getVideoInfo(request, taskKey)
             if (result.isSuccess) {
@@ -210,7 +218,7 @@ internal object YtDlpExtractor {
             Log.w(
                 TRANSFER_TAG,
                 "extraction failed${clients?.let { " (client $it)" } ?: ""}, " +
-                    "ladder continues: ${lastFailure?.message?.take(160)}",
+                    "ladder continues: ${redactUrls(lastFailure?.message?.take(160))}",
             )
         }
         return Result.failure(lastFailure ?: IllegalStateException("extraction failed"))

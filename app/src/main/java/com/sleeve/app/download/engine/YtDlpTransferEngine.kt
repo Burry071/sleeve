@@ -112,24 +112,24 @@ internal object YtDlpTransferEngine : TransferEngine {
                         if (cookies) {
                             enableCookies(userAgentString)
                         }
-                        if (galleryDirect) {
-                            // Engine declined this direct item and we fell back to
-                            // yt-dlp: without the page referer the generic
-                            // extractor gets 403 from instagram CDN hosts.
-                            val directReferer =
-                                referer.ifBlank {
-                                    if (
-                                        url.contains("cdninstagram") || url.contains("fbcdn")
-                                    ) {
-                                        "https://www.instagram.com/"
-                                    } else {
-                                        ""
-                                    }
+                        // A gallery item or a stream captured in the browser: the
+                        // CDN wants the page it came from, or it answers 403.
+                        val directReferer =
+                            referer.ifBlank {
+                                if (
+                                    galleryDirect &&
+                                        (url.contains("cdninstagram") || url.contains("fbcdn"))
+                                ) {
+                                    "https://www.instagram.com/"
+                                } else {
+                                    ""
                                 }
-                            if (directReferer.isNotBlank()) {
-                                addOption("--add-headers", "Referer:$directReferer")
                             }
-                        }
+                        addCaptureHeaders(
+                            referer = directReferer,
+                            userAgent = if (referer.isNotBlank() && !cookies) userAgentString else "",
+                            cookie = SessionHeaderVault.headersForTarget(job.taskId, url)["Cookie"].orEmpty(),
+                        )
                         if (restrictFilenames) {
                             addOption("--restrict-filenames")
                         }
@@ -268,7 +268,6 @@ internal object YtDlpTransferEngine : TransferEngine {
                             )
                         )
 
-                        for (s in request.buildCommand()) Log.d(TRANSFER_TAG, s)
                     }
                             .runCatching {
                                 ytdlpEngineGate.use {
@@ -328,7 +327,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             "Unable to communicate with SponsorBlock API",
                         )
                 ) {
-                    attemptFailure.printStackTrace()
+                    Log.w(TRANSFER_TAG, "SponsorBlock unreachable: ${redactUrls(failureMessage)}")
                     return onFinishDownloading(
                         preferences = downloadPreferences,
                         videoInfo = videoInfo,

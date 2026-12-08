@@ -625,6 +625,7 @@
     <string name="empty_canceled_title">No canceled downloads</string>
     <string name="empty_finished_title">No finished downloads yet</string>
     <string name="paste_playlist_link">Paste playlist link</string>
+    <string name="browser_drm_protected">DRM-protected</string>
     <string name="card_error_drm_unsupported">DRM-protected stream (not supported)</string>
     <string name="card_error_auth_required">Login required — add cookies in Settings</string>
     <string name="card_error_network">Connection lost — check network and retry</string>
@@ -639,15 +640,21 @@
     <string name="browser_refresh">Refresh</string>
     <string name="browser_stop">Stop loading</string>
     <string name="browser_empty_title">Browse &amp; grab public streams</string>
-    <string name="browser_empty_hint">Open a website above and start playback. Sleeve detects public, unencrypted video and audio streams automatically.</string>
+    <string name="browser_empty_hint">Open a website above. Supported video pages can be downloaded directly. Public, unencrypted streams show up during playback.</string>
+    <string name="browser_download_this_page">Download this page</string>
     <string name="browser_streams_found_one">1 stream found</string>
     <string name="browser_streams_found_many">%1$d streams found</string>
     <string name="browser_detected_streams">Detected streams</string>
     <string name="browser_non_drm_note">Public, unencrypted streams only</string>
     <string name="browser_other_detected_files">Other detected files (%1$d)</string>
+    <string name="browser_embedded_videos">Embedded videos</string>
+    <string name="browser_press_play_hint">Press Play to detect the video</string>
+    <string name="browser_no_video_yet">No downloadable video found yet. Press Play</string>
+    <string name="browser_best">Best</string>
     <string name="browser_added_to_downloads">Added to Active downloads</string>
     <string name="browser_view_downloads">View</string>
     <string name="browser_stream_blocked">Stream URL is not supported</string>
+    <string name="browser_badge_page">Page</string>
     <string name="browser_badge_stream">Stream</string>
     <string name="browser_badge_hls" translatable="false">HLS</string>
     <string name="browser_badge_dash" translatable="false">DASH</string>
