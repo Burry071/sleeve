@@ -793,6 +793,101 @@ class StreamClassifierTest {
     }
 
     @Test
+    fun `shouldRouteThroughGuard routes known hosts playlists cookies and search urls`() {
+        val routed =
+            listOf(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "https://youtu.be/dQw4w9WgXcQ",
+                "https://www.youtube.com/playlist?list=PL123",
+                "https://www.instagram.com/reel/abc/",
+                "https://www.audible.com/pd/Book/B001",
+                "https://cdn.example.com/stream/abc123",
+                "ytsearch10:lofi beats",
+                "ytmsearch5:lofi beats",
+                "ytsearch:lofi beats",
+            )
+        for (url in routed) {
+            assertTrue("Expected guard routing: $url", StreamClassifier.shouldRouteThroughGuard(url))
+        }
+        val unrouted = listOf("", "   ", "ftp://example.com/file", "magnet:?xt=urn:btih:abc")
+        for (url in unrouted) {
+            assertFalse("Expected no guard routing: $url", StreamClassifier.shouldRouteThroughGuard(url))
+        }
+        // Rollback flag off restores known-host routing, nothing else.
+        assertFalse(
+            StreamClassifier.shouldRouteThroughGuard(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                guardKnownExtractorHosts = false,
+            ),
+        )
+        assertFalse(
+            StreamClassifier.shouldRouteThroughGuard(
+                "ytsearch10:lofi beats",
+                guardKnownExtractorHosts = false,
+            ),
+        )
+        assertTrue(
+            StreamClassifier.shouldRouteThroughGuard(
+                "https://cdn.example.com/stream/abc123",
+                guardKnownExtractorHosts = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `unparseable http urls fail closed and never skip the guard`() {
+        // Signed URLs with a raw pipe, spaces or unescaped query characters
+        // make java.net.URI throw; routing must not return false for them.
+        val malformed =
+            listOf(
+                "https://cdn.example.com/video?sig=a|b",
+                "https://cdn.example.com/video?sig=a b",
+                "HTTPS://cdn.example.com/video?sig=a|b",
+                "  https://cdn.example.com/video?sig=a|b  ",
+            )
+        for (url in malformed) {
+            assertTrue("Expected guard routing: $url", StreamClassifier.shouldRouteThroughGuard(url))
+            assertTrue(
+                "Expected guard routing with rollback flag off: $url",
+                StreamClassifier.shouldRouteThroughGuard(url, guardKnownExtractorHosts = false),
+            )
+        }
+        // A malformed authority cannot parse to a validated host: blocked.
+        assertEquals(
+            RemoteUrlVerdict.UNSAFE,
+            evaluateRemoteUrl("https://exa mple.com/video"),
+        )
+        assertEquals(
+            RemoteUrlVerdict.UNSAFE,
+            evaluateRemoteUrl("https://user@127.0.0.1/video"),
+        )
+    }
+
+    @Test
+    fun `audible allowlist matches exact domains only`() {
+        val known =
+            listOf(
+                "https://www.audible.com/pd/Book/B001",
+                "https://api.audible.co.uk/1.0/catalog/products/B001",
+                "https://audible.de/pd/Book/B001",
+                "https://www.audible.com.au/pd/Book/B001",
+            )
+        for (url in known) {
+            assertFalse("Expected known extractor: $url", StreamClassifier.shouldPreflightUrl(url))
+        }
+        val attacker =
+            listOf(
+                "https://audible.attacker.example/pd/Book/B001",
+                "https://evil.audible.com.attacker.org/pd/Book/B001",
+                "https://notaudible.com/pd/Book/B001",
+            )
+        for (url in attacker) {
+            assertTrue("Expected preflight for attacker host: $url", StreamClassifier.shouldPreflightUrl(url))
+            assertTrue("Expected guard routing: $url", StreamClassifier.shouldRouteThroughGuard(url))
+        }
+    }
+
+    @Test
     fun `GhostHttpTransferEngine isManifestCandidate rejects extensionless manifests and SleeveManifest`() {
         val hlsExtensionless =
             Format(
