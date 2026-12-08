@@ -54,7 +54,12 @@ internal object YtDlpTransferEngine : TransferEngine {
                     hasRecordedWin = ExtractionClients.hasWin(job.taskId),
                 )
             val downloadStartedAtMs = System.currentTimeMillis()
-            val engineLabel = if (aria2c) "aria2c" else "yt-dlp"
+            // Off for the rest of the ladder once aria2c's finished part is
+            // handed to yt-dlp's own downloader.
+            var useAria2c = aria2c
+            // The file the running attempt writes, for reading what aria2c left.
+            var lastDestination: String? = null
+            fun engineLabel() = if (useAria2c) "aria2c" else "yt-dlp"
             GhostEngine.publishProgress(
                 GhostEngine.EngineProgress(
                     taskId = job.taskId,
@@ -62,16 +67,17 @@ internal object YtDlpTransferEngine : TransferEngine {
                     downloadedBytes = 0L,
                     totalBytes = -1L,
                     speedBps = 0L,
-                    engineName = engineLabel,
+                    engineName = engineLabel(),
                     failoverReason = job.failoverReason,
                 )
             )
             val telemetryCallback: ((Float, Long, String) -> Unit)? = { progress, etaInSeconds, line ->
+                Aria2cOutcome.destinationOf(line)?.let { lastDestination = it }
                 parseYtDlpLineProgress(
                         taskId = job.taskId,
                         line = line,
                         percent = progress,
-                        engineName = engineLabel,
+                        engineName = engineLabel(),
                         failoverReason = job.failoverReason,
                     )
                     ?.let { GhostEngine.publishProgress(it) }
@@ -81,8 +87,11 @@ internal object YtDlpTransferEngine : TransferEngine {
             // folder-mtime guess (which cross-contaminates concurrent downloads
             // and leaves splitByChapter without its unsplit master). The report
             // is a cache file read once and removed in finally.
-            for ((attemptIndex, clients) in ladder.withIndex()) {
+            var attemptIndex = 0
+            while (attemptIndex < ladder.size) {
+                val clients = ladder[attemptIndex]
                 if (!job.isActive()) return Result.failure(CancellationException("task canceled"))
+                lastDestination = null
                 val processId = job.processIdFactory()
                 job.onProcessStarted(processId)
                 val request =
@@ -182,11 +191,10 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOption("--no-playlist")
                         }
 
-                        if (aria2c) {
-                            enableAria2c()
-                        } else if (concurrentFragments > 1) {
-                            addOption("--concurrent-fragments", concurrentFragments)
-                        }
+                        applyTransferOptions(
+                            aria2c = useAria2c,
+                            concurrentFragments = concurrentFragments,
+                        )
 
                         val pickedFormats =
                             selectedFormats(formatIdString, videoInfo.formats.orEmpty())
@@ -310,6 +318,18 @@ internal object YtDlpTransferEngine : TransferEngine {
                 if (!job.isActive() || attemptFailure is YoutubeDL.CanceledException) {
                     return Result.failure(attemptFailure)
                 }
+                // aria2c can exit 22 after writing every byte. Rerun the same
+                // rung with yt-dlp's own downloader: it finds the whole part,
+                // confirms the length with the server and renames it, instead
+                // of this rung failing and the next one downloading again.
+                if (useAria2c && Aria2cOutcome.finishedDespiteExit(failureMessage, lastDestination)) {
+                    Log.w(
+                        TRANSFER_TAG,
+                        "aria2c exited 22 with a finished part; finishing with yt-dlp's downloader",
+                    )
+                    useAria2c = false
+                    continue
+                }
                 // Extraction success is no media success: the parallel info
                 // call never touches the media host. Any rung-1/rung-2 failure
                 // costs one more attempt; the next rung re-extracts fresh.
@@ -320,7 +340,13 @@ internal object YtDlpTransferEngine : TransferEngine {
                             "$failureMessage; rotating extraction clients",
                     )
                     ExtractionClients.clear(job.taskId)
+                    attemptIndex++
                     continue
+                }
+                // The caller retries an aria2c failure with yt-dlp's own
+                // downloader, which would resume over aria2c's holes.
+                if (useAria2c && Aria2cOutcome.clearUnfinished(lastDestination)) {
+                    Log.w(TRANSFER_TAG, "removed an unfinished aria2c part before the retry")
                 }
                 if (
                     sponsorBlock &&

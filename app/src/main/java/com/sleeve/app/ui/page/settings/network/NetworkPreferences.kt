@@ -175,7 +175,9 @@ fun NetworkPreferences(navigateToCookieProfilePage: () -> Unit = {}, onNavigateB
                         title = stringResource(id = R.string.concurrent_download),
                         description = stringResource(R.string.concurrent_download_desc),
                         icon = Icons.Outlined.OfflineBolt,
-                        enabled = !aria2c && !isCustomCommandEnabled,
+                        // aria2c leaves HLS/DASH fragments to yt-dlp, which
+                        // still uses this setting.
+                        enabled = !isCustomCommandEnabled,
                         // A dimmed row that hides its value reads as broken; the
                         // current part count stays visible while it is disabled.
                         trailingIcon = {

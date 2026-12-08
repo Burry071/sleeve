@@ -212,6 +212,14 @@ internal object Nm3u8TransferEngine : TransferEngine {
     }
 
     /**
+     * N_m3u8DL-RE puts every `--header` on every host it fetches (variant playlists, keys,
+     * segments on a CDN), so Cookie/Authorization cannot be scoped to the manifest's host.
+     * A task that holds them is left to yt-dlp.
+     */
+    internal fun holdsSessionCredentials(taskId: String, manifestUrl: String): Boolean =
+        SessionHeaderVault.headersForTarget(taskId, manifestUrl).isNotEmpty()
+
+    /**
      * Formats Referer, User-Agent, and any extra same-origin session headers
      * for N_m3u8DL-RE `--header` flags, stripping CR/LF characters and omitting
      * blank values.
@@ -245,6 +253,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
     /**
      * Preference-level eligibility for N_m3u8DL-RE. Anything requiring yt-dlp
      * post-processing or network routing (proxy / Force IPv4) stays on yt-dlp.
+     * The aria2c switch does not count: aria2c only takes plain files.
      */
     internal fun canUseNm3u8(preferences: DownloadUtil.DownloadPreferences): Boolean =
         with(preferences) {
@@ -261,7 +270,6 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 autoSubtitle ||
                 autoTranslatedSubtitles ||
                 convertSubtitle != 0 ||
-                aria2c ||
                 rateLimit ||
                 cookies ||
                 sdcard ||
@@ -323,6 +331,10 @@ internal object Nm3u8TransferEngine : TransferEngine {
             }
         if (!isSafeRemoteUrl(manifestUrl)) {
             Log.w(TRANSFER_TAG, "N_m3u8DL-RE skipped: unsafe manifest url")
+            return null
+        }
+        if (holdsSessionCredentials(taskId, manifestUrl)) {
+            Log.d(TRANSFER_TAG, "N_m3u8DL-RE skipped: session credentials stay off other hosts")
             return null
         }
 
@@ -417,14 +429,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     }
                 }
             val userAgent = preferences.userAgentString.ifBlank { RedditResolver.BROWSER_UA }
-            val sessionHeaders = SessionHeaderVault.headersForTarget(taskId, manifestUrl)
-            args.addAll(
-                buildHeaderArgs(
-                    referer = referer,
-                    userAgent = userAgent,
-                    extraHeaders = sessionHeaders,
-                )
-            )
+            args.addAll(buildHeaderArgs(referer = referer, userAgent = userAgent))
 
             Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over $taskId -> $manifestUrl")
             process =
