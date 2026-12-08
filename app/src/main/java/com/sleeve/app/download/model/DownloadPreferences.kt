@@ -22,6 +22,7 @@ import com.sleeve.app.util.EXPORT_M4B
 import com.sleeve.app.util.EXTRACT_AUDIO
 import com.sleeve.app.util.FORCE_IPV4
 import com.sleeve.app.util.FORMAT_SORTING
+import com.sleeve.app.util.GUARD_KNOWN_EXTRACTOR_HOSTS
 import com.sleeve.app.util.KEEP_SUBTITLE_FILES
 import com.sleeve.app.util.MERGE_OUTPUT_MKV
 import com.sleeve.app.util.OUTPUT_TEMPLATE
@@ -190,6 +191,7 @@ object DownloadPreferencesFactory {
             restrictFilenames = RESTRICT_FILENAMES.getBoolean(),
             supportAv1HardwareDecoding = DeviceCapabilities.av1HardwareAccelerated(),
             forceIpv4 = FORCE_IPV4.getBoolean(),
+            guardKnownExtractorHosts = GUARD_KNOWN_EXTRACTOR_HOSTS.getBoolean(),
             mergeAudioStream = false,
             mergeToMkv =
                 shouldMergeToMkv(

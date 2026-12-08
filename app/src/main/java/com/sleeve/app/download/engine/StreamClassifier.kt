@@ -97,8 +97,10 @@ internal object StreamClassifier {
         Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
 
     /**
-     * Known page-extractor domains where yt-dlp or gallery-dl should run directly
-     * without spending a pre-flight HTTP probe on an HTML page.
+     * Known page-extractor domains where pre-flight probing is skipped so
+     * yt-dlp or gallery-dl runs without spending an HTTP probe on an HTML
+     * page. Preflight only: proxy routing ([shouldRouteThroughGuard]) does
+     * not consult this list.
      */
     private val SKIP_PREFLIGHT_DOMAINS =
         setOf(
@@ -153,14 +155,80 @@ internal object StreamClassifier {
         return true
     }
 
-    private fun isKnownExtractorHost(host: String): Boolean {
-        if (host == "audible.com" || host.startsWith("audible.") || ".audible." in host) {
-            return true
-        }
-        return SKIP_PREFLIGHT_DOMAINS.any { domain ->
+    /**
+     * Real Audible storefront domains. Exact match or a subdomain of one of
+     * these only: a substring check would trust `audible.attacker.example`
+     * and `evil.audible.com.attacker.org` as known extractors.
+     */
+    private val AUDIBLE_DOMAINS =
+        setOf(
+            "audible.com",
+            "audible.co.uk",
+            "audible.de",
+            "audible.fr",
+            "audible.it",
+            "audible.es",
+            "audible.ca",
+            "audible.com.au",
+            "audible.co.jp",
+            "audible.in",
+            "audible.com.br",
+        )
+
+    private fun isKnownExtractorHost(host: String): Boolean =
+        (AUDIBLE_DOMAINS + SKIP_PREFLIGHT_DOMAINS).any { domain ->
             host == domain || host.endsWith(".$domain")
         }
+
+    private fun isHttpUrl(trimmed: String): Boolean =
+        trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+
+    /**
+     * True when a yt-dlp run for [url] must go through GuardProxy. Unlike
+     * [shouldPreflightUrl] there is no domain skip list: known extractor
+     * hosts (YouTube, playlist, cookie-carrying runs) are routed too, and
+     * GuardProxy validates every host yt-dlp discovers mid-run.
+     *
+     * Fail closed on malformed input: any string that starts with
+     * `http://`/`https://` routes through the guard even when [URI] cannot
+     * parse it (signed URLs with a raw `|`, spaces, unescaped query
+     * characters). Returning false there would let yt-dlp resolve the host
+     * itself, unpinned. yt-dlp also rewrites a protocol-relative `//host/path`
+     * to `http://host/path`, prefixes a scheme onto input that has none, and
+     * fixes the typo `httpss://` to `https://`, so all three route too: any
+     * scheme that starts with `http` counts. yt-dlp search pseudo-URLs
+     * (`ytsearch:`, `ytsearch30:`, `ytmsearch:`) hit YouTube, so they route
+     * as well.
+     *
+     * [guardKnownExtractorHosts] is the rollback flag (default on). Off
+     * restores the pre-guard routing for known extractor hosts, but
+     * unparseable http(s) URLs still route: the fail-open hole stays shut.
+     */
+    fun shouldRouteThroughGuard(
+        url: String,
+        guardKnownExtractorHosts: Boolean = true,
+    ): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        if (SEARCH_URL_REGEX.matches(trimmed)) return guardKnownExtractorHosts
+        // yt-dlp's sanitize_url and generic extractor make these http(s).
+        // They are never a known-host exemption, flag or not.
+        if (trimmed.startsWith("//") || !SCHEME_PREFIX_REGEX.containsMatchIn(trimmed)) return true
+        if (!isHttpUrl(trimmed)) return trimmed.startsWith("http", ignoreCase = true)
+        if (guardKnownExtractorHosts) return true
+        if (shouldPreflightUrl(trimmed)) return true
+        // Known extractor host with the flag off: unguarded, as before.
+        // Anything else here failed to parse to a host: fail closed.
+        val host =
+            runCatching { URI(trimmed).host }.getOrNull()?.lowercase()?.trimEnd('.')
+        return host.isNullOrEmpty() || !isKnownExtractorHost(host)
     }
+
+    private val SCHEME_PREFIX_REGEX = Regex("""^[A-Za-z][A-Za-z0-9+.\-]*:""")
+
+    private val SEARCH_URL_REGEX =
+        Regex("""^(?:ytsearchdate|ytsearch|ytmsearch)\d*:.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     /**
      * Strips authentication and session headers so sensitive credentials are

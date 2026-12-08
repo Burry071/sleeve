@@ -111,6 +111,9 @@ const val EMBED_METADATA = "embed_metadata"
 const val RESTRICT_FILENAMES = "restrict_filenames"
 const val AV1_HARDWARE_ACCELERATED = "av1_hardware_accelerated"
 const val FORCE_IPV4 = "force_ipv4"
+// Rollback switch: route known extractor hosts (YouTube, playlists, cookie runs)
+// through GuardProxy. Default on; there is no settings row for it.
+const val GUARD_KNOWN_EXTRACTOR_HOSTS = "guard_known_extractor_hosts"
 const val MERGE_OUTPUT_MKV = "merge_to_mkv"
 const val PREFER_MP4 = "prefer_mp4"
 const val USE_CUSTOM_AUDIO_PRESET = "custom_audio_preset"
@@ -232,6 +235,7 @@ internal val BooleanPreferenceDefaults =
         FORMAT_SELECTION to false,
         CONFIGURE to true,
         CELLULAR_DOWNLOAD to false,
+        GUARD_KNOWN_EXTRACTOR_HOSTS to true,
         // Without an entry here the in-app updater's switch reads false, so a
         // fresh install never checks GitHub. isAutoUpdateEnabled() still forces
         // it off for F-Droid and debug builds.

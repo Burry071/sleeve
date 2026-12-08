@@ -47,19 +47,33 @@ internal fun YoutubeDLRequest.enableProxy(proxyUrl: String): YoutubeDLRequest =
     this.addOption("--proxy", proxyUrl)
 
 /**
- * Proxy and IP family for one yt-dlp run. The user's proxy wins; otherwise any
- * URL the preflight guards goes through [GuardProxy], and yt-dlp hands that
- * `--proxy` on to aria2c and ffmpeg, so none of them resolve hosts on their
- * own. Known extractor sites skip both for now.
+ * Proxy and IP family for one yt-dlp run. The user's proxy wins; otherwise
+ * every http(s) URL (known extractor hosts, playlists and cookie-carrying
+ * runs included) goes through [GuardProxy], and yt-dlp hands that `--proxy`
+ * on to aria2c and ffmpeg, so none of them resolve hosts on their own.
+ * Preflight probing still skips known hosts; routing does not. The
+ * [DownloadUtil.DownloadPreferences.guardKnownExtractorHosts] flag (default
+ * on) is the rollback switch for known-host routing.
+ *
+ * [userProxyInTemplate] is for custom commands. yt-dlp reads the template as a
+ * config file, and a command-line `--proxy` beats a config-file one, so
+ * adding the guard's `--proxy` would silently replace the user's own. When the
+ * template sets a proxy, the guard stays out of the way, as it does for the
+ * proxy setting.
  */
 internal fun YoutubeDLRequest.applyNetworkRouting(
     url: String,
     preferences: DownloadUtil.DownloadPreferences,
+    userProxyInTemplate: Boolean = false,
 ): YoutubeDLRequest =
     apply {
         when {
             preferences.proxy -> enableProxy(preferences.proxyUrl)
-            StreamClassifier.shouldPreflightUrl(url) -> enableProxy(GuardProxy.url(ipv4Only = preferences.forceIpv4))
+            userProxyInTemplate -> Unit
+            StreamClassifier.shouldRouteThroughGuard(
+                url,
+                guardKnownExtractorHosts = preferences.guardKnownExtractorHosts,
+            ) -> enableProxy(GuardProxy.url(ipv4Only = preferences.forceIpv4))
         }
         if (preferences.forceIpv4) addOption("-4")
     }

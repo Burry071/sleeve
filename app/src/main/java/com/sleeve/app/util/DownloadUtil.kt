@@ -15,6 +15,7 @@ import com.sleeve.app.download.engine.GhostFailoverException
 import com.sleeve.app.download.engine.GhostSsrfBlockedException
 import com.sleeve.app.download.engine.GhostUnresolvedHostException
 import com.sleeve.app.download.engine.GhostHttpTransferEngine
+import com.sleeve.app.download.engine.GuardProxy
 import com.sleeve.app.download.engine.Nm3u8TransferEngine
 import com.sleeve.app.download.engine.TransferJob
 import com.sleeve.app.download.engine.YtDlpExtractor
@@ -248,9 +249,17 @@ object DownloadUtil {
         // Keep all audio tracks when N_m3u8DL-RE downloads a multi-track manifest.
         // Defaulted so backups written before this field still decode.
         val keepAllAudioTracks: Boolean = false,
+        // Route known extractor hosts (YouTube, playlists, cookie runs)
+        // through GuardProxy. Internal rollback flag, default on; not in
+        // settings UI. Defaulted so older backups still decode.
+        val guardKnownExtractorHosts: Boolean = true,
     ) {
         companion object {
-            val EMPTY: DownloadPreferences = DownloadPreferencesFactory.EMPTY
+            // A getter, not a stored field: DownloadPreferencesFactory.EMPTY builds a
+            // DownloadPreferences, so whichever class initialized first would leave
+            // this field null if it were read during the other's static init.
+            val EMPTY: DownloadPreferences
+                get() = DownloadPreferencesFactory.EMPTY
 
             fun createFromPreferences(): DownloadPreferences =
                 DownloadPreferencesFactory.createFromPreferences()
@@ -480,20 +489,34 @@ object DownloadUtil {
             runCatching {
                 FileUtil.writeContentToFile(template.template, configFile)
                 val request =
-                    YtDlpExtractor.buildCustomCommandBaseRequest(urlList, preferences).apply {
-                        addOption(
-                            "--config-locations",
-                            configFile.absolutePath,
+                    YtDlpExtractor.buildCustomCommandBaseRequest(
+                            urlList,
+                            preferences,
+                            userProxyInTemplate =
+                                YtDlpExtractor.templateSetsProxy(template.template),
                         )
-                        if (preferences.cookies) {
-                            enableCookies(this, preferences.userAgentString)
+                        .apply {
+                            addOption(
+                                "--config-locations",
+                                configFile.absolutePath,
+                            )
+                            if (preferences.cookies) {
+                                enableCookies(this, preferences.userAgentString)
+                            }
+                            addOption("--")
                         }
-                        addOption("--")
-                    }
 
                 ytdlpEngineGate.use {
                     YoutubeDL.getInstance()
-                        .execute(request = request, processId = taskId, callback = progressCallback)
+                        .execute(
+                            request = request,
+                            processId = taskId,
+                            // Tool output can echo the --proxy URL; never
+                            // surface the guard secret in progress lines.
+                            callback = { progress, eta, line ->
+                                progressCallback(progress, eta, GuardProxy.redact(line))
+                            },
+                        )
                 }
             }
         } finally {

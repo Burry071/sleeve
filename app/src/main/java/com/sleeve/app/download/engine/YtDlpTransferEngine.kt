@@ -66,7 +66,10 @@ internal object YtDlpTransferEngine : TransferEngine {
                     failoverReason = job.failoverReason,
                 )
             )
-            val telemetryCallback: ((Float, Long, String) -> Unit)? = { progress, etaInSeconds, line ->
+            val telemetryCallback: ((Float, Long, String) -> Unit)? = { progress, etaInSeconds, rawLine ->
+                // Tool output can echo the --proxy URL; redact once here
+                // so progress state and logs never carry the guard secret.
+                val line = GuardProxy.redact(rawLine)
                 parseYtDlpLineProgress(
                         taskId = job.taskId,
                         line = line,
@@ -306,6 +309,15 @@ internal object YtDlpTransferEngine : TransferEngine {
                 if (!job.isActive() || attemptFailure is YoutubeDL.CanceledException) {
                     return Result.failure(attemptFailure)
                 }
+                // A guard-proxy block is terminal on every rung, same as
+                // extraction; an origin 403 still rotates clients.
+                if (YtDlpExtractor.isGuardProxyBlock(failureMessage)) {
+                    Log.e(
+                        TRANSFER_TAG,
+                        "download blocked by guard proxy: ${GuardProxy.redact(failureMessage)}",
+                    )
+                    return Result.failure(attemptFailure)
+                }
                 // Extraction success is no media success: the parallel info
                 // call never touches the media host. Any rung-1/rung-2 failure
                 // costs one more attempt; the next rung re-extracts fresh.
@@ -313,7 +325,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                     Log.w(
                         TRANSFER_TAG,
                         "player_client=${clients ?: "<yt-dlp default>"} failure: " +
-                            "$failureMessage; rotating extraction clients",
+                            "${GuardProxy.redact(failureMessage)}; rotating extraction clients",
                     )
                     ExtractionClients.clear(job.taskId)
                     continue
@@ -341,7 +353,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                 Log.e(
                     TRANSFER_TAG,
                     "download failed on player_client=${clients ?: "<yt-dlp default>"}: " +
-                        "$failureMessage",
+                        GuardProxy.redact(failureMessage),
                 )
                 return Result.failure(attemptFailure)
             }

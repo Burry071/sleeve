@@ -182,7 +182,34 @@ class YtDlpExtractorTest {
         assertTrue("$guarded", guarded!!.startsWith("http://any:") && "@127.0.0.1:" in guarded)
         val v4 = proxyOf("https://files.example.org/v.mp4", empty.copy(forceIpv4 = true))
         assertTrue("$v4", v4!!.startsWith("http://v4:"))
-        assertEquals(null, proxyOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ", empty))
+        // Known extractor hosts route through the guard too now; the
+        // rollback flag restores the old unguarded YouTube routing.
+        val youtube = proxyOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ", empty)
+        assertTrue("$youtube", youtube!!.startsWith("http://any:") && "@127.0.0.1:" in youtube)
+        assertEquals(
+            null,
+            proxyOf(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                empty.copy(guardKnownExtractorHosts = false),
+            ),
+        )
+        // Unparseable signed URLs fail closed into the guard, flag or not.
+        val malformed = proxyOf("https://cdn.example.com/video?sig=a|b", empty)
+        assertTrue("$malformed", malformed!!.startsWith("http://any:"))
+        val malformedFlagOff =
+            proxyOf(
+                "https://cdn.example.com/video?sig=a|b",
+                empty.copy(guardKnownExtractorHosts = false),
+            )
+        assertTrue("$malformedFlagOff", malformedFlagOff!!.startsWith("http://any:"))
+        // User proxy still wins on known hosts, exactly one --proxy.
+        assertEquals(
+            "socks5://127.0.0.1:1080",
+            proxyOf(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                empty.copy(proxy = true, proxyUrl = "socks5://127.0.0.1:1080"),
+            ),
+        )
         assertEquals(
             "socks5://127.0.0.1:1080",
             proxyOf(
@@ -261,6 +288,10 @@ class YtDlpExtractorTest {
                 )
                 .buildCommand()
 
+        // Custom commands route through the guard before the template.
+        val proxyIndex = command.indexOf("--proxy")
+        assertTrue("custom command must carry guard proxy", proxyIndex >= 0)
+        assertTrue(command[proxyIndex + 1].startsWith("http://any:"))
         assertTrue(archiveApplied)
         assertTrue(command.containsPair("-P", "/tmp/cmd"))
         assertTrue(command.contains("--newline"))
@@ -268,6 +299,28 @@ class YtDlpExtractorTest {
         assertTrue(command.containsPair("--download-archive", "/tmp/archive.txt"))
         assertTrue(command.contains("--restrict-filenames"))
         assertFalse(command.contains("--config-locations"))
+    }
+
+    @Test
+    fun `guard proxy block stops the ladder and origin 403 does not`() {
+        assertTrue(
+            YtDlpExtractor.isGuardProxyBlock(
+                "ERROR: Unable to download webpage: Tunnel connection failed: 403 Forbidden",
+            ),
+        )
+        assertTrue(
+            YtDlpExtractor.isGuardProxyBlock(
+                "ERROR: ProxyError: Unable to connect to proxy",
+            ),
+        )
+        assertFalse(
+            YtDlpExtractor.isGuardProxyBlock(
+                "ERROR: [youtube] abc: HTTP Error 403: Forbidden",
+            ),
+        )
+        assertFalse(YtDlpExtractor.isGuardProxyBlock("ERROR: Sign in to confirm your age"))
+        assertFalse(YtDlpExtractor.isGuardProxyBlock(null))
+        assertFalse(YtDlpExtractor.isGuardProxyBlock(""))
     }
 
     @Test

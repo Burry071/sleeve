@@ -200,13 +200,30 @@ internal object YtDlpExtractor {
             }
             lastFailure = result.exceptionOrNull()
             if (lastFailure is YoutubeDL.CanceledException) return Result.failure(lastFailure!!)
+            // A guard-proxy block is terminal: every rung would hit the
+            // same 403. An origin 403 is client-specific and keeps the
+            // ladder moving, which is the whole point of the ladder.
+            if (isGuardProxyBlock(lastFailure?.message)) {
+                return Result.failure(lastFailure!!)
+            }
             Log.w(
                 TRANSFER_TAG,
                 "extraction failed${clients?.let { " (client $it)" } ?: ""}, " +
-                    "ladder continues: ${lastFailure?.message?.take(160)}",
+                    "ladder continues: ${GuardProxy.redact(lastFailure?.message.orEmpty()).take(160)}",
             )
         }
         return Result.failure(lastFailure ?: IllegalStateException("extraction failed"))
+    }
+
+    /**
+     * True only for a proxy-tunnel refusal (GuardProxy answered 403 to the
+     * CONNECT), never for an origin `HTTP Error 403: Forbidden`, which the
+     * client ladder exists to work around.
+     */
+    internal fun isGuardProxyBlock(message: String?): Boolean {
+        if (message.isNullOrEmpty()) return false
+        if ("HTTP Error 403" in message) return false
+        return "Tunnel connection failed: 403" in message || "ProxyError" in message
     }
 
     internal fun sanitizeCustomCommandUrls(raw: String): List<String> =
@@ -237,13 +254,97 @@ internal object YtDlpExtractor {
         return File(cacheDir, "config_${digest.take(16)}.txt")
     }
 
+    /**
+     * True when a custom-command template sets its own proxy: an argument that
+     * is `--proxy` or the unambiguous abbreviation `--prox`, bare or as
+     * `--proxy=URL`. The template is tokenized the way yt-dlp reads a config
+     * file (`shlex.split(..., comments=True)`), so a quoted `#` or a quoted
+     * `--proxy` inside another option's value is not mistaken for a comment or
+     * an option.
+     */
+    internal fun templateSetsProxy(template: String): Boolean =
+        configTokens(template).any {
+            val name = it.substringBefore('=')
+            name == "--proxy" || name == "--prox"
+        }
+
+    /** POSIX shell word splitting with `#` comments, as yt-dlp applies to a config file. */
+    internal fun configTokens(text: String): List<String> {
+        val tokens = mutableListOf<String>()
+        val current = StringBuilder()
+        var inToken = false
+        var i = 0
+        fun flush() {
+            if (inToken) tokens += current.toString()
+            current.clear()
+            inToken = false
+        }
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                c == '\'' -> {
+                    inToken = true
+                    val end = text.indexOf('\'', i + 1)
+                    if (end < 0) return tokens + (current.toString() + text.substring(i + 1))
+                    current.append(text, i + 1, end)
+                    i = end
+                }
+                c == '"' -> {
+                    inToken = true
+                    i++
+                    while (i < text.length && text[i] != '"') {
+                        if (text[i] == '\\' && i + 1 < text.length && text[i + 1] in "\"\\") i++
+                        current.append(text[i])
+                        i++
+                    }
+                }
+                c == '\\' -> {
+                    inToken = true
+                    if (i + 1 < text.length) {
+                        i++
+                        current.append(text[i])
+                    }
+                }
+                c == '#' -> {
+                    flush()
+                    while (i < text.length && text[i] != '\n') i++
+                }
+                c.isWhitespace() -> flush()
+                else -> {
+                    inToken = true
+                    current.append(c)
+                }
+            }
+            i++
+        }
+        flush()
+        return tokens
+    }
+
     internal fun buildCustomCommandBaseRequest(
         urlList: List<String>,
         preferences: DownloadPreferences,
         applyArchive: YoutubeDLRequest.() -> YoutubeDLRequest = { useDownloadArchive() },
+        userProxyInTemplate: Boolean = false,
     ): YoutubeDLRequest =
         with(preferences) {
             YoutubeDLRequest(urlList).apply {
+                // The template is attached later as --config-locations, and a
+                // command-line option beats a config-file one, so a guard
+                // --proxy added here would override the template's own.
+                // [userProxyInTemplate] therefore keeps the guard out.
+                // --proxy is run-global, so route on any URL that needs
+                // the guard, not just the first: with the rollback flag
+                // off, a known-host first URL must not leave a later
+                // unknown URL unguarded.
+                val routeUrl =
+                    urlList.firstOrNull {
+                        StreamClassifier.shouldRouteThroughGuard(
+                            it,
+                            guardKnownExtractorHosts = preferences.guardKnownExtractorHosts,
+                        )
+                    } ?: urlList.firstOrNull()
+                routeUrl?.let { applyNetworkRouting(it, preferences, userProxyInTemplate) }
                 commandDirectory.takeIf { it.isNotEmpty() }?.let { addOption("-P", it) }
                 addOption("--newline")
                 if (aria2c) {
