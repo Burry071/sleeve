@@ -9,12 +9,20 @@ import kotlinx.serialization.json.Json
  * Reads http(s) `video` / `audio` / `source` URLs and iframe `src` values,
  * including same-origin frames. Cross-origin frame documents stay unread;
  * their network requests are still intercepted. `blob:` URLs are skipped
- * here because they are not a file the app can fetch.
+ * here because they are not a file the app can fetch. One `{type:"player"}`
+ * entry with no URL marks a page that has a media element or a fullscreen-capable
+ * iframe, so the browser can say "Press Play" even when nothing is downloadable yet.
  */
 internal val BROWSER_PLAYER_PROBE_JS: String =
     """
     (function(){
       var out = [];
+      var player = false;
+      function markPlayer() {
+        if (player) return;
+        player = true;
+        out.push({url: '', type: 'player'});
+      }
       function add(url, type) {
         if (!url || out.length >= 40) return;
         var u = String(url);
@@ -30,9 +38,14 @@ internal val BROWSER_PLAYER_PROBE_JS: String =
           var el = nodes[i];
           var tag = (el.tagName || '').toUpperCase();
           if (tag === 'IFRAME') {
+            var allow = (el.getAttribute('allow') || '').toLowerCase();
+            if (el.hasAttribute('allowfullscreen') || allow.indexOf('fullscreen') >= 0) {
+              markPlayer();
+            }
             add(el.src || el.getAttribute('src') || '', '');
             try { walk(el.contentDocument); } catch (e2) {}
           } else {
+            if (tag === 'VIDEO' || tag === 'AUDIO') markPlayer();
             add(
               el.currentSrc || el.src || el.getAttribute('src') || '',
               el.type || el.getAttribute('type') || ''
@@ -66,14 +79,9 @@ internal fun capturesFromPlayerProbe(
     userAgent: String = "",
     detectedAtMs: Long = System.currentTimeMillis(),
 ): List<StreamCapture> {
-    val text = unwrapProbePayload(payload) ?: return emptyList()
-    val hits =
-        runCatching {
-                probeJson.decodeFromString(ListSerializer(ProbeHit.serializer()), text)
-            }
-            .getOrNull() ?: return emptyList()
     val found = LinkedHashMap<String, StreamCapture>()
-    for (hit in hits) {
+    for (hit in probeHits(payload)) {
+        if (hit.url.isBlank()) continue
         if (found.size >= MAX_PROBE_HITS) break
         val captures =
             capturesForBrowserRequest(
@@ -90,6 +98,17 @@ internal fun capturesFromPlayerProbe(
         }
     }
     return found.values.toList()
+}
+
+/** True when the probe saw a video, audio or player iframe on the page. */
+internal fun probeFoundPlayer(payload: String?): Boolean =
+    probeHits(payload).any { it.url.isBlank() && it.type == "player" }
+
+private fun probeHits(payload: String?): List<ProbeHit> {
+    val text = unwrapProbePayload(payload) ?: return emptyList()
+    return runCatching { probeJson.decodeFromString(ListSerializer(ProbeHit.serializer()), text) }
+        .getOrNull()
+        .orEmpty()
 }
 
 private fun unwrapProbePayload(payload: String?): String? {

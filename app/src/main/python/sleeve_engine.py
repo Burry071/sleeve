@@ -949,7 +949,7 @@ class SegmentedHttpStep:
                 conn.request("HEAD", target, headers=headers)
                 resp = conn.getresponse()
                 resp.read(16)
-                print(f"[engine] head {parsed.netloc} -> {resp.status}")
+                print(f"[engine] head {parsed.hostname} -> {resp.status}")
                 if resp.status in (301, 302, 303, 307, 308):
                     location = resp.getheader("Location")
                     self._release(conn, resp)
@@ -991,7 +991,7 @@ class SegmentedHttpStep:
         head_etag, head_last_mod = self._extract_validators(resp)
         probe_etag, probe_last_mod = None, None
         self._release(conn, resp)
-        print(f"[engine] probe final={urllib.parse.urlsplit(url).netloc} status={resp.status} ranges={accept_ranges} len={length}")
+        print(f"[engine] probe final={urllib.parse.urlsplit(url).hostname} status={resp.status} ranges={accept_ranges} len={length}")
         if not accept_ranges or length is None:
             conn2, target2, url2, resp2 = self._request_range(url, 0, 0)
             try:
@@ -1053,10 +1053,10 @@ class SegmentedHttpStep:
                     self._validate_url(next_url)
                     if _url_origin(next_url) != _url_origin(url):
                         headers = _strip_sensitive_headers(headers)
-                    print(f"[engine] range GET redirect {redirects} -> {location[:120]}")
+                    print(f"[engine] range GET redirect {redirects} -> {urllib.parse.urlsplit(next_url).hostname}")
                     url = next_url
                     continue
-                print(f"[engine] range GET {parsed.netloc} -> {resp.status}")
+                print(f"[engine] range GET {parsed.hostname} -> {resp.status}")
                 return conn, target, url, resp
             except Exception:
                 self._release(conn, resp)
@@ -1232,7 +1232,7 @@ class SegmentedHttpStep:
     def run(self):
         self.state = RUNNING
         aborted_by_error = False
-        print(f"[engine] step started: {self.url[:140]}")
+        print(f"[engine] step started: {urllib.parse.urlsplit(self.url).hostname}")
         try:
             total, accept_ranges = self.probe()
             print(f"[engine] run probe: total={self.total} ranges={accept_ranges}")

@@ -278,8 +278,15 @@ class App : Application(), ImageLoaderFactory {
             if (!serviceState.started) {
                 // Started + foreground: the process stays alive with no
                 // activity on screen while tasks are in the queue.
-                ContextCompat.startForegroundService(context.applicationContext, intent)
-                serviceState.started = true
+                // Android 12+ throws ForegroundServiceStartNotAllowedException
+                // when the app may not start a foreground service right now.
+                // Downloads still run while the app is alive, so keep going.
+                serviceState.started =
+                    runCatching {
+                            ContextCompat.startForegroundService(context.applicationContext, intent)
+                        }
+                        .onFailure { Log.w(TAG, "download service could not be started", it) }
+                        .isSuccess
             }
         }
 
@@ -365,12 +372,13 @@ class App : Application(), ImageLoaderFactory {
                 .build()
 
         /**
-         * The service was destroyed for good (not merely unbound): a later
-         * [startService] must start it again instead of trusting a stale flag.
+         * The started half is gone (destroyed, or stopped after Android refused
+         * the badge): a later [startService] must start it again instead of
+         * trusting a stale flag.
          * The binding half is owned by [connection], which clears it when the
          * registration actually goes away.
          */
-        fun onDownloadServiceDestroyed() {
+        fun onDownloadServiceStopped() {
             serviceState.started = false
         }
 

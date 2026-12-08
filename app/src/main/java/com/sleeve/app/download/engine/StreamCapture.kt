@@ -26,6 +26,10 @@ data class StreamCapture(
     val estimatedSizeBytes: Long = -1L,
     val label: String = "",
     val detectedAtMs: Long = System.currentTimeMillis(),
+    /** A yt-dlp page found inside an iframe (often a trailer), not the page itself. */
+    val embedded: Boolean = false,
+    /** The page's document.title, used for the row and the file name. */
+    val pageTitle: String = "",
 ) {
     /** Clean lowercase host stripped of `www.`, using `java.net.URI`, never throwing. */
     fun hostDisplay(): String =
@@ -66,6 +70,7 @@ data class StreamCapture(
 
     /** Clean human filename/label without query string, blank-safe. */
     fun suggestedTitle(): String {
+        if (pageTitle.isNotBlank() && !embedded) return pageTitle
         val cleanLabel =
             label
                 .replace("\r", "")
@@ -111,6 +116,45 @@ data class StreamCapture(
         return hostDisplay().ifBlank { "stream" }
     }
 }
+
+private const val MAX_PAGE_TITLE_CHARS = 120
+private val WHITESPACE = Regex("\\s+")
+
+private val TITLE_SEPARATOR = Regex("\\s+[-|\u2013\u2014]\\s+")
+private val SITE_NOISE_WORDS =
+    setOf("watch", "free", "online", "hd", "full", "movie", "movies", "stream", "streaming", "tv")
+
+/**
+ * document.title as one short line for the row and the file name. WebView
+ * reports the URL when a page has no title, and that is not worth showing, so
+ * it comes back blank. A trailing " - YouTube" or " | Watch Free" goes: the
+ * last part is dropped when it names the site or is two or more filler words.
+ */
+internal fun cleanPageTitle(raw: String?, pageUrl: String = ""): String {
+    var title = raw.orEmpty().replace(WHITESPACE, " ").trim()
+    if ("://" in title || (' ' !in title && '/' in title)) return ""
+    val site =
+        runCatching { URI(pageUrl.trim()).host }.getOrNull().orEmpty()
+            .lowercase().removePrefix("www.").removePrefix("m.").substringBefore('.')
+    repeat(2) {
+        val cut = TITLE_SEPARATOR.findAll(title).lastOrNull() ?: return@repeat
+        val head = title.substring(0, cut.range.first).trim()
+        val tail = title.substring(cut.range.last + 1).lowercase()
+        val words = tail.split(' ').filter { it.isNotBlank() }
+        val namesSite = site.length >= 3 && tail.filter { it.isLetterOrDigit() } == site
+        val filler = words.size >= 2 && words.all { it in SITE_NOISE_WORDS }
+        if (head.isNotEmpty() && (namesSite || filler)) title = head
+    }
+    return title.take(MAX_PAGE_TITLE_CHARS).trim()
+}
+
+/**
+ * A title from onReceivedTitle for the page on screen. An SPA can report the
+ * previous video's title again after pushState, so a title equal to the one
+ * the last page had is not trusted for the new page.
+ */
+internal fun freshPageTitle(raw: String?, pageUrl: String, previousPageTitle: String): String =
+    cleanPageTitle(raw, pageUrl).takeIf { it != previousPageTitle }.orEmpty()
 
 /**
  * Process-local, in-memory LRU vault for sensitive session headers (`Cookie`,

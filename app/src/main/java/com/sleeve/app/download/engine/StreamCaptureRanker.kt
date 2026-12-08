@@ -7,6 +7,8 @@ import kotlin.math.ln
 data class RankedStreamBuckets(
     val primary: List<StreamCapture>,
     val other: List<StreamCapture>,
+    /** Players embedded in the page, such as a YouTube trailer. Never ranked above [primary]. */
+    val embedded: List<StreamCapture> = emptyList(),
 )
 
 /**
@@ -164,21 +166,24 @@ object StreamCaptureRanker {
 
         val primary = mutableListOf<StreamCapture>()
         val other = mutableListOf<StreamCapture>()
+        val embedded = mutableListOf<StreamCapture>()
         for (capture in deduped.values) {
-            if (isSecondaryCapture(capture)) {
-                other.add(capture)
-            } else {
-                primary.add(capture)
+            when {
+                capture.embedded && capture.mediaKind == StreamMediaKind.PAGE ->
+                    embedded.add(capture)
+                isSecondaryCapture(capture) -> other.add(capture)
+                else -> primary.add(capture)
             }
         }
 
         primary.sortWith(PRIMARY_COMPARATOR)
+        embedded.sortWith(PRIMARY_COMPARATOR)
         other.sortWith(
             compareByDescending<StreamCapture> { it.detectedAtMs }
                 .thenBy { it.url },
         )
 
-        return RankedStreamBuckets(primary = primary, other = other)
+        return RankedStreamBuckets(primary = primary, other = other, embedded = embedded)
     }
 
     private val PRIMARY_COMPARATOR: Comparator<StreamCapture> =
@@ -247,6 +252,14 @@ object StreamCaptureRanker {
         val path = extractPath(capture.url)
         return MASTER_PLAYLIST_REGEX.containsMatchIn(path)
     }
+
+    /** "1080p" or "4K" when the URL or label names a resolution, else null. */
+    fun resolutionLabel(capture: StreamCapture): String? =
+        when (val height = detectResolutionHeight(capture.url, capture.label)) {
+            0L -> null
+            2160L -> "4K"
+            else -> "${height}p"
+        }
 
     private fun detectResolutionHeight(url: String, label: String): Long {
         val combined = "$label ${extractPathAndQuery(url)}"
@@ -329,6 +342,9 @@ object StreamCaptureRanker {
             estimatedSizeBytes = maxOf(existing.estimatedSizeBytes, incoming.estimatedSizeBytes),
             label = mergedLabel,
             detectedAtMs = maxOf(existing.detectedAtMs, incoming.detectedAtMs),
+            // Seen once as the page itself, it is not just an embed.
+            embedded = existing.embedded && incoming.embedded,
+            pageTitle = existing.pageTitle.ifBlank { incoming.pageTitle },
         )
     }
 

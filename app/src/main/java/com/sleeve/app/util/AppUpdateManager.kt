@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.sleeve.app.App
@@ -402,7 +403,13 @@ object AppUpdateManager {
                 .putExtra(UpdateDownloadService.EXTRA_VERSION, version)
                 .putExtra(UpdateDownloadService.EXTRA_APK_URL, apkUrl)
                 .putExtra(UpdateDownloadService.EXTRA_APK_DIGEST, digest)
-        ContextCompat.startForegroundService(context, intent)
+        // Android 12+ throws when the app may not start a foreground service
+        // right now. Show it as a failed update instead of crashing.
+        runCatching { ContextCompat.startForegroundService(context, intent) }
+            .onFailure {
+                Log.w(TAG, "update download could not start", it)
+                mutableState.value = State.Failed("could not start the download")
+            }
     }
 
     /**

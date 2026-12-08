@@ -646,6 +646,10 @@
     <string name="browser_detected_streams">Detected streams</string>
     <string name="browser_non_drm_note">Public, unencrypted streams only</string>
     <string name="browser_other_detected_files">Other detected files (%1$d)</string>
+    <string name="browser_embedded_videos">Embedded videos</string>
+    <string name="browser_press_play_hint">Press Play to detect the video</string>
+    <string name="browser_no_video_yet">No downloadable video found yet. Press Play</string>
+    <string name="browser_best">Best</string>
     <string name="browser_added_to_downloads">Added to Active downloads</string>
     <string name="browser_view_downloads">View</string>
     <string name="browser_stream_blocked">Stream URL is not supported</string>

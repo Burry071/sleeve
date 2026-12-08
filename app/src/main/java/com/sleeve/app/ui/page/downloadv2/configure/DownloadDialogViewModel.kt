@@ -6,6 +6,7 @@ import com.sleeve.app.database.objects.CommandTemplate
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskFactory
+import com.sleeve.app.download.engine.hostForLog
 import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.ghostengine.GhostEngine
@@ -460,7 +461,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                     runCatching { GhostEngine.galleryMatches(candidate) }
                         .onFailure { Log.e(TAG, "galleryMatches error: ${it.message}") }
                         .getOrDefault(false)
-                Log.i(TAG, "gallery pre-route: candidate=$candidate matched=$matched")
+                Log.i(TAG, "gallery pre-route: host=${hostForLog(candidate)} matched=$matched")
                 withContext(Dispatchers.Main) {
                     if (matched) {
                         if (!NetworkPolicy.canStartDownloads()) {

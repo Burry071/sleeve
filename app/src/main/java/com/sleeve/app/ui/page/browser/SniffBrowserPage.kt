@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -89,18 +90,23 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.engine.BROWSER_PLAYER_PROBE_JS
+import com.sleeve.app.download.engine.BrowserPageChange
 import com.sleeve.app.download.engine.SniffAdBlocker
 import com.sleeve.app.download.engine.StreamCapture
 import com.sleeve.app.download.engine.StreamCaptureRanker
 import com.sleeve.app.download.engine.StreamMediaKind
 import com.sleeve.app.download.engine.capturesForBrowserRequest
 import com.sleeve.app.download.engine.capturesFromPlayerProbe
+import com.sleeve.app.download.engine.classifyBrowserPageChange
 import com.sleeve.app.download.engine.enqueueCapturedStream
 import com.sleeve.app.download.engine.formatBrowserDisplayHost
-import com.sleeve.app.download.engine.resolvePageOffer
+import com.sleeve.app.download.engine.freshPageTitle
 import com.sleeve.app.download.engine.isAllowedBrowserNavigationUrl
 import com.sleeve.app.download.engine.isAllowedBrowserSubresourceUrl
 import com.sleeve.app.download.engine.normalizeUserAddressInput
+import com.sleeve.app.download.engine.probeFoundPlayer
+import com.sleeve.app.download.engine.resolvePageOffer
+import com.sleeve.app.download.engine.shouldShowNoVideoHint
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
 import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -165,6 +171,10 @@ fun SniffBrowserPage(
     var isLoading by remember { mutableStateOf(false) }
     var capturedStreams by remember { mutableStateOf<List<StreamCapture>>(emptyList()) }
     var showStreamSheet by remember { mutableStateOf(false) }
+    var pageTitle by remember { mutableStateOf("") }
+    var previousPageTitle by remember { mutableStateOf("") }
+    var pageHasPlayer by remember { mutableStateOf(false) }
+    var drmDetected by remember { mutableStateOf(false) }
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val webViewUaRef = remember { AtomicReference("") }
@@ -172,11 +182,15 @@ fun SniffBrowserPage(
     val capturedAuthHeaders = remember { ConcurrentHashMap<String, Map<String, String>>() }
 
     val rankedBuckets =
-        remember(capturedStreams) { StreamCaptureRanker.rankAndPartition(capturedStreams) }
-    val visibleOffers = rankedBuckets.primary + rankedBuckets.other
-    val offerCount = visibleOffers.size
+        remember(capturedStreams, pageTitle) {
+            val ranked = StreamCaptureRanker.rankAndPartition(capturedStreams)
+            if (pageTitle.isBlank()) ranked
+            else ranked.copy(primary = ranked.primary.map { it.copy(pageTitle = pageTitle) })
+        }
+    val offerCount =
+        rankedBuckets.primary.size + rankedBuckets.embedded.size + rankedBuckets.other.size
     val pageDownloadOnly =
-        offerCount == 1 && visibleOffers[0].mediaKind == StreamMediaKind.PAGE
+        offerCount == 1 && rankedBuckets.primary.singleOrNull()?.mediaKind == StreamMediaKind.PAGE
     val displayHost = remember(currentPageUrl) { formatBrowserDisplayHost(currentPageUrl) }
     var previousStreamCount by remember { mutableIntStateOf(0) }
 
@@ -191,6 +205,51 @@ fun SniffBrowserPage(
         if (urlFieldFocused) {
             runCatching { urlFocusRequester.requestFocus() }
         }
+    }
+
+    fun resolveOffer(url: String) {
+        scope.resolvePageOffer(pageGeneration.get(), pageGeneration, url) { page ->
+            capturedStreams = mergeCapturedStream(capturedStreams, page)
+        }
+    }
+
+    fun showPageUrl(url: String) {
+        currentPageUrlRef.set(url)
+        currentPageUrl = url
+        // Never replace what the user is typing.
+        if (!urlFieldFocused) addressText = url
+    }
+
+    fun beginPage(url: String) {
+        showPageUrl(url)
+        capturedAuthHeaders.clear()
+        capturedStreams = emptyList()
+        previousPageTitle = pageTitle.ifBlank { previousPageTitle }
+        pageTitle = ""
+        pageHasPlayer = false
+        drmDetected = false
+        pageGeneration.incrementAndGet()
+        resolveOffer(url)
+    }
+
+    // Shared by onPageStarted and doUpdateVisitedHistory. YouTube mobile moves
+    // between videos with history.pushState, which only the second one sees.
+    // A normal load reports the same URL to both, so only the first one counts.
+    fun onBrowserPageUrl(reportedUrl: String?, isReload: Boolean = false): BrowserPageChange {
+        val change = classifyBrowserPageChange(currentPageUrlRef.get(), reportedUrl)
+        val url = reportedUrl.orEmpty()
+        when (change) {
+            BrowserPageChange.IGNORED -> Unit
+            BrowserPageChange.NEW_PAGE -> beginPage(url)
+            BrowserPageChange.SAME_PAGE -> {
+                // An anchor or a replaceState rewrite: keep everything found so far.
+                if (url != currentPageUrlRef.get()) showPageUrl(url)
+                val hasPageOffer =
+                    capturedStreams.any { it.mediaKind == StreamMediaKind.PAGE && !it.embedded }
+                if (isReload && !hasPageOffer) resolveOffer(url)
+            }
+        }
+        return change
     }
 
     fun navigateToAddress(raw: String) {
@@ -208,16 +267,50 @@ fun SniffBrowserPage(
         focusManager.clearFocus()
         urlFieldFocused = false
         keyboardController?.hide()
-        addressText = target
-        currentPageUrl = target
-        currentPageUrlRef.set(target)
-        val gen = pageGeneration.incrementAndGet()
-        capturedStreams = emptyList()
-        capturedAuthHeaders.clear()
+        beginPage(target)
         webViewRef.value?.loadUrl(target)
-        scope.resolvePageOffer(gen, pageGeneration, target) { page ->
-            capturedStreams = mergeCapturedStream(capturedStreams, page)
-        }
+    }
+
+    // Embedded players are found by reading the DOM. onPageFinished runs this,
+    // and so does a pushState navigation, which never reaches onPageFinished.
+    fun schedulePlayerProbe(view: WebView) {
+        val gen = pageGeneration.get()
+        val probe =
+            Runnable {
+                if (webViewRef.value !== view || pageGeneration.get() != gen) {
+                    return@Runnable
+                }
+                runCatching {
+                    view.evaluateJavascript(BROWSER_PLAYER_PROBE_JS) { payload ->
+                        if (webViewRef.value !== view || pageGeneration.get() != gen) {
+                            return@evaluateJavascript
+                        }
+                        val probePageUrl = currentPageUrlRef.get()
+                        val probeUserAgent = webViewUaRef.get()
+                        scope.launch {
+                            val (found, hasPlayer) =
+                                withContext(Dispatchers.IO) {
+                                    capturesFromPlayerProbe(
+                                        payload = payload,
+                                        pageUrl = probePageUrl,
+                                        userAgent = probeUserAgent,
+                                    ) to probeFoundPlayer(payload)
+                                }
+                            if (webViewRef.value !== view || pageGeneration.get() != gen) {
+                                return@launch
+                            }
+                            if (hasPlayer) pageHasPlayer = true
+                            var next = capturedStreams
+                            for (capture in found) {
+                                next = mergeCapturedStream(next, capture)
+                            }
+                            capturedStreams = next
+                        }
+                    }
+                }
+            }
+        view.post(probe)
+        view.postDelayed(probe, PLAYER_PROBE_DELAY_MS)
     }
 
     BackHandler(enabled = canGoBack) { webViewRef.value?.goBack() }
@@ -317,6 +410,7 @@ fun SniffBrowserPage(
                                                         )
                                                     ) {
                                                         urlFieldFocused = false
+                                                        addressText = currentPageUrl
                                                     }
                                                 },
                                         decorationBox = { innerTextField ->
@@ -449,22 +543,19 @@ fun SniffBrowserPage(
                                     if (webViewRef.value !== view) return
                                     isLoading = true
                                     canGoBack = view?.canGoBack() == true
-                                    if (isAllowedBrowserNavigationUrl(url)) {
-                                        val safeUrl = url.orEmpty()
-                                        val previousUrl = currentPageUrlRef.getAndSet(safeUrl)
-                                        currentPageUrl = safeUrl
-                                        addressText = safeUrl
-                                        val gen =
-                                            if (previousUrl != safeUrl) {
-                                                capturedAuthHeaders.clear()
-                                                capturedStreams = emptyList()
-                                                pageGeneration.incrementAndGet()
-                                            } else {
-                                                pageGeneration.get()
-                                            }
-                                        scope.resolvePageOffer(gen, pageGeneration, safeUrl) { page ->
-                                            capturedStreams = mergeCapturedStream(capturedStreams, page)
-                                        }
+                                    onBrowserPageUrl(url)
+                                }
+
+                                override fun doUpdateVisitedHistory(
+                                    view: WebView?,
+                                    url: String?,
+                                    isReload: Boolean,
+                                ) {
+                                    if (webViewRef.value !== view || view == null) return
+                                    canGoBack = view.canGoBack()
+                                    val change = onBrowserPageUrl(url, isReload)
+                                    if (change == BrowserPageChange.NEW_PAGE) {
+                                        schedulePlayerProbe(view)
                                     }
                                 }
 
@@ -473,49 +564,7 @@ fun SniffBrowserPage(
                                     isLoading = false
                                     canGoBack = view.canGoBack()
                                     if (!isAllowedBrowserNavigationUrl(url)) return
-                                    val gen = pageGeneration.get()
-                                    val probe =
-                                        Runnable {
-                                            if (webViewRef.value !== view || pageGeneration.get() != gen) {
-                                                return@Runnable
-                                            }
-                                            runCatching {
-                                                view.evaluateJavascript(BROWSER_PLAYER_PROBE_JS) { payload ->
-                                                    if (
-                                                        webViewRef.value !== view ||
-                                                            pageGeneration.get() != gen
-                                                    ) {
-                                                        return@evaluateJavascript
-                                                    }
-                                                    val probePageUrl = currentPageUrlRef.get()
-                                                    val probeUserAgent = webViewUaRef.get()
-                                                    scope.launch {
-                                                        val found =
-                                                            withContext(Dispatchers.IO) {
-                                                                capturesFromPlayerProbe(
-                                                                    payload = payload,
-                                                                    pageUrl = probePageUrl,
-                                                                    userAgent = probeUserAgent,
-                                                                )
-                                                            }
-                                                        if (
-                                                            found.isEmpty() ||
-                                                                webViewRef.value !== view ||
-                                                                pageGeneration.get() != gen
-                                                        ) {
-                                                            return@launch
-                                                        }
-                                                        var next = capturedStreams
-                                                        for (capture in found) {
-                                                            next = mergeCapturedStream(next, capture)
-                                                        }
-                                                        capturedStreams = next
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    view.post(probe)
-                                    view.postDelayed(probe, PLAYER_PROBE_DELAY_MS)
+                                    schedulePlayerProbe(view)
                                 }
 
                                 override fun shouldInterceptRequest(
@@ -599,12 +648,32 @@ fun SniffBrowserPage(
                                     loadingProgress = newProgress.coerceIn(0, 100)
                                     canGoBack = view?.canGoBack() == true
                                 }
+
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    if (webViewRef.value !== view) return
+                                    pageTitle =
+                                        freshPageTitle(title, currentPageUrlRef.get(), previousPageTitle)
+                                }
+
+                                // Nothing is ever granted: no camera, mic, location or
+                                // protected media. A protected media request means the
+                                // player wants DRM, which Sleeve can't download.
+                                override fun onPermissionRequest(request: PermissionRequest?) {
+                                    if (request == null) return
+                                    if (
+                                        PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID in
+                                            request.resources.orEmpty()
+                                    ) {
+                                        drmDetected = true
+                                    }
+                                    request.deny()
+                                }
                             }
 
                         webViewRef.value = this
                         val resumeTarget = currentPageUrl.ifBlank { initialTarget.orEmpty() }
                         if (isAllowedBrowserNavigationUrl(resumeTarget)) {
-                            currentPageUrlRef.set(resumeTarget)
+                            beginPage(resumeTarget)
                             loadUrl(resumeTarget)
                         }
                     }
@@ -682,12 +751,48 @@ fun SniffBrowserPage(
                     }
                 }
             }
+
+            // Says why there is no download button on a page that has a player.
+            AnimatedVisibility(
+                visible =
+                    shouldShowNoVideoHint(
+                        pageUrl = currentPageUrl,
+                        offerCount = offerCount,
+                        isLoading = isLoading,
+                        hasPlayer = pageHasPlayer,
+                        drmDetected = drmDetected,
+                    ),
+                modifier =
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    shadowElevation = 2.dp,
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (drmDetected) R.string.card_error_drm_unsupported
+                                else R.string.browser_no_video_yet
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    )
+                }
+            }
         }
     }
 
     if (showStreamSheet) {
         SniffStreamSheet(
             buckets = rankedBuckets,
+            drmDetected = drmDetected,
             onGrabStream = { capture ->
                 view.slightHapticFeedback()
                 showStreamSheet = false

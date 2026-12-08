@@ -648,3 +648,7 @@ internal fun replaceFileSafely(source: File, target: File): Boolean {
     backup.renameTo(target)
     return false
 }
+
+/** Host only, for logs: a media URL's path and query can carry signed tokens. */
+internal fun hostForLog(url: String): String =
+    runCatching { URI(url.trim()).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "?"

@@ -1,5 +1,6 @@
 package com.sleeve.app
 
+import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
@@ -66,14 +67,16 @@ class UpdateDownloadService : Service(), KoinComponent {
         if (downloadJob?.isActive == true) {
             val percent =
                 (AppUpdateManager.state.value as? AppUpdateManager.State.Downloading)?.progress ?: 0
-            startForeground(
+            promote(
                 NotificationUtil.UPDATE_NOTIFICATION_ID,
                 NotificationUtil.notifyUpdateDownloading(version, percent),
             )
             return START_NOT_STICKY
         }
 
-        startForeground(
+        // A refused badge still downloads: the transfer runs here and stops
+        // the service when it ends, it just has no foreground protection.
+        promote(
             NotificationUtil.UPDATE_NOTIFICATION_ID,
             NotificationUtil.notifyUpdateDownloading(version, 0),
         )
@@ -120,15 +123,30 @@ class UpdateDownloadService : Service(), KoinComponent {
     }
 
     /**
+     * Android 12+ can refuse the badge with ForegroundServiceStartNotAllowedException.
+     * The system clears the startForegroundService() deadline before throwing it,
+     * so the service may carry on without the badge instead of crashing the app.
+     */
+    private fun promote(id: Int, notification: Notification): Boolean =
+        try {
+            startForeground(id, notification)
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "foreground promotion failed, running without it", e)
+            false
+        }
+
+    /**
      * Satisfies Android 12+'s startForegroundService() contract before stopping
      * when the service was launched for a disabled or malformed APK update.
      */
     private fun stopSafely(startId: Int) {
-        runCatching {
-            startForeground(
+        if (
+            promote(
                 NotificationUtil.UPDATE_NOTIFICATION_ID,
                 NotificationUtil.notifyUpdateDownloading("", 0),
             )
+        ) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
         NotificationUtil.cancelUpdateNotifications()
@@ -142,13 +160,13 @@ class UpdateDownloadService : Service(), KoinComponent {
      */
     private fun startEngineUpdate(taskId: String?, startId: Int): Int {
         if (downloadJob?.isActive == true) {
-            startForeground(
+            promote(
                 NotificationUtil.YTDLP_UPDATE_NOTIFICATION_ID,
                 NotificationUtil.notifyYtdlpUpdating(),
             )
             return START_NOT_STICKY
         }
-        startForeground(
+        promote(
             NotificationUtil.YTDLP_UPDATE_NOTIFICATION_ID,
             NotificationUtil.notifyYtdlpUpdating(),
         )

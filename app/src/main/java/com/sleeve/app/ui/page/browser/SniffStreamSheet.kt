@@ -35,13 +35,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.download.engine.RankedStreamBuckets
 import com.sleeve.app.download.engine.StreamCapture
+import com.sleeve.app.download.engine.StreamCaptureRanker
 import com.sleeve.app.download.engine.StreamMediaKind
+import com.sleeve.app.download.engine.showsDrmNote
 import com.sleeve.app.util.toFileSizeText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,11 +55,13 @@ fun SniffStreamSheet(
     buckets: RankedStreamBuckets,
     onGrabStream: (StreamCapture) -> Unit,
     onDismissRequest: () -> Unit,
+    drmDetected: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showOtherFiles by remember(buckets.primary.isEmpty()) {
-        mutableStateOf(buckets.primary.isEmpty())
-    }
+    val onlyOther = buckets.primary.isEmpty() && buckets.embedded.isEmpty()
+    var showOtherFiles by remember(onlyOther) { mutableStateOf(onlyOther) }
+    // "Best" only means something when there is a choice.
+    val markBest = buckets.primary.size > 1
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -72,7 +79,11 @@ fun SniffStreamSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = stringResource(R.string.browser_non_drm_note),
+                        text =
+                            stringResource(
+                                if (showsDrmNote(drmDetected, buckets)) R.string.card_error_drm_unsupported
+                                else R.string.browser_non_drm_note
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
@@ -96,11 +107,45 @@ fun SniffStreamSheet(
                 itemsIndexed(
                     items = buckets.primary,
                     key = { index, capture -> "primary:$index:${capture.url}" },
-                ) { _, capture ->
+                ) { index, capture ->
                     StreamCaptureRow(
                         capture = capture,
+                        best = markBest && index == 0,
                         onClick = { onGrabStream(capture) },
                     )
+                }
+
+                if (buckets.embedded.isNotEmpty()) {
+                    item(key = "embedded_header") {
+                        Column(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.browser_embedded_videos),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (buckets.primary.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.browser_press_play_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(
+                        items = buckets.embedded,
+                        key = { index, capture -> "embedded:$index:${capture.url}" },
+                    ) { _, capture ->
+                        StreamCaptureRow(
+                            capture = capture,
+                            onClick = { onGrabStream(capture) },
+                        )
+                    }
                 }
 
                 if (buckets.other.isNotEmpty()) {
@@ -154,13 +199,32 @@ fun SniffStreamSheet(
 private fun StreamCaptureRow(
     capture: StreamCapture,
     onClick: () -> Unit,
+    best: Boolean = false,
 ) {
     val title =
         capture.suggestedTitle().ifBlank { capture.label.ifBlank { capture.hostDisplay() } }
     val host = capture.hostDisplay()
     val sizeText =
         if (capture.estimatedSizeBytes > 0L) capture.estimatedSizeBytes.toFileSizeText() else null
-    val metadata = listOfNotNull(host.takeIf { it.isNotBlank() }, sizeText).joinToString(" · ")
+    val details =
+        listOfNotNull(
+                StreamCaptureRanker.resolutionLabel(capture)?.takeIf { it != title },
+                sizeText,
+                host.takeIf { it.isNotBlank() },
+            )
+            .joinToString(" · ")
+    val bestText = stringResource(R.string.browser_best)
+    val bestColor = MaterialTheme.colorScheme.primary
+    val metadata =
+        buildAnnotatedString {
+            if (best) {
+                withStyle(SpanStyle(color = bestColor, fontWeight = FontWeight.SemiBold)) {
+                    append(bestText)
+                }
+                if (details.isNotEmpty()) append(" · ")
+            }
+            append(details)
+        }
 
     Surface(
         onClick = onClick,

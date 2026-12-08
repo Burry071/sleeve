@@ -140,7 +140,7 @@ class BrowserDownloadOfferTest {
                 pageUrl = "https://movies.example/watch/1",
             )
         assertEquals(StreamMediaKind.PAGE, capture?.mediaKind)
-        assertEquals("Embedded player", capture?.label)
+        assertEquals("Embedded YouTube video", capture?.label)
         assertEquals("https://movies.example/watch/1", capture?.referer)
     }
 
@@ -229,7 +229,7 @@ class BrowserDownloadOfferTest {
         assertEquals(1, embeddedYouTube.size)
         assertEquals(StreamMediaKind.PAGE, embeddedYouTube[0].mediaKind)
         assertEquals("https://www.youtube.com/watch?v=$videoId", embeddedYouTube[0].url)
-        assertEquals("Embedded player", embeddedYouTube[0].label)
+        assertEquals("Embedded YouTube video", embeddedYouTube[0].label)
 
         assertTrue(
             capturesForBrowserRequest(

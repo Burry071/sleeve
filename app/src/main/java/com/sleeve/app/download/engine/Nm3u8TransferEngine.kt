@@ -426,7 +426,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 )
             )
 
-            Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over $taskId -> $manifestUrl")
+            Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over $taskId (${hostForLog(manifestUrl)})")
             process =
                 runCatching {
                     ProcessBuilder(args)

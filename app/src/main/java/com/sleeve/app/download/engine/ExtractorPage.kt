@@ -85,16 +85,21 @@ internal fun extractorPageCapture(
     val embedded =
         pageUrl.isNotBlank() &&
             isAllowedBrowserNavigationUrl(pageUrl) &&
-            StreamCaptureRanker.normalizeUrlKey(trimmed) !=
-                StreamCaptureRanker.normalizeUrlKey(pageUrl)
+            !isSameDocument(trimmed, pageUrl)
     return StreamCapture(
         url = trimmed,
         mediaKind = StreamMediaKind.PAGE,
         referer = if (embedded) pageUrl.trim() else "",
         origin = SessionHeaderVault.normalizeOrigin(trimmed).orEmpty(),
         userAgent = userAgent.replace("\r", "").replace("\n", "").trim(),
-        label = if (embedded) "Embedded player" else "This page",
+        label =
+            when {
+                !embedded -> "This page"
+                isYouTubeUrl(trimmed) -> "Embedded YouTube video"
+                else -> "Embedded player"
+            },
         detectedAtMs = detectedAtMs,
+        embedded = embedded,
     )
 }
 

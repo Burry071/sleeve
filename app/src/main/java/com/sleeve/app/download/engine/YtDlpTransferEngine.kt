@@ -268,7 +268,6 @@ internal object YtDlpTransferEngine : TransferEngine {
                             )
                         )
 
-                        for (s in request.buildCommand()) Log.d(TRANSFER_TAG, s)
                     }
                             .runCatching {
                                 ytdlpEngineGate.use {
