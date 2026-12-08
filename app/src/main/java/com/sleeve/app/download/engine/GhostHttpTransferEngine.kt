@@ -379,10 +379,9 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 // A single selected format is the exact file yt-dlp would save —
                 // unknown codecs (generic extractor reports acodec=null) are fine.
 
-                val url = candidate.url!!
-                if (!isSafeRemoteUrl(url)) {
-                    Log.d(TRANSFER_TAG, "Ghost handoff skipped: unsafe url")
-                    return null
+                unsafeUrlRefusal(candidate.url!!)?.let {
+                    Log.w(TRANSFER_TAG, "Ghost refused: ${it.message}")
+                    return Result.failure(it)
                 }
                 if (isManifestCandidate(candidate, videoInfo.extractorKey)) {
                     Log.d(TRANSFER_TAG, "Ghost handoff skipped: segmented manifest url")
@@ -560,12 +559,10 @@ internal object GhostHttpTransferEngine : TransferEngine {
             )
         }
 
-        val reason =
-            outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown"
-        val failover = classifyFailoverReason(outcome)
-        Log.w(TRANSFER_TAG, "Ghost engine failed for $taskId: $reason")
+        Log.w(TRANSFER_TAG, "Ghost engine failed for $taskId: ${outcome?.error}")
+        val failure = planGhostFailure(outcome)
         val downloadDirFile = File(downloadDir)
-        if (shouldPreserveCheckpointOnOutcome(outcome, failover)) {
+        if (failure.keepCheckpoint) {
             // Keep `$fileName.sleeve.meta.json` and `$fileName.parts-*` intact so
             // Resume picks up where the transfer dropped, while removing any
             // partial output or `.tmp` staging file so retries resolve to the
@@ -578,10 +575,38 @@ internal object GhostHttpTransferEngine : TransferEngine {
             clearGhostArtifactsForFile(downloadDirFile, fileName)
             deleteSafeRegularFileInDir(downloadDirFile, fileName)
         }
-        if (failover != null) {
-            return Result.failure(GhostFailoverException(failover, "Ghost engine: $reason"))
+        return Result.failure(failure.error)
+    }
+
+    internal data class GhostFailurePlan(val keepCheckpoint: Boolean, val error: Exception)
+
+    /**
+     * What a failed Ghost outcome means for the ladder and the resume journal.
+     * An SSRF block and a DNS miss in the pin are terminal: neither is a
+     * failover, so the ladder never hands the URL on. A DNS miss is retryable
+     * and keeps its checkpoint even when a failover reason was also recorded.
+     */
+    internal fun planGhostFailure(outcome: GhostEngine.EngineProgress?): GhostFailurePlan {
+        val reason = outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown"
+        if (outcome?.ssrfBlocked == true) {
+            return GhostFailurePlan(
+                keepCheckpoint = false,
+                error = GhostSsrfBlockedException("Blocked unsafe direct URL ($reason)"),
+            )
         }
-        return Result.failure(YoutubeDLException("Ghost engine: $reason"))
+        if (outcome?.dnsUnresolved == true) {
+            return GhostFailurePlan(
+                keepCheckpoint = shouldPreserveCheckpointOnOutcome(outcome, failoverReason = null),
+                error = GhostUnresolvedHostException("Unable to resolve host ($reason)"),
+            )
+        }
+        val failover = classifyFailoverReason(outcome)
+        return GhostFailurePlan(
+            keepCheckpoint = shouldPreserveCheckpointOnOutcome(outcome, failover),
+            error =
+                if (failover != null) GhostFailoverException(failover, "Ghost engine: $reason")
+                else YoutubeDLException("Ghost engine: $reason"),
+        )
     }
 
     private fun resolveSubworkerCount(appContext: Context): Int {
@@ -600,6 +625,20 @@ private const val MAX_SWEEP_RECURSION_DEPTH = 32
 private const val GHOST_LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 
 internal data class TaskArtifactTarget(val downloadDir: String, val fileName: String)
+
+/**
+ * Ghost refused the transfer because a connect or redirect target resolved to
+ * loopback/private/link-local/metadata space. Terminal: the download ladder
+ * must not retry it through yt-dlp, whose own DNS lookup is not pinned.
+ */
+internal class GhostSsrfBlockedException(message: String) : IllegalArgumentException(message)
+
+/**
+ * Ghost could not resolve the host it pins its socket to. A plain network
+ * error (shown as "Unable to resolve host", retryable), but terminal for the
+ * ladder: yt-dlp does its own unpinned DNS, so it must not get a second try.
+ */
+internal class GhostUnresolvedHostException(message: String) : java.net.UnknownHostException(message)
 
 /**
  * Typed failure returned when Ghost hits an upstream refusal (403/429/503) or
@@ -631,6 +670,19 @@ internal fun classifyFailoverReason(outcome: GhostEngine.EngineProgress?): Strin
         else -> null
     }
 }
+
+/**
+ * The terminal error for a media URL the guard refuses, or null when it is
+ * safe. Ghost and N_m3u8DL-RE return it instead of "not handled", so the
+ * ladder stops rather than passing the same URL down to yt-dlp.
+ */
+internal fun unsafeUrlRefusal(url: String): Exception? =
+    when (evaluateRemoteUrl(url)) {
+        RemoteUrlVerdict.SAFE -> null
+        RemoteUrlVerdict.UNSAFE -> GhostSsrfBlockedException("Blocked unsafe direct URL")
+        RemoteUrlVerdict.UNRESOLVED ->
+            GhostUnresolvedHostException("Unable to resolve host \"${hostOfUrl(url)}\"")
+    }
 
 internal fun subworkersForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
     if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= GHOST_LOW_RAM_THRESHOLD_BYTES)) {

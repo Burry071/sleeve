@@ -201,6 +201,30 @@ class GhostPerTaskFlowTest {
     }
 
     @Test
+    fun `parseEngineProgress carries the python ssrf block flag`() {
+        val blocked =
+            json.parseToJsonElement(
+                    """{"state":"error","error":"ssrf blocked: x resolved to non-public 127.0.0.1","ssrfBlocked":true}"""
+                )
+                .jsonObject
+        val parsed = parseEngineProgress("t-ssrf", blocked)
+        assertTrue(parsed.ssrfBlocked)
+        // Older payloads without the key stay unblocked.
+        val legacy = json.parseToJsonElement("""{"state":"error","error":"boom"}""").jsonObject
+        assertFalse(parseEngineProgress("t-legacy", legacy).ssrfBlocked)
+        assertFalse(parseEngineProgress("t-legacy", legacy).dnsUnresolved)
+        // A DNS miss in the pin is its own flag, not an SSRF block.
+        val dns =
+            json.parseToJsonElement(
+                    """{"state":"error","error":"Unable to resolve host x","dnsUnresolved":true}"""
+                )
+                .jsonObject
+        val parsedDns = parseEngineProgress("t-dns", dns)
+        assertTrue(parsedDns.dnsUnresolved)
+        assertFalse(parsedDns.ssrfBlocked)
+    }
+
+    @Test
     fun `parseSelfTestResult decodes ok and failure payloads`() {
         val okObj =
             json.parseToJsonElement(

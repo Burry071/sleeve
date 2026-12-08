@@ -9,6 +9,7 @@ resolve so an authenticated call cannot leak into an anonymous one.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import socket
@@ -25,6 +26,38 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, "app", "src", "main", "python"))
 
 import sleeve_engine
+
+# The Ghost step now resolves and pins every connect (SSRF rebinding guard).
+# Tests use fictional public hosts (cdn.example.com, example.invalid, ...) with
+# mocked connections, so answer those with a stable public address; literal IPs
+# and localhost still go to the real resolver for the loopback test servers.
+_REAL_GETADDRINFO = socket.getaddrinfo
+_FAKE_PUBLIC_IP = "93.184.216.34"
+_DNS_PATCH = None
+
+
+def _fake_getaddrinfo(host, port, *args, **kwargs):
+    import ipaddress as _ip
+
+    try:
+        _ip.ip_address(str(host).split("%", 1)[0])
+        return _REAL_GETADDRINFO(host, port, *args, **kwargs)
+    except ValueError:
+        pass
+    if host in ("localhost",):
+        return _REAL_GETADDRINFO(host, port, *args, **kwargs)
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (_FAKE_PUBLIC_IP, port or 0))]
+
+
+def setUpModule():
+    global _DNS_PATCH
+    _DNS_PATCH = mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=_fake_getaddrinfo)
+    _DNS_PATCH.start()
+
+
+def tearDownModule():
+    if _DNS_PATCH is not None:
+        _DNS_PATCH.stop()
 
 
 class FakeSock:
@@ -2230,6 +2263,211 @@ class AdaptiveWorkerStepDownTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1.5)
         self.assertEqual(sleeve_engine.CANCELLED, step.state)
         self.assertEqual([], os.listdir(tmp))
+
+
+class SsrfPinnedConnectTest(unittest.TestCase):
+    """Ghost dials only the addresses it validated, and a private answer is a
+    typed, fail-closed SSRF block (not a retryable network error)."""
+
+    def _make_step(self, url):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        return sleeve_engine.SegmentedHttpStep(url, os.path.join(tmp, "file.bin"))
+
+    @staticmethod
+    def _answers(*ips):
+        def resolver(host, port, *args, **kwargs):
+            out = []
+            for ip in ips:
+                if ":" in ip:
+                    out.append((socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, port, 0, 0)))
+                else:
+                    out.append((socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)))
+            return out
+
+        return resolver
+
+    def test_rebind_to_loopback_is_blocked_before_any_connection(self):
+        for answer in (("127.0.0.1",), ("10.0.0.7",), ("169.254.169.254",), ("::1",), ("93.184.216.34", "192.168.1.1")):
+            with self.subTest(answer=answer):
+                step = self._make_step("https://rebind.example.com/a.mp4")
+                with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=self._answers(*answer)), \
+                     mock.patch.object(sleeve_engine.http.client, "HTTPSConnection", side_effect=AssertionError("must not connect")):
+                    with self.assertRaises(sleeve_engine.SsrfBlocked):
+                        step._connect(urllib.parse.urlsplit("https://rebind.example.com/a.mp4"))
+                self.assertTrue(step.ssrf_blocked)
+                self.assertTrue(step.snapshot()["ssrfBlocked"])
+
+    def test_dns_failure_is_unresolved_not_an_ssrf_block_and_not_a_fallback(self):
+        step = self._make_step("https://missing.example.com/a.mp4")
+
+        def nxdomain(*_args, **_kwargs):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=nxdomain):
+            with self.assertRaises(sleeve_engine.DnsUnresolved) as ctx:
+                step._connect(urllib.parse.urlsplit("https://missing.example.com/a.mp4"))
+        self.assertIn("Unable to resolve host", str(ctx.exception))
+        self.assertNotIsInstance(ctx.exception, sleeve_engine.SsrfBlocked)
+        snap = step.snapshot()
+        # Kotlin keys off these: stop (no yt-dlp), but show a network error.
+        self.assertTrue(snap["dnsUnresolved"])
+        self.assertFalse(snap["ssrfBlocked"])
+
+    def test_empty_dns_answer_is_unresolved(self):
+        step = self._make_step("https://empty.example.com/a.mp4")
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", return_value=[]):
+            with self.assertRaises(sleeve_engine.DnsUnresolved):
+                step._connect(urllib.parse.urlsplit("https://empty.example.com/a.mp4"))
+        self.assertTrue(step.snapshot()["dnsUnresolved"])
+
+    def test_non_http_redirect_target_is_a_block_so_yt_dlp_is_not_retried(self):
+        step = self._make_step("https://public.example.com/dl")
+        for bad in ("file:///etc/passwd", "ftp://example.com/f.bin"):
+            with self.subTest(target=bad):
+                step.ssrf_blocked = False
+                with self.assertRaises(sleeve_engine.SsrfBlocked):
+                    step._validate_url(bad)
+                self.assertTrue(step.snapshot()["ssrfBlocked"])
+
+    def test_pinned_connect_walks_every_validated_address_without_reresolving(self):
+        step = self._make_step("http://cdn.example.com/a.mp4")
+        dialed = []
+        lookups = []
+
+        class FakeSocket:
+            def __init__(self, family, _type):
+                self.family = family
+
+            def settimeout(self, _t):
+                pass
+
+            def connect(self, peer):
+                dialed.append(peer)
+                if peer[0] == "2606:2800:220:1::1":
+                    raise OSError("dead AAAA")
+
+            def close(self):
+                pass
+
+        resolver = self._answers("2606:2800:220:1::1", "93.184.216.34")
+
+        def counting_resolver(*args, **kwargs):
+            lookups.append(args[0])
+            return resolver(*args, **kwargs)
+
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=counting_resolver), \
+             mock.patch.object(sleeve_engine.socket, "socket", FakeSocket):
+            conn = step._connect(urllib.parse.urlsplit("http://cdn.example.com/a.mp4"))
+            conn.connect()
+        self.assertEqual(["cdn.example.com"], lookups)
+        self.assertEqual(
+            [("2606:2800:220:1::1", 80, 0, 0), ("93.184.216.34", 80)],
+            dialed,
+        )
+        self.assertEqual("cdn.example.com", conn.host)
+        self.assertFalse(step.ssrf_blocked)
+
+    def test_redirect_to_private_literal_marks_ssrf_blocked(self):
+        step = self._make_step("https://public.example.com/dl")
+        with self.assertRaises(sleeve_engine.SsrfBlocked):
+            step._validate_url("http://127.0.0.1/admin")
+        self.assertTrue(step.snapshot()["ssrfBlocked"])
+
+    def test_explicit_local_start_url_is_not_pinned_to_public(self):
+        step = self._make_step("http://127.0.0.1:8080/a.bin")
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=self._answers("127.0.0.1")):
+            conn = step._connect(urllib.parse.urlsplit("http://127.0.0.1:8080/a.bin"))
+        self.assertIsNotNone(conn)
+        self.assertFalse(step.ssrf_blocked)
+
+
+class DnsFlagReflectsFatalErrorTest(unittest.TestCase):
+    """dnsUnresolved must describe the error that ended the run, so Kotlin
+    neither relabels a 403 as a DNS failure nor wipes a DNS miss's checkpoint."""
+
+    def _step(self, url):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        step = sleeve_engine.SegmentedHttpStep(
+            url,
+            os.path.join(tmp, "file.bin"),
+            subworkers=4,
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        step.probe = lambda: (400, True)
+        step.total = 400
+        return step
+
+    def test_dns_miss_swallowed_during_step_down_then_403_reports_the_403(self):
+        step = self._step("https://cdn.example.com/a.bin")
+        stepped_down = threading.Event()
+        rounds = {"n": 0}
+        lock = threading.Lock()
+
+        def fake_fetch(url, start, end, part_path):
+            with lock:
+                if start == 0:
+                    rounds["n"] += 1
+                current = rounds["n"]
+            if current <= 1:
+                if start == 0:
+                    stepped_down.set()
+                    raise sleeve_engine._StepDownSignal("HTTP 429")
+                stepped_down.wait(2.0)
+                time.sleep(0.05)
+                step._mark_dns_unresolved()
+                raise sleeve_engine.DnsUnresolved("Unable to resolve host cdn.example.com")
+            step._notify_failover("HTTP 403")
+            raise sleeve_engine.FailoverTrigger(f"HTTP 403 for range {start}-{end}")
+
+        step._fetch_range = fake_fetch
+        step.run()
+
+        snap = step.snapshot()
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertIn("HTTP 403", snap["error"])
+        self.assertEqual("HTTP 403", snap["failoverReason"])
+        self.assertFalse(snap["dnsUnresolved"])
+        self.assertFalse(snap["ssrfBlocked"])
+
+    def test_dns_miss_that_ends_the_run_is_reported_as_dns(self):
+        step = self._step("https://missing.example.com/a.bin")
+
+        def nxdomain(*_args, **_kwargs):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=nxdomain):
+            step.run()
+
+        snap = step.snapshot()
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertTrue(snap["dnsUnresolved"])
+        self.assertFalse(snap["ssrfBlocked"])
+        self.assertEqual("", snap["failoverReason"])
+
+
+class Ipv6EdgeRangesTest(unittest.TestCase):
+    def test_ipv6_edge_ranges_agree_with_kotlin(self):
+        # Same table as `ipv6 edge ranges agree with the python pin` in SsrfDnsGuardTest.kt.
+        blocked = (
+            "fec0::1",
+            "::ffff:0:7f00:1",
+            "::ffff:0:a00:1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001::1",
+            "::ffff:0:808:808",
+        )
+        allowed = ("2606:4700:4700::1111", "2a00:1450:4001::200e")
+        for ip in blocked:
+            with self.subTest(ip=ip):
+                self.assertTrue(sleeve_engine._is_blocked_ip(ipaddress.ip_address(ip)))
+                self.assertFalse(sleeve_engine._is_safe_http_url(f"https://[{ip}]/a.mp4"))
+        for ip in allowed:
+            with self.subTest(ip=ip):
+                self.assertFalse(sleeve_engine._is_blocked_ip(ipaddress.ip_address(ip)))
+                self.assertTrue(sleeve_engine._is_safe_http_url(f"https://[{ip}]/a.mp4"))
 
 
 if __name__ == "__main__":

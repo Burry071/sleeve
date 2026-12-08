@@ -4,7 +4,6 @@ import com.sleeve.app.util.AUDIO_FILE_EXTENSIONS
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.sanitizeSegment
-import java.net.URI
 import java.util.concurrent.TimeUnit
 import okhttp3.Request
 
@@ -16,28 +15,70 @@ internal object DirectMedia {
 
     /**
      * Sentinel returned by [fetchContentLength] when the URL or any redirect
-     * target is rejected by [isSafeRemoteUrl]. Distinct from `-1L`, which
-     * callers/tests pass for an unknown server Content-Length.
+     * target is rejected by the SSRF check (or the connect-time DNS filter).
+     * Distinct from `-1L`, which callers/tests pass for an unknown server
+     * Content-Length.
      */
     internal const val BLOCKED_REDIRECT_LENGTH = Long.MIN_VALUE
 
     /**
+     * Sentinel returned by [fetchContentLength] when the host (or a redirect
+     * target) could not be resolved. That is a network failure, not an SSRF
+     * block, and is reported to the user as one.
+     */
+    internal const val UNRESOLVED_HOST_LENGTH = Long.MIN_VALUE + 1
+
+    /** Why [resolveDirectVideoInfo] produced (or refused) a direct VideoInfo. */
+    internal sealed interface DirectInfoResult {
+        data class Ready(val info: VideoInfo) : DirectInfoResult
+
+        /** URL or a redirect hop points at loopback/private/metadata space. */
+        data object Blocked : DirectInfoResult
+
+        /** DNS failed for [host]; surface it as a network error, still fail closed. */
+        data class Unresolved(val host: String) : DirectInfoResult
+    }
+
+    /**
      * Best-effort content length for a direct media URL via a bounded HEAD
      * request; 0 means unknown, [BLOCKED_REDIRECT_LENGTH] means the URL (or a
-     * redirect target) was rejected by [isSafeRemoteUrl]. Callers run on
-     * background dispatchers (DownloaderV2.prepare launches on
-     * Dispatchers.Default). No fallback guess is made when the server
-     * withholds Content-Length.
+     * redirect target) was rejected as SSRF, [UNRESOLVED_HOST_LENGTH] means DNS
+     * failed. Callers run on background dispatchers (DownloaderV2.prepare
+     * launches on Dispatchers.Default). No fallback guess is made when the
+     * server withholds Content-Length.
      *
-     * Production paths use OkHttp with [SsrfFilteringDns] so a DNS rebind
-     * between the URL check and connect cannot land on a private address.
+     * Production passes no [isAllowedInitialUrl] override and
+     * `enforceSsrfDnsOnConnect = true`, so the HEAD goes through
+     * [SsrfFilteringDns] and a DNS rebind between the URL check and connect
+     * fails closed.
      */
     fun fetchContentLength(
         url: String,
-        isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedInitialUrl: ((String) -> Boolean)? = null,
         enforceSsrfDnsOnConnect: Boolean = true,
-    ): Long {
-        if (!isAllowedInitialUrl(url)) return BLOCKED_REDIRECT_LENGTH
+    ): Long =
+        when (val probe = probeContentLength(url, isAllowedInitialUrl, enforceSsrfDnsOnConnect)) {
+            is LengthProbe.Length -> probe.value
+            LengthProbe.Blocked -> BLOCKED_REDIRECT_LENGTH
+            is LengthProbe.Unresolved -> UNRESOLVED_HOST_LENGTH
+        }
+
+    /** Result of the bounded HEAD probe, keeping which host failed DNS. */
+    internal sealed interface LengthProbe {
+        data class Length(val value: Long) : LengthProbe
+
+        data object Blocked : LengthProbe
+
+        /** [host] is the hop that failed to resolve (may be a redirect target). */
+        data class Unresolved(val host: String) : LengthProbe
+    }
+
+    internal fun probeContentLength(
+        url: String,
+        isAllowedInitialUrl: ((String) -> Boolean)? = null,
+        enforceSsrfDnsOnConnect: Boolean = true,
+    ): LengthProbe {
+        verdictProbe(url, isAllowedInitialUrl)?.let { return it }
         val client =
             probeHttpClient(enforceSsrfDnsOnConnect)
                 .newBuilder()
@@ -47,7 +88,6 @@ internal object DirectMedia {
         var currentUrl = url
         var hops = 0
         while (hops <= MAX_HEAD_REDIRECTS) {
-            if (hops > 0 && !isSafeRemoteUrl(currentUrl)) return BLOCKED_REDIRECT_LENGTH
             try {
                 val request =
                     Request.Builder()
@@ -59,54 +99,118 @@ internal object DirectMedia {
                     val code = response.code
                     if (code in 300..399) {
                         val location = response.header("Location")
-                        if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) return 0L
+                        if (location.isNullOrBlank() || hops >= MAX_HEAD_REDIRECTS) {
+                            return LengthProbe.Length(0L)
+                        }
                         val resolved =
-                            runCatching { URI(currentUrl).resolve(location).toString() }.getOrNull()
-                                ?: return BLOCKED_REDIRECT_LENGTH
-                        if (!isSafeRemoteUrl(resolved)) return BLOCKED_REDIRECT_LENGTH
+                            resolveHttpRedirect(currentUrl, location) ?: return LengthProbe.Blocked
+                        // Redirect hops always use the production check.
+                        verdictProbe(resolved, null)?.let { return it }
                         currentUrl = resolved
                         hops++
                         return@use
                     }
                     val len = response.header("Content-Length")?.toLongOrNull() ?: -1L
-                    return if (code in 200..299 && len > 0) len else 0L
+                    return LengthProbe.Length(if (code in 200..299 && len > 0) len else 0L)
                 }
                 continue
             } catch (e: Throwable) {
                 // Connect-time DNS filter rejected a rebind / private answer.
-                // OkHttp often wraps the UnknownHostException; walk the cause chain.
-                if (isSsrfBlockedException(e)) return BLOCKED_REDIRECT_LENGTH
-                return 0L
+                // Matched by exception type through OkHttp's wrapping.
+                if (isSsrfBlockedException(e)) return LengthProbe.Blocked
+                // A DNS miss is a failed check, not "unknown size": stop here
+                // so nothing downstream resolves the name again unpinned.
+                if (isDnsFailureException(e)) return LengthProbe.Unresolved(hostOfUrl(currentUrl))
+                return LengthProbe.Length(0L)
             }
         }
-        return 0L
+        return LengthProbe.Length(0L)
+    }
+
+    /** Null when [url] passes; otherwise the probe result for its verdict. */
+    private fun verdictProbe(url: String, override: ((String) -> Boolean)?): LengthProbe? {
+        val verdict =
+            when {
+                override == null -> evaluateRemoteUrl(url)
+                override(url) -> RemoteUrlVerdict.SAFE
+                else -> RemoteUrlVerdict.UNSAFE
+            }
+        return when (verdict) {
+            RemoteUrlVerdict.SAFE -> null
+            RemoteUrlVerdict.UNSAFE -> LengthProbe.Blocked
+            RemoteUrlVerdict.UNRESOLVED -> LengthProbe.Unresolved(hostOfUrl(url))
+        }
     }
 
     /**
      * Minimal VideoInfo for a raw media URL (gallery-dl item, sniffed page
      * asset): one synthetic "direct" format so the Ghost handoff transfers the
      * bytes without yt-dlp extraction. [contentLength] is injectable for
-     * tests; production resolves it with a bounded HEAD only after
-     * [isSafeRemoteUrl] passes, so the queue card shows the real size instead
-     * of a defaulting "0.00 MB".
+     * tests; production resolves it with a bounded HEAD only after the SSRF
+     * check passes, so the queue card shows the real size instead of a
+     * defaulting "0.00 MB". Null when the URL is blocked or unresolvable; use
+     * [resolveDirectVideoInfo] when the caller needs to know which.
      */
     fun buildDirectVideoInfo(
         url: String,
         title: String,
         contentLength: Long? = null,
-        isAllowedInitialUrl: (String) -> Boolean = ::isSafeRemoteUrl,
+        isAllowedInitialUrl: ((String) -> Boolean)? = null,
         fallbackExt: String? = null,
         enforceSsrfDnsOnConnect: Boolean = true,
-    ): VideoInfo? {
-        if (!isAllowedInitialUrl(url)) return null
+    ): VideoInfo? =
+        (
+            resolveDirectVideoInfo(
+                url = url,
+                title = title,
+                contentLength = contentLength,
+                isAllowedInitialUrl = isAllowedInitialUrl,
+                fallbackExt = fallbackExt,
+                enforceSsrfDnsOnConnect = enforceSsrfDnsOnConnect,
+            ) as? DirectInfoResult.Ready
+        )?.info
+
+    /**
+     * [buildDirectVideoInfo] with the refusal reason kept: one SSRF verdict
+     * drives both the result and the user-facing error, so a DNS blip is
+     * never shown as "Blocked unsafe direct URL" and a private answer is never
+     * downgraded to a network error by a second lookup.
+     */
+    fun resolveDirectVideoInfo(
+        url: String,
+        title: String,
+        contentLength: Long? = null,
+        isAllowedInitialUrl: ((String) -> Boolean)? = null,
+        fallbackExt: String? = null,
+        enforceSsrfDnsOnConnect: Boolean = true,
+    ): DirectInfoResult {
+        val probe =
+            if (contentLength != null) {
+                verdictProbe(url, isAllowedInitialUrl)
+                    ?: when (contentLength) {
+                        // Callers may pass a sentinel from an earlier probe.
+                        BLOCKED_REDIRECT_LENGTH -> LengthProbe.Blocked
+                        UNRESOLVED_HOST_LENGTH -> LengthProbe.Unresolved(hostOfUrl(url))
+                        else -> LengthProbe.Length(contentLength)
+                    }
+            } else {
+                probeContentLength(url, isAllowedInitialUrl, enforceSsrfDnsOnConnect)
+            }
         val resolvedLength =
-            contentLength
-                ?: fetchContentLength(
-                    url = url,
-                    isAllowedInitialUrl = isAllowedInitialUrl,
-                    enforceSsrfDnsOnConnect = enforceSsrfDnsOnConnect,
-                )
-        if (resolvedLength == BLOCKED_REDIRECT_LENGTH) return null
+            when (probe) {
+                LengthProbe.Blocked -> return DirectInfoResult.Blocked
+                is LengthProbe.Unresolved -> return DirectInfoResult.Unresolved(probe.host)
+                is LengthProbe.Length -> probe.value
+            }
+        return DirectInfoResult.Ready(directVideoInfo(url, title, resolvedLength, fallbackExt))
+    }
+
+    private fun directVideoInfo(
+        url: String,
+        title: String,
+        resolvedLength: Long,
+        fallbackExt: String?,
+    ): VideoInfo {
         val cleanUrl = url.substringBefore('#').substringBefore('?').substringBefore('？')
         val path = cleanUrl.substringBefore('?').substringAfterLast('/')
         val ext =
@@ -154,13 +258,18 @@ internal object DirectMedia {
      * HLS/DASH manifests hand off to N_m3u8DL-RE and direct progressive media
      * hands off to Ghost without running yt-dlp extraction first.
      *
+     * Null only means "not a direct stream, extract with yt-dlp". A refusal
+     * is [DirectInfoResult.Blocked] or [DirectInfoResult.Unresolved] and must
+     * end the task.
+     *
      * @throws DrmProtectedStreamException when the stream is DRM-protected.
      */
     fun buildVideoInfoFromClassification(
         classification: StreamClassification,
         title: String,
-    ): VideoInfo? {
-        if (classification.blockedBySsrf) return null
+    ): DirectInfoResult? {
+        if (classification.blockedBySsrf) return DirectInfoResult.Blocked
+        classification.unresolvedHost?.let { return DirectInfoResult.Unresolved(it) }
         return when (classification.kind) {
             StreamKind.DRM_PROTECTED ->
                 throw DrmProtectedStreamException(
@@ -168,7 +277,12 @@ internal object DirectMedia {
                 )
             StreamKind.HLS_MANIFEST,
             StreamKind.DASH_MANIFEST -> {
-                if (!isSafeRemoteUrl(classification.finalUrl)) return null
+                when (evaluateRemoteUrl(classification.finalUrl)) {
+                    RemoteUrlVerdict.SAFE -> Unit
+                    RemoteUrlVerdict.UNSAFE -> return DirectInfoResult.Blocked
+                    RemoteUrlVerdict.UNRESOLVED ->
+                        return DirectInfoResult.Unresolved(hostOfUrl(classification.finalUrl))
+                }
                 val manifestExt =
                     if (classification.kind == StreamKind.HLS_MANIFEST) "m3u8" else "mpd"
                 val cleanUrl =
@@ -189,26 +303,27 @@ internal object DirectMedia {
                         vcodec = "h264",
                         acodec = "aac",
                     )
-                VideoInfo(
-                    id = Integer.toHexString(classification.finalUrl.hashCode()),
-                    title = baseName,
-                    webpageUrl = classification.finalUrl,
-                    originalUrl = classification.finalUrl,
-                    extractor = "sleeve-manifest",
-                    extractorKey = "SleeveManifest",
-                    ext = manifestExt,
-                    filename = baseName,
-                    formats = listOf(manifestFormat),
-                    requestedFormats = listOf(manifestFormat),
-                    liveStatus = if (classification.isLive) "is_live" else null,
-                )
+                val info =
+                    VideoInfo(
+                        id = Integer.toHexString(classification.finalUrl.hashCode()),
+                        title = baseName,
+                        webpageUrl = classification.finalUrl,
+                        originalUrl = classification.finalUrl,
+                        extractor = "sleeve-manifest",
+                        extractorKey = "SleeveManifest",
+                        ext = manifestExt,
+                        filename = baseName,
+                        formats = listOf(manifestFormat),
+                        requestedFormats = listOf(manifestFormat),
+                        liveStatus = if (classification.isLive) "is_live" else null,
+                    )
+                DirectInfoResult.Ready(info)
             }
             StreamKind.DIRECT_PROGRESSIVE ->
-                buildDirectVideoInfo(
+                resolveDirectVideoInfo(
                     url = classification.finalUrl,
                     title = title,
                     contentLength = classification.contentLength,
-                    isAllowedInitialUrl = ::isSafeRemoteUrl,
                     fallbackExt = inferExtFromContentType(classification.contentType),
                 )
             StreamKind.FALLBACK_YTDLP -> null

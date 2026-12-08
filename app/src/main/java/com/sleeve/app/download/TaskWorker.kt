@@ -35,6 +35,7 @@ import com.sleeve.app.util.makeToast
 import com.sleeve.app.util.toDurationText
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -167,13 +168,14 @@ internal class TaskWorker(
             val job =
                 scope.launch(Dispatchers.IO, CoroutineStart.LAZY) {
                     val runJob = coroutineContext[Job]
-                    val synth =
-                        DownloadUtil.buildDirectVideoInfo(
+                    val direct =
+                        DownloadUtil.resolveDirectVideoInfo(
                             url = task.url,
                             // Blank lets the builder derive a real name from the URL
                             // path instead of showing the whole URL as the title.
                             title = task.preferences.newTitle,
                         )
+                    val synth = (direct as? DirectMedia.DirectInfoResult.Ready)?.info
                     if (synth != null) {
                         store.setVideoInfo(task, synth)
                         store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
@@ -187,21 +189,13 @@ internal class TaskWorker(
                             it is FetchingInfo && it.job === runJob
                         }
                     } else {
-                        // Fail closed when buildDirectVideoInfo rejects an
-                        // unsafe URL instead of falling through to unguarded
-                        // yt-dlp extraction.
-                        val throwable = IllegalArgumentException("Blocked unsafe direct URL")
-                        val friendly = DownloadErrorMessages.asFriendly(throwable)
-                        store.applyTransition(
+                        // Fail closed when the direct lane refuses the URL
+                        // instead of falling through to unguarded yt-dlp
+                        // extraction.
+                        failGuardRefusal(
                             task,
-                            Error(
-                                throwable = friendly,
-                                action = FetchInfo,
-                                message = errorText(appContext, throwable, friendly),
-                                reason = DownloadErrorMessages.errorReasonOf(friendly),
-                            ),
+                            (direct as? DirectMedia.DirectInfoResult.Unresolved)?.host,
                         ) { it is FetchingInfo && it.job === runJob }
-                        SessionHeaderVault.evict(task.id)
                     }
                 }
             // Only a task still waiting for its info may begin fetching;
@@ -236,22 +230,12 @@ internal class TaskWorker(
                 val isThisAttempt = { state: DownloadState ->
                     state is FetchingInfo && state.job === runJob
                 }
-                val classification = StreamClassifier.classify(task.url)
+                val classification =
+                    StreamClassifier.classify(task.url, enforceSsrfDnsOnConnect = true)
                 if (!isThisAttempt(store.downloadStateOf(task))) return@launch
-                if (classification.blockedBySsrf) {
-                    val throwable = IllegalArgumentException("Blocked unsafe direct URL")
-                    val friendly = DownloadErrorMessages.asFriendly(throwable)
-                    store.applyTransition(
-                        task,
-                        Error(
-                            throwable = friendly,
-                            action = FetchInfo,
-                            message = errorText(appContext, throwable, friendly),
-                            reason = DownloadErrorMessages.errorReasonOf(friendly),
-                        ),
-                        isThisAttempt,
-                    )
-                    SessionHeaderVault.evict(task.id)
+                // Both stop here; neither is handed to another client.
+                if (classification.blockedBySsrf || classification.unresolvedHost != null) {
+                    failGuardRefusal(task, classification.unresolvedHost, isThisAttempt)
                     return@launch
                 }
                 when (routeForClassification(classification)) {
@@ -305,13 +289,18 @@ internal class TaskWorker(
                                 }
                                 return@launch
                             }
-                        if (synth != null) {
-                            store.setVideoInfo(task, synth)
-                            store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
-                            setLiveNotice(appContext, store, task, synth.liveStatus)
-                            store.applyTransition(task, ReadyWithInfo, isThisAttempt)
-                        } else {
-                            runFetchInfo(task, runJob)
+                        when (synth) {
+                            null -> runFetchInfo(task, runJob)
+                            is DirectMedia.DirectInfoResult.Ready -> {
+                                store.setVideoInfo(task, synth.info)
+                                store.setViewState(task, Task.ViewState.fromVideoInfo(synth.info))
+                                setLiveNotice(appContext, store, task, synth.info.liveStatus)
+                                store.applyTransition(task, ReadyWithInfo, isThisAttempt)
+                            }
+                            DirectMedia.DirectInfoResult.Blocked ->
+                                failGuardRefusal(task, null, isThisAttempt)
+                            is DirectMedia.DirectInfoResult.Unresolved ->
+                                failGuardRefusal(task, synth.host, isThisAttempt)
                         }
                     }
                     PreferredEngine.YTDLP -> {
@@ -322,6 +311,36 @@ internal class TaskWorker(
         if (store.applyTransition(task, FetchingInfo(job = job, taskId = task.id)) { it == Idle }) {
             job.start()
         }
+    }
+
+    /**
+     * Ends the task for a URL the SSRF guard refused. Never followed by yt-dlp.
+     * A DNS miss ([unresolvedHost] set) is shown as the retryable network
+     * error it is, not as a security block.
+     */
+    private fun failGuardRefusal(
+        task: Task,
+        unresolvedHost: String?,
+        isThisAttempt: (DownloadState) -> Boolean,
+    ) {
+        val throwable =
+            if (unresolvedHost != null) {
+                UnknownHostException("Unable to resolve host \"$unresolvedHost\"")
+            } else {
+                IllegalArgumentException("Blocked unsafe direct URL")
+            }
+        val friendly = DownloadErrorMessages.asFriendly(throwable)
+        store.applyTransition(
+            task,
+            Error(
+                throwable = friendly,
+                action = FetchInfo,
+                message = errorText(appContext, throwable, friendly),
+                reason = DownloadErrorMessages.errorReasonOf(friendly),
+            ),
+            isThisAttempt,
+        )
+        SessionHeaderVault.evict(task.id)
     }
 
     fun fetchInfo(task: Task) {
