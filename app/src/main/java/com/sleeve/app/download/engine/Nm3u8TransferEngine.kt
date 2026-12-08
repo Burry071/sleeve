@@ -321,9 +321,9 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 }
                 (pick.url ?: return null) to pick
             }
-        if (!isSafeRemoteUrl(manifestUrl)) {
-            Log.w(TRANSFER_TAG, "N_m3u8DL-RE skipped: unsafe manifest url")
-            return null
+        unsafeUrlRefusal(manifestUrl)?.let {
+            Log.w(TRANSFER_TAG, "N_m3u8DL-RE refused: ${it.message}")
+            return Result.failure(it)
         }
 
         val rawBaseName =
@@ -374,6 +374,10 @@ internal object Nm3u8TransferEngine : TransferEngine {
             )
         }
 
+        // N_m3u8DL-RE re-resolves the manifest and segment hosts itself;
+        // through the guard proxy it can only reach checked addresses.
+        val guardProxy =
+            runCatching { GuardProxy.url(ipv4Only = false) }.getOrElse { return Result.failure(it) }
         var finalTarget = File(downloadDir, fileName)
         val workDir = workDirForTask(App.context.cacheDir, taskId).apply { mkdirs() }
         var process: Process? = null
@@ -397,6 +401,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     "--no-ansi-color=true",
                     "--disable-update-check=true",
                     "--use-system-proxy=false",
+                    "--custom-proxy=$guardProxy",
                 )
             args.addAll(selectNm3u8TrackArgs(preferences.keepAllAudioTracks))
             args.addAll(buildLiveDvrArgs(preferences.liveRecordLimitSeconds))

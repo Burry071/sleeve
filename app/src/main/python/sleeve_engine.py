@@ -108,6 +108,8 @@ def _is_blocked_ip(ip):
             server, client = ip.teredo
             if _is_blocked_ip(server) or _is_blocked_ip(client):
                 return True
+        if ip.is_site_local:
+            return True
     return (
         ip.is_private
         or ip.is_loopback
@@ -1445,8 +1447,12 @@ class SegmentedHttpStep:
                 # turn a user cancel into a failure card.
                 self.state = CANCELLED
             else:
-                self.error = str(exc)
-                self.state = ERROR
+                with self._lock:
+                    self.error = str(exc)
+                    # A DNS miss swallowed during step-down must not relabel a
+                    # later 403 or reset: report DNS only when it ended the run.
+                    self.dns_unresolved = isinstance(exc, DnsUnresolved)
+                    self.state = ERROR
 
     def _close_tracked_connections(self):
         # A thread blocked in resp.read() only notices on the next chunk.

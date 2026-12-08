@@ -48,6 +48,29 @@ class SsrfDnsGuardTest {
     }
 
     @Test
+    fun `ipv6 edge ranges agree with the python pin`() {
+        // Same table as test_ipv6_edge_ranges_agree_with_kotlin in scripts/test_sleeve_engine.py.
+        val blocked =
+            listOf(
+                "fec0::1", // site-local
+                "::ffff:0:7f00:1", // IPv4-translated loopback
+                "::ffff:0:a00:1", // IPv4-translated 10.0.0.1
+                "2001:0:4136:e378:8000:63bf:3fff:fdd2", // Teredo
+                "2001::1", // Teredo prefix
+                "::ffff:0:808:808", // IPv4-translated, even when public
+            )
+        val allowed = listOf("2606:4700:4700::1111", "2a00:1450:4001::200e")
+        for (ip in blocked) {
+            assertFalse(ip, isSafeInetAddress(InetAddress.getByName(ip)))
+            assertFalse(ip, isSafeRemoteUrl("https://[$ip]/a.mp4"))
+        }
+        for (ip in allowed) {
+            assertTrue(ip, isSafeInetAddress(InetAddress.getByName(ip)))
+            assertTrue(ip, isSafeRemoteUrl("https://[$ip]/a.mp4"))
+        }
+    }
+
+    @Test
     fun `hostname resolving to ipv6 unique-local or link-local is blocked`() {
         withFakeDns("v6.example" to listOf("fd12:3456:789a::1")) {
             assertFalse(isSafeRemoteUrl("https://v6.example/a.mp4"))
@@ -261,8 +284,11 @@ class SsrfDnsGuardTest {
             val result = StreamClassifier.classify("https://missing.example/stream.m3u8")
             assertFalse("a DNS blip is not a security block", result.blockedBySsrf)
             assertEquals("missing.example", result.unresolvedHost)
-            // Nothing may be built from it, so the worker has nothing to hand yt-dlp.
-            assertNull(DirectMedia.buildVideoInfoFromClassification(result, "t"))
+            // A typed refusal, never null: null is what sends the worker to yt-dlp.
+            assertEquals(
+                DirectMedia.DirectInfoResult.Unresolved("missing.example"),
+                DirectMedia.buildVideoInfoFromClassification(result, "t"),
+            )
         }
     }
 

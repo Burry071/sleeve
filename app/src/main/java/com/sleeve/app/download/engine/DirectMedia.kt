@@ -258,13 +258,18 @@ internal object DirectMedia {
      * HLS/DASH manifests hand off to N_m3u8DL-RE and direct progressive media
      * hands off to Ghost without running yt-dlp extraction first.
      *
+     * Null only means "not a direct stream, extract with yt-dlp". A refusal
+     * is [DirectInfoResult.Blocked] or [DirectInfoResult.Unresolved] and must
+     * end the task.
+     *
      * @throws DrmProtectedStreamException when the stream is DRM-protected.
      */
     fun buildVideoInfoFromClassification(
         classification: StreamClassification,
         title: String,
-    ): VideoInfo? {
-        if (classification.blockedBySsrf || classification.unresolvedHost != null) return null
+    ): DirectInfoResult? {
+        if (classification.blockedBySsrf) return DirectInfoResult.Blocked
+        classification.unresolvedHost?.let { return DirectInfoResult.Unresolved(it) }
         return when (classification.kind) {
             StreamKind.DRM_PROTECTED ->
                 throw DrmProtectedStreamException(
@@ -272,7 +277,12 @@ internal object DirectMedia {
                 )
             StreamKind.HLS_MANIFEST,
             StreamKind.DASH_MANIFEST -> {
-                if (!isSafeRemoteUrl(classification.finalUrl)) return null
+                when (evaluateRemoteUrl(classification.finalUrl)) {
+                    RemoteUrlVerdict.SAFE -> Unit
+                    RemoteUrlVerdict.UNSAFE -> return DirectInfoResult.Blocked
+                    RemoteUrlVerdict.UNRESOLVED ->
+                        return DirectInfoResult.Unresolved(hostOfUrl(classification.finalUrl))
+                }
                 val manifestExt =
                     if (classification.kind == StreamKind.HLS_MANIFEST) "m3u8" else "mpd"
                 val cleanUrl =
@@ -293,22 +303,24 @@ internal object DirectMedia {
                         vcodec = "h264",
                         acodec = "aac",
                     )
-                VideoInfo(
-                    id = Integer.toHexString(classification.finalUrl.hashCode()),
-                    title = baseName,
-                    webpageUrl = classification.finalUrl,
-                    originalUrl = classification.finalUrl,
-                    extractor = "sleeve-manifest",
-                    extractorKey = "SleeveManifest",
-                    ext = manifestExt,
-                    filename = baseName,
-                    formats = listOf(manifestFormat),
-                    requestedFormats = listOf(manifestFormat),
-                    liveStatus = if (classification.isLive) "is_live" else null,
-                )
+                val info =
+                    VideoInfo(
+                        id = Integer.toHexString(classification.finalUrl.hashCode()),
+                        title = baseName,
+                        webpageUrl = classification.finalUrl,
+                        originalUrl = classification.finalUrl,
+                        extractor = "sleeve-manifest",
+                        extractorKey = "SleeveManifest",
+                        ext = manifestExt,
+                        filename = baseName,
+                        formats = listOf(manifestFormat),
+                        requestedFormats = listOf(manifestFormat),
+                        liveStatus = if (classification.isLive) "is_live" else null,
+                    )
+                DirectInfoResult.Ready(info)
             }
             StreamKind.DIRECT_PROGRESSIVE ->
-                buildDirectVideoInfo(
+                resolveDirectVideoInfo(
                     url = classification.finalUrl,
                     title = title,
                     contentLength = classification.contentLength,

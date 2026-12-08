@@ -9,6 +9,7 @@ resolve so an authenticated call cannot leak into an anonymous one.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import socket
@@ -2379,6 +2380,94 @@ class SsrfPinnedConnectTest(unittest.TestCase):
             conn = step._connect(urllib.parse.urlsplit("http://127.0.0.1:8080/a.bin"))
         self.assertIsNotNone(conn)
         self.assertFalse(step.ssrf_blocked)
+
+
+class DnsFlagReflectsFatalErrorTest(unittest.TestCase):
+    """dnsUnresolved must describe the error that ended the run, so Kotlin
+    neither relabels a 403 as a DNS failure nor wipes a DNS miss's checkpoint."""
+
+    def _step(self, url):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        step = sleeve_engine.SegmentedHttpStep(
+            url,
+            os.path.join(tmp, "file.bin"),
+            subworkers=4,
+            step_down_base_delay=0.0,
+            step_down_max_delay=0.0,
+        )
+        step.probe = lambda: (400, True)
+        step.total = 400
+        return step
+
+    def test_dns_miss_swallowed_during_step_down_then_403_reports_the_403(self):
+        step = self._step("https://cdn.example.com/a.bin")
+        stepped_down = threading.Event()
+        rounds = {"n": 0}
+        lock = threading.Lock()
+
+        def fake_fetch(url, start, end, part_path):
+            with lock:
+                if start == 0:
+                    rounds["n"] += 1
+                current = rounds["n"]
+            if current <= 1:
+                if start == 0:
+                    stepped_down.set()
+                    raise sleeve_engine._StepDownSignal("HTTP 429")
+                stepped_down.wait(2.0)
+                time.sleep(0.05)
+                step._mark_dns_unresolved()
+                raise sleeve_engine.DnsUnresolved("Unable to resolve host cdn.example.com")
+            step._notify_failover("HTTP 403")
+            raise sleeve_engine.FailoverTrigger(f"HTTP 403 for range {start}-{end}")
+
+        step._fetch_range = fake_fetch
+        step.run()
+
+        snap = step.snapshot()
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertIn("HTTP 403", snap["error"])
+        self.assertEqual("HTTP 403", snap["failoverReason"])
+        self.assertFalse(snap["dnsUnresolved"])
+        self.assertFalse(snap["ssrfBlocked"])
+
+    def test_dns_miss_that_ends_the_run_is_reported_as_dns(self):
+        step = self._step("https://missing.example.com/a.bin")
+
+        def nxdomain(*_args, **_kwargs):
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+        with mock.patch.object(sleeve_engine.socket, "getaddrinfo", side_effect=nxdomain):
+            step.run()
+
+        snap = step.snapshot()
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertTrue(snap["dnsUnresolved"])
+        self.assertFalse(snap["ssrfBlocked"])
+        self.assertEqual("", snap["failoverReason"])
+
+
+class Ipv6EdgeRangesTest(unittest.TestCase):
+    def test_ipv6_edge_ranges_agree_with_kotlin(self):
+        # Same table as `ipv6 edge ranges agree with the python pin` in SsrfDnsGuardTest.kt.
+        blocked = (
+            "fec0::1",
+            "::ffff:0:7f00:1",
+            "::ffff:0:a00:1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001::1",
+            "::ffff:0:808:808",
+        )
+        allowed = ("2606:4700:4700::1111", "2a00:1450:4001::200e")
+        for ip in blocked:
+            with self.subTest(ip=ip):
+                self.assertTrue(sleeve_engine._is_blocked_ip(ipaddress.ip_address(ip)))
+                self.assertFalse(sleeve_engine._is_safe_http_url(f"https://[{ip}]/a.mp4"))
+        for ip in allowed:
+            with self.subTest(ip=ip):
+                self.assertFalse(sleeve_engine._is_blocked_ip(ipaddress.ip_address(ip)))
+                self.assertTrue(sleeve_engine._is_safe_http_url(f"https://[{ip}]/a.mp4"))
 
 
 if __name__ == "__main__":

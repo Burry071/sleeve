@@ -248,7 +248,7 @@ internal object StreamClassifier {
                         // One verdict per hop: a second lookup must never be
                         // able to clear an UNSAFE answer.
                         when (verdictOf(resolved, isAllowedRedirectUrl)) {
-                            RemoteUrlVerdict.UNSAFE -> return blocked(currentUrl)
+                            RemoteUrlVerdict.UNSAFE -> return blocked(resolved)
                             RemoteUrlVerdict.UNRESOLVED -> return unresolved(resolved)
                             RemoteUrlVerdict.SAFE -> Unit
                         }
@@ -290,7 +290,8 @@ internal object StreamClassifier {
                 // slow host: stop instead of letting yt-dlp resolve it again.
                 if (isDnsFailureException(e)) return unresolved(currentUrl)
                 // Slow hosts (e.g., archive.org) can exceed the 3s pre-flight
-                // probe budget; DNS misses and other IO errors fail open to yt-dlp.
+                // probe budget. yt-dlp takes over, dialing only through
+                // [GuardProxy], so its own lookup cannot be rebound.
                 return fallback(currentUrl)
             }
         }

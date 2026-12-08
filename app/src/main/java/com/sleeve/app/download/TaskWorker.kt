@@ -191,27 +191,11 @@ internal class TaskWorker(
                     } else {
                         // Fail closed when the direct lane refuses the URL
                         // instead of falling through to unguarded yt-dlp
-                        // extraction. A DNS miss is still a refusal, but it is
-                        // reported as the network error it is, not as SSRF.
-                        val throwable =
-                            if (direct is DirectMedia.DirectInfoResult.Unresolved) {
-                                UnknownHostException(
-                                    "Unable to resolve host \"${direct.host}\"",
-                                )
-                            } else {
-                                IllegalArgumentException("Blocked unsafe direct URL")
-                            }
-                        val friendly = DownloadErrorMessages.asFriendly(throwable)
-                        store.applyTransition(
+                        // extraction.
+                        failGuardRefusal(
                             task,
-                            Error(
-                                throwable = friendly,
-                                action = FetchInfo,
-                                message = errorText(appContext, throwable, friendly),
-                                reason = DownloadErrorMessages.errorReasonOf(friendly),
-                            ),
+                            (direct as? DirectMedia.DirectInfoResult.Unresolved)?.host,
                         ) { it is FetchingInfo && it.job === runJob }
-                        SessionHeaderVault.evict(task.id)
                     }
                 }
             // Only a task still waiting for its info may begin fetching;
@@ -249,29 +233,9 @@ internal class TaskWorker(
                 val classification =
                     StreamClassifier.classify(task.url, enforceSsrfDnsOnConnect = true)
                 if (!isThisAttempt(store.downloadStateOf(task))) return@launch
-                // Both stop here and never reach yt-dlp, which would resolve
-                // the host again with no address pin. A DNS miss is a
-                // retryable network error, not a security block.
-                val unresolved = classification.unresolvedHost
-                if (classification.blockedBySsrf || unresolved != null) {
-                    val throwable =
-                        if (unresolved != null) {
-                            UnknownHostException("Unable to resolve host \"$unresolved\"")
-                        } else {
-                            IllegalArgumentException("Blocked unsafe direct URL")
-                        }
-                    val friendly = DownloadErrorMessages.asFriendly(throwable)
-                    store.applyTransition(
-                        task,
-                        Error(
-                            throwable = friendly,
-                            action = FetchInfo,
-                            message = errorText(appContext, throwable, friendly),
-                            reason = DownloadErrorMessages.errorReasonOf(friendly),
-                        ),
-                        isThisAttempt,
-                    )
-                    SessionHeaderVault.evict(task.id)
+                // Both stop here; neither is handed to another client.
+                if (classification.blockedBySsrf || classification.unresolvedHost != null) {
+                    failGuardRefusal(task, classification.unresolvedHost, isThisAttempt)
                     return@launch
                 }
                 when (routeForClassification(classification)) {
@@ -325,13 +289,18 @@ internal class TaskWorker(
                                 }
                                 return@launch
                             }
-                        if (synth != null) {
-                            store.setVideoInfo(task, synth)
-                            store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
-                            setLiveNotice(appContext, store, task, synth.liveStatus)
-                            store.applyTransition(task, ReadyWithInfo, isThisAttempt)
-                        } else {
-                            runFetchInfo(task, runJob)
+                        when (synth) {
+                            null -> runFetchInfo(task, runJob)
+                            is DirectMedia.DirectInfoResult.Ready -> {
+                                store.setVideoInfo(task, synth.info)
+                                store.setViewState(task, Task.ViewState.fromVideoInfo(synth.info))
+                                setLiveNotice(appContext, store, task, synth.info.liveStatus)
+                                store.applyTransition(task, ReadyWithInfo, isThisAttempt)
+                            }
+                            DirectMedia.DirectInfoResult.Blocked ->
+                                failGuardRefusal(task, null, isThisAttempt)
+                            is DirectMedia.DirectInfoResult.Unresolved ->
+                                failGuardRefusal(task, synth.host, isThisAttempt)
                         }
                     }
                     PreferredEngine.YTDLP -> {
@@ -342,6 +311,36 @@ internal class TaskWorker(
         if (store.applyTransition(task, FetchingInfo(job = job, taskId = task.id)) { it == Idle }) {
             job.start()
         }
+    }
+
+    /**
+     * Ends the task for a URL the SSRF guard refused. Never followed by yt-dlp.
+     * A DNS miss ([unresolvedHost] set) is shown as the retryable network
+     * error it is, not as a security block.
+     */
+    private fun failGuardRefusal(
+        task: Task,
+        unresolvedHost: String?,
+        isThisAttempt: (DownloadState) -> Boolean,
+    ) {
+        val throwable =
+            if (unresolvedHost != null) {
+                UnknownHostException("Unable to resolve host \"$unresolvedHost\"")
+            } else {
+                IllegalArgumentException("Blocked unsafe direct URL")
+            }
+        val friendly = DownloadErrorMessages.asFriendly(throwable)
+        store.applyTransition(
+            task,
+            Error(
+                throwable = friendly,
+                action = FetchInfo,
+                message = errorText(appContext, throwable, friendly),
+                reason = DownloadErrorMessages.errorReasonOf(friendly),
+            ),
+            isThisAttempt,
+        )
+        SessionHeaderVault.evict(task.id)
     }
 
     fun fetchInfo(task: Task) {

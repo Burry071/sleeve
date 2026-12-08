@@ -164,6 +164,43 @@ class YtDlpExtractorTest {
     }
 
     @Test
+    fun `guarded urls send yt-dlp through the guard proxy and the user proxy still wins`() {
+        fun proxyOf(url: String, prefs: DownloadPreferences): String? {
+            val command =
+                YtDlpExtractor.buildVideoInfoRequest(
+                        url = url,
+                        clients = null,
+                        playlistIndex = null,
+                        preferences = prefs,
+                        customUserAgentEnabled = false,
+                    )
+                    .buildCommand()
+            return command.getOrNull(command.indexOf("--proxy") + 1)?.takeIf { "--proxy" in command }
+        }
+        val empty = DownloadPreferencesFactory.EMPTY
+        val guarded = proxyOf("https://files.example.org/v.mp4", empty)
+        assertTrue("$guarded", guarded!!.startsWith("http://any:") && "@127.0.0.1:" in guarded)
+        val v4 = proxyOf("https://files.example.org/v.mp4", empty.copy(forceIpv4 = true))
+        assertTrue("$v4", v4!!.startsWith("http://v4:"))
+        assertEquals(null, proxyOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ", empty))
+        assertEquals(
+            "socks5://127.0.0.1:1080",
+            proxyOf(
+                "https://files.example.org/v.mp4",
+                empty.copy(proxy = true, proxyUrl = "socks5://127.0.0.1:1080"),
+            ),
+        )
+        val playlist =
+            YtDlpExtractor.buildPlaylistOrVideoInfoRequest(
+                    playlistURL = "https://files.example.org/list",
+                    preferences = empty,
+                    customUserAgentEnabled = false,
+                )
+                .buildCommand()
+        assertTrue(playlist[playlist.indexOf("--proxy") + 1].startsWith("http://any:"))
+    }
+
+    @Test
     fun `buildPlaylistOrVideoInfoRequest delegates flat-playlist options and sorter`() {
         var cookieUserAgent: String? = null
         val prefs =

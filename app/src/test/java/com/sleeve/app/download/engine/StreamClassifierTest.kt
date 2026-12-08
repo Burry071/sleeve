@@ -1,6 +1,7 @@
 package com.sleeve.app.download.engine
 
 import com.sleeve.app.util.Format
+import com.sleeve.app.util.VideoInfo
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.OutputStream
@@ -676,7 +677,8 @@ class StreamClassifierTest {
 
     @Test
     fun `DirectMedia buildVideoInfoFromClassification synthesizes manifest and progressive VideoInfo cleanly`() {
-        assertNull(
+        assertEquals(
+            DirectMedia.DirectInfoResult.Blocked,
             DirectMedia.buildVideoInfoFromClassification(
                 StreamClassification(StreamKind.FALLBACK_YTDLP, "https://cdn.example/a", blockedBySsrf = true),
                 title = "blocked",
@@ -706,6 +708,7 @@ class StreamClassifierTest {
                 ),
                 title = "Live Feed",
             )
+            .readyInfo()
         assertNotNull(hlsInfo)
         assertEquals("m3u8", hlsInfo!!.ext)
         assertEquals("is_live", hlsInfo.liveStatus)
@@ -726,6 +729,7 @@ class StreamClassifierTest {
                 ),
                 title = "",
             )
+            .readyInfo()
         assertNotNull(dashInfo)
         assertEquals("mpd", dashInfo!!.ext)
         assertNull(dashInfo.liveStatus)
@@ -742,6 +746,7 @@ class StreamClassifierTest {
                 ),
                 title = "Clip",
             )
+            .readyInfo()
         assertNotNull(directInfo)
         assertEquals("mp4", directInfo!!.ext)
         assertEquals("Clip.mp4", directInfo.filename)
@@ -839,7 +844,8 @@ class StreamClassifierTest {
 
     @Test
     fun `DirectMedia buildVideoInfoFromClassification fails closed on unsafe loopback URL`() {
-        assertNull(
+        assertEquals(
+            DirectMedia.DirectInfoResult.Blocked,
             DirectMedia.buildVideoInfoFromClassification(
                 StreamClassification(
                     kind = StreamKind.DIRECT_PROGRESSIVE,
@@ -852,7 +858,8 @@ class StreamClassifierTest {
                 title = "secret",
             ),
         )
-        assertNull(
+        assertEquals(
+            DirectMedia.DirectInfoResult.Blocked,
             DirectMedia.buildVideoInfoFromClassification(
                 StreamClassification(
                     kind = StreamKind.HLS_MANIFEST,
@@ -940,3 +947,6 @@ class StreamClassifierTest {
         }
     }
 }
+
+private fun DirectMedia.DirectInfoResult?.readyInfo(): VideoInfo? =
+    (this as? DirectMedia.DirectInfoResult.Ready)?.info

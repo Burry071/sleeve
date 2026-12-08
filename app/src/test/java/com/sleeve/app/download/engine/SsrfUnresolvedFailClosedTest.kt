@@ -1,5 +1,6 @@
 package com.sleeve.app.download.engine
 
+import com.sleeve.app.download.model.DownloadPreferencesFactory
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.UnknownHostException
@@ -86,7 +87,10 @@ class SsrfUnresolvedFailClosedTest {
                     )
                 assertEquals("redirect.example", result.unresolvedHost)
                 assertFalse(result.blockedBySsrf)
-                assertNull(DirectMedia.buildVideoInfoFromClassification(result, "t"))
+                assertEquals(
+                    DirectMedia.DirectInfoResult.Unresolved("redirect.example"),
+                    DirectMedia.buildVideoInfoFromClassification(result, "t"),
+                )
             }
         } finally {
             server.close()
@@ -157,12 +161,14 @@ class SsrfUnresolvedFailClosedTest {
 
     @Test
     fun `slow hosts and refused connections still fall back to yt-dlp`() {
-        // Non-DNS probe failures are unchanged: the host resolved to a
-        // validated public address, so yt-dlp fallback is the normal path.
+        // The host resolved to a validated public address, so slow sites
+        // (archive.org) keep the yt-dlp fallback, but yt-dlp only gets to
+        // reach it through the guard proxy.
+        val url = "https://refused.example:1/v.mp4"
         SsrfDns.withResolver(HostAddressResolver { listOf(publicIp) }) {
             val result =
                 StreamClassifier.classify(
-                    url = "https://refused.example:1/v.mp4",
+                    url = url,
                     connectTimeoutMs = 300,
                     readTimeoutMs = 300,
                 )
@@ -170,6 +176,101 @@ class SsrfUnresolvedFailClosedTest {
             assertFalse(result.blockedBySsrf)
             assertNull(result.unresolvedHost)
             assertEquals(StreamKind.FALLBACK_YTDLP, result.kind)
+        }
+        val command =
+            YtDlpExtractor.buildVideoInfoRequest(
+                    url = url,
+                    clients = null,
+                    playlistIndex = null,
+                    preferences = DownloadPreferencesFactory.EMPTY,
+                    customUserAgentEnabled = false,
+                )
+                .buildCommand()
+        val proxy = command[command.indexOf("--proxy") + 1]
+        assertTrue(proxy, proxy.startsWith("http://any:") && "@127.0.0.1:" in proxy)
+        // The attacker's DNS now answers loopback for yt-dlp's lookup: the
+        // proxy does that lookup instead and refuses to connect.
+        SsrfDns.withResolver(HostAddressResolver { listOf(InetAddress.getByName("127.0.0.1")) }) {
+            ProxyClient(proxy).use { client ->
+                assertEquals(
+                    "HTTP/1.1 403 Blocked unsafe address",
+                    client.send("CONNECT refused.example:1 HTTP/1.1"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a refusal from the direct info builder is typed so the worker never runs yt-dlp`() {
+        val blocked = StreamClassification(StreamKind.FALLBACK_YTDLP, "https://x.example/a", blockedBySsrf = true)
+        assertEquals(
+            DirectMedia.DirectInfoResult.Blocked,
+            DirectMedia.buildVideoInfoFromClassification(blocked, "t"),
+        )
+        // The manifest host was public for the probe and is private now.
+        SsrfDns.withResolver(HostAddressResolver { listOf(InetAddress.getByName("192.168.1.10")) }) {
+            assertEquals(
+                DirectMedia.DirectInfoResult.Blocked,
+                DirectMedia.buildVideoInfoFromClassification(
+                    StreamClassification(StreamKind.HLS_MANIFEST, "https://flip.example/live.m3u8"),
+                    "t",
+                ),
+            )
+        }
+        // The progressive host stopped resolving between probe and build.
+        SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("dropped") }) {
+            assertEquals(
+                DirectMedia.DirectInfoResult.Unresolved("gone.example"),
+                DirectMedia.buildVideoInfoFromClassification(
+                    StreamClassification(
+                        StreamKind.DIRECT_PROGRESSIVE,
+                        "https://gone.example/v.mp4",
+                        contentType = "video/mp4",
+                        contentLength = 10L,
+                    ),
+                    "t",
+                ),
+            )
+        }
+        // Only "not a direct stream" may go on to yt-dlp.
+        assertNull(
+            DirectMedia.buildVideoInfoFromClassification(
+                StreamClassification(StreamKind.FALLBACK_YTDLP, "https://x.example/page"),
+                "t",
+            )
+        )
+    }
+
+    @Test
+    fun `ghost and n_m3u8dl-re end the ladder on an unsafe media url`() {
+        assertTrue(unsafeUrlRefusal("http://127.0.0.1/a.mp4") is GhostSsrfBlockedException)
+        assertTrue(unsafeUrlRefusal("https://[::1]/live.m3u8") is GhostSsrfBlockedException)
+        SsrfDns.withResolver(HostAddressResolver { throw UnknownHostException("nxdomain") }) {
+            val refusal = unsafeUrlRefusal("https://cdn.example/a.mp4")
+            assertTrue(refusal is GhostUnresolvedHostException)
+            assertEquals("Unable to resolve host \"cdn.example\"", refusal?.message)
+        }
+        SsrfDns.withResolver(HostAddressResolver { listOf(publicIp) }) {
+            assertNull(unsafeUrlRefusal("https://cdn.example/a.mp4"))
+        }
+    }
+
+    @Test
+    fun `classify names the redirect hop that was blocked`() {
+        val server = redirectServer("http://rebind.example/x.mp4")
+        try {
+            SsrfDns.withResolver(HostAddressResolver { listOf(InetAddress.getByName("10.0.0.5")) }) {
+                val result =
+                    StreamClassifier.classify(
+                        url = "http://127.0.0.1:${server.localPort}/start",
+                        isAllowedInitialUrl = { true },
+                        enforceSsrfDnsOnConnect = false,
+                    )
+                assertTrue(result.blockedBySsrf)
+                assertEquals("http://rebind.example/x.mp4", result.finalUrl)
+            }
+        } finally {
+            server.close()
         }
     }
 }

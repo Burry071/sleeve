@@ -46,6 +46,24 @@ internal fun YoutubeDLRequest.maybeRedditUserAgent(
 internal fun YoutubeDLRequest.enableProxy(proxyUrl: String): YoutubeDLRequest =
     this.addOption("--proxy", proxyUrl)
 
+/**
+ * Proxy and IP family for one yt-dlp run. The user's proxy wins; otherwise any
+ * URL the preflight guards goes through [GuardProxy], and yt-dlp hands that
+ * `--proxy` on to aria2c and ffmpeg, so none of them resolve hosts on their
+ * own. Known extractor sites skip both for now.
+ */
+internal fun YoutubeDLRequest.applyNetworkRouting(
+    url: String,
+    preferences: DownloadUtil.DownloadPreferences,
+): YoutubeDLRequest =
+    apply {
+        when {
+            preferences.proxy -> enableProxy(preferences.proxyUrl)
+            StreamClassifier.shouldPreflightUrl(url) -> enableProxy(GuardProxy.url(ipv4Only = preferences.forceIpv4))
+        }
+        if (preferences.forceIpv4) addOption("-4")
+    }
+
 internal fun YoutubeDLRequest.useDownloadArchive(): YoutubeDLRequest =
     this.addOption("--download-archive", context.getArchiveFile().absolutePath)
 

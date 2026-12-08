@@ -88,6 +88,8 @@ internal object YtDlpTransferEngine : TransferEngine {
                 val request =
                     YoutubeDLRequest(url)
                         .maybeRedditUserAgent(url, settings.customUserAgentEnabled)
+                runCatching { request.applyNetworkRouting(url, downloadPreferences) }
+                    .onFailure { return Result.failure(it) }
                 if (clients != null) {
                     Log.i(
                         TRANSFER_TAG,
@@ -132,12 +134,6 @@ internal object YtDlpTransferEngine : TransferEngine {
                         }
                         if (restrictFilenames) {
                             addOption("--restrict-filenames")
-                        }
-                        if (proxy) {
-                            enableProxy(proxyUrl)
-                        }
-                        if (forceIpv4) {
-                            addOption("-4")
                         }
                         if (debug) {
                             addOption("-v")
@@ -268,7 +264,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             )
                         )
 
-                        for (s in request.buildCommand()) Log.d(TRANSFER_TAG, s)
+                        for (s in request.buildCommand()) Log.d(TRANSFER_TAG, GuardProxy.redact(s))
                     }
                             .runCatching {
                                 ytdlpEngineGate.use {

@@ -72,12 +72,7 @@ internal object YtDlpExtractor {
                         addOption("-x")
                     }
                     applyFormatSorter(this, formatSorter(this))
-                    if (proxy) {
-                        enableProxy(proxyUrl)
-                    }
-                    if (forceIpv4) {
-                        addOption("-4")
-                    }
+                    applyNetworkRouting(playlistURL, this)
                     if (cookies) {
                         applyCookies(userAgentString)
                     }
@@ -142,12 +137,7 @@ internal object YtDlpExtractor {
                     if (cookies) {
                         applyCookies(userAgentString)
                     }
-                    if (proxy) {
-                        enableProxy(proxyUrl)
-                    }
-                    if (forceIpv4) {
-                        addOption("-4")
-                    }
+                    applyNetworkRouting(url, this@with)
                     if (autoSubtitle) {
                         addOption("--write-auto-subs")
                     }
@@ -191,12 +181,15 @@ internal object YtDlpExtractor {
         var lastFailure: Throwable? = null
         clientLadder.forEach { clients ->
             val request =
-                buildVideoInfoRequest(
-                    url = url,
-                    clients = clients,
-                    playlistIndex = playlistIndex,
-                    preferences = preferences,
-                )
+                runCatching {
+                        buildVideoInfoRequest(
+                            url = url,
+                            clients = clients,
+                            playlistIndex = playlistIndex,
+                            preferences = preferences,
+                        )
+                    }
+                    .getOrElse { return Result.failure(it) }
             val result = getVideoInfo(request, taskKey)
             if (result.isSuccess) {
                 // Only a rung that worked is worth replaying at download
