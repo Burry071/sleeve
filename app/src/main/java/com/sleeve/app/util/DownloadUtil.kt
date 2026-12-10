@@ -519,6 +519,9 @@ object DownloadUtil {
                         )
                 }
             }
+                // TaskWorker stores the stack trace and the reply in the task's
+                // output log; both can carry the --proxy URL under -v.
+                .let { GuardProxy.redactCommandResult(it) }
         } finally {
             configFile.delete()
         }

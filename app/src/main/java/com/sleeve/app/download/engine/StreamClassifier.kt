@@ -228,7 +228,7 @@ internal object StreamClassifier {
     private val SCHEME_PREFIX_REGEX = Regex("""^[A-Za-z][A-Za-z0-9+.\-]*:""")
 
     private val SEARCH_URL_REGEX =
-        Regex("""^(?:ytsearchdate|ytsearch|ytmsearch)\d*:.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""^(?:ytsearchdate|ytsearch|ytmsearch)(?:\d*|all):.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     /**
      * Strips authentication and session headers so sensitive credentials are

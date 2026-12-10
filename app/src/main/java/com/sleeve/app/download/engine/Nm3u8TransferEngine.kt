@@ -322,7 +322,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 (pick.url ?: return null) to pick
             }
         unsafeUrlRefusal(manifestUrl)?.let {
-            Log.w(TRANSFER_TAG, "N_m3u8DL-RE refused: ${it.message}")
+            Log.w(TRANSFER_TAG, "N_m3u8DL-RE refused: ${GuardProxy.redact(it.message.orEmpty())}")
             return Result.failure(it)
         }
 
@@ -449,7 +449,11 @@ internal object Nm3u8TransferEngine : TransferEngine {
                         }
                         .start()
                 }.getOrElse {
-                    Log.w(TRANSFER_TAG, "N_m3u8DL-RE unavailable, falling back to yt-dlp: ${it.message}")
+                    Log.w(
+                        TRANSFER_TAG,
+                        "N_m3u8DL-RE unavailable, falling back to yt-dlp: " +
+                            GuardProxy.redact(it.message.orEmpty()),
+                    )
                     return null
                 }
             // Registered so a task cancel can terminate the process; waitFor
@@ -473,7 +477,9 @@ internal object Nm3u8TransferEngine : TransferEngine {
             var abortedLowDisk = false
 
             process.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
+                for (rawLine in lines) {
+                    // The tool may echo its arguments, --custom-proxy included.
+                    val line = GuardProxy.redact(rawLine)
                     val percent = Regex("\\[(\\d{1,3}(?:\\.\\d+)?)%").find(line)
                     if (percent != null) {
                         val pct = percent.groupValues[1].toFloatOrNull() ?: 0f
