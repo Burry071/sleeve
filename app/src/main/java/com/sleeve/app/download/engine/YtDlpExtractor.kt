@@ -104,6 +104,7 @@ internal object YtDlpExtractor {
                 } else playlistInfo
             }
         }
+            .let { GuardProxy.redactResult(it) }
 
     internal fun buildVideoInfoRequest(
         url: String,
@@ -158,11 +159,15 @@ internal object YtDlpExtractor {
         request: YoutubeDLRequest,
         taskKey: String? = null,
     ): Result<VideoInfo> =
-        request.runCatching {
-            val response: YoutubeDLResponse =
-                ytdlpEngineGate.use { YoutubeDL.getInstance().execute(request, taskKey, null) }
-            DownloadUtil.jsonFormat.decodeFromString(response.out)
-        }
+        request
+            .runCatching {
+                val response: YoutubeDLResponse =
+                    ytdlpEngineGate.use { YoutubeDL.getInstance().execute(request, taskKey, null) }
+                DownloadUtil.jsonFormat.decodeFromString<VideoInfo>(response.out)
+            }
+            // Debug (-v) stderr lands in the exception message and echoes the
+            // --proxy URL; mask the guard secret before anything stores it.
+            .let { GuardProxy.redactResult(it) }
 
     @CheckResult
     fun fetchVideoInfoFromUrl(
@@ -204,7 +209,7 @@ internal object YtDlpExtractor {
             // same 403. An origin 403 is client-specific and keeps the
             // ladder moving, which is the whole point of the ladder.
             if (isGuardProxyBlock(lastFailure?.message)) {
-                return Result.failure(lastFailure!!)
+                return Result.failure(GuardProxy.redactFailure(lastFailure!!))
             }
             Log.w(
                 TRANSFER_TAG,
@@ -212,7 +217,10 @@ internal object YtDlpExtractor {
                     "ladder continues: ${GuardProxy.redact(lastFailure?.message.orEmpty()).take(160)}",
             )
         }
-        return Result.failure(lastFailure ?: IllegalStateException("extraction failed"))
+        return Result.failure(
+            lastFailure?.let { GuardProxy.redactFailure(it) }
+                ?: IllegalStateException("extraction failed")
+        )
     }
 
     /**
@@ -309,7 +317,8 @@ internal object YtDlpExtractor {
                     flush()
                     while (i < text.length && text[i] != '\n') i++
                 }
-                c.isWhitespace() -> flush()
+                // shlex splits on these four only; NBSP, VT and FF are word characters.
+                c == ' ' || c == '\t' || c == '\r' || c == '\n' -> flush()
                 else -> {
                     inToken = true
                     current.append(c)

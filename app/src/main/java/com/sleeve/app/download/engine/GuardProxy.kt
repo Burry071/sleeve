@@ -1,5 +1,8 @@
 package com.sleeve.app.download.engine
 
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLResponse
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -54,8 +57,62 @@ internal object GuardProxy {
         return "http://${if (ipv4Only) USER_V4 else USER_ANY}:$secret@127.0.0.1:$port"
     }
 
-    /** [text] with the proxy secret masked, for logging tool command lines. */
-    fun redact(text: String): String = text.replace(secret, "***")
+    /**
+     * [text] with the proxy secret masked, for logging tool command lines and
+     * tool output. Covers the secret itself (as in the `--proxy` URL) and the
+     * base64 `user:secret` pair a `Proxy-Authorization: Basic` header carries.
+     */
+    fun redact(text: String): String {
+        var out = text
+        for (user in listOf(USER_ANY, USER_V4)) {
+            out = out.replace(Credentials.basic(user, secret).removePrefix("Basic "), "***")
+        }
+        return out.replace(secret, "***")
+    }
+
+    /**
+     * [error] with the secret masked in its message and its causes. Returns the
+     * same instance when there is nothing to mask, and never touches a
+     * cancellation, so type checks on cancels keep working. A
+     * [YoutubeDLException] stays one: failure mapping keys off the type.
+     */
+    fun redactFailure(error: Throwable): Throwable {
+        if (error is YoutubeDL.CanceledException || error is java.util.concurrent.CancellationException) {
+            return error
+        }
+        val cause = error.cause
+        val cleanCause = cause?.let { redactFailure(it) }
+        val message = error.message
+        val cleanMessage = message?.let { redact(it) }
+        if (cleanMessage == message && cleanCause === cause) return error
+        val clean: Throwable =
+            if (error is YoutubeDLException) {
+                if (cleanCause != null) YoutubeDLException(cleanMessage.orEmpty(), cleanCause)
+                else YoutubeDLException(cleanMessage.orEmpty())
+            } else {
+                RedactedFailure(cleanMessage, cleanCause)
+            }
+        clean.stackTrace = error.stackTrace
+        return clean
+    }
+
+    fun <T> redactResult(result: Result<T>): Result<T> =
+        result.exceptionOrNull()?.let { Result.failure<T>(redactFailure(it)) } ?: result
+
+    /** A command run's reply: out, err and the command line all pass through [redact]. */
+    fun redactCommandResult(result: Result<YoutubeDLResponse>): Result<YoutubeDLResponse> =
+        redactResult(result).map {
+            YoutubeDLResponse(
+                it.command.map { arg -> redact(arg.orEmpty()) },
+                it.exitCode,
+                it.elapsedTime,
+                redact(it.out),
+                redact(it.err),
+            )
+        }
+
+    /** Stands in for a failure whose message held the proxy secret. */
+    class RedactedFailure(message: String?, cause: Throwable?) : Exception(message, cause)
 
     @Synchronized
     private fun listen(): ServerSocket {

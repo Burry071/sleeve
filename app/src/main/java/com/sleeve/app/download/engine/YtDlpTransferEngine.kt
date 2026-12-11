@@ -307,7 +307,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                 // A cancel or a killed process is not a client refusal; rotating
                 // would restart the download the user just stopped.
                 if (!job.isActive() || attemptFailure is YoutubeDL.CanceledException) {
-                    return Result.failure(attemptFailure)
+                    return Result.failure(GuardProxy.redactFailure(attemptFailure))
                 }
                 // A guard-proxy block is terminal on every rung, same as
                 // extraction; an origin 403 still rotates clients.
@@ -316,7 +316,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                         TRANSFER_TAG,
                         "download blocked by guard proxy: ${GuardProxy.redact(failureMessage)}",
                     )
-                    return Result.failure(attemptFailure)
+                    return Result.failure(GuardProxy.redactFailure(attemptFailure))
                 }
                 // Extraction success is no media success: the parallel info
                 // call never touches the media host. Any rung-1/rung-2 failure
@@ -336,7 +336,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             "Unable to communicate with SponsorBlock API",
                         )
                 ) {
-                    attemptFailure.printStackTrace()
+                    Log.w(TRANSFER_TAG, GuardProxy.redact(attemptFailure.stackTraceToString()))
                     return onFinishDownloading(
                         preferences = downloadPreferences,
                         videoInfo = videoInfo,
@@ -355,7 +355,9 @@ internal object YtDlpTransferEngine : TransferEngine {
                     "download failed on player_client=${clients ?: "<yt-dlp default>"}: " +
                         GuardProxy.redact(failureMessage),
                 )
-                return Result.failure(attemptFailure)
+                // The message reaches Task state, the error report and the
+                // output log; with -v it carries the --proxy URL.
+                return Result.failure(GuardProxy.redactFailure(attemptFailure))
             }
             // Every rung returns above; kept for exhaustiveness.
             return Result.failure(IllegalStateException("download failed"))
