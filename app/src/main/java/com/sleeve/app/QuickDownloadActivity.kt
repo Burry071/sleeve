@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -47,6 +48,7 @@ import com.sleeve.app.util.NOTIFICATION
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.QUICK_NONCE_KEY
+import com.sleeve.app.util.isHttpEntryUrl
 import com.sleeve.app.util.isTrustedQuickIntent
 import com.sleeve.app.util.matchUrlFromSharedText
 import com.sleeve.app.util.setLanguage
@@ -110,7 +112,12 @@ class QuickDownloadActivity : ComponentActivity() {
 
         return when (intent.action) {
             Intent.ACTION_VIEW -> {
-                intent.dataString
+                // Explicit intents bypass the manifest's scheme filter.
+                intent.dataString?.trim()?.takeIf { isHttpEntryUrl(it) }
+                    ?: run {
+                        Log.w(TAG, "ignored a VIEW intent without an http(s) URL")
+                        null
+                    }
             }
 
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {

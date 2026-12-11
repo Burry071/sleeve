@@ -10,6 +10,7 @@ import com.sleeve.app.App
 import com.sleeve.app.App.Companion.applicationScope
 import com.sleeve.app.App.Companion.context
 import com.sleeve.app.R
+import com.sleeve.app.download.engine.StreamClassifier
 import java.util.regex.Pattern
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +80,30 @@ fun ClosedFloatingPointRange<Float>.toIntRange() =
 
 fun String?.toHttpsUrl(): String =
     this?.run { if (matches(Regex("^(http:).*"))) replaceFirst("http", "https") else this } ?: ""
+
+/**
+ * Entry-boundary scheme gate: true only for an explicit `http://` or `https://`
+ * URL. Anything else an intent or a retry hands over (`ftp://`, `file://`,
+ * `//host`, a bare host, `httpss://`) is ignored before a task exists, so
+ * yt-dlp never sees a scheme the guard proxy does not carry.
+ */
+fun isHttpEntryUrl(url: String?): Boolean {
+    val trimmed = url?.trim().orEmpty()
+    // One URL per value: callers split multi-line text on newlines, so a line
+    // break inside would let `https://a.example/\nftp://x` carry a second URL
+    // past a check that only looked at the start of the string.
+    if ('\n' in trimmed || '\r' in trimmed) return false
+    return trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+}
+
+/** [isHttpEntryUrl], plus the search pseudo-URLs a retried task may carry. */
+fun isHttpOrSearchEntryUrl(url: String?): Boolean =
+    isHttpEntryUrl(url) ||
+        (url != null &&
+            '\n' !in url.trim() &&
+            '\r' !in url.trim() &&
+            StreamClassifier.isSearchPseudoUrl(url))
 
 fun matchUrlFromClipboard(string: String, isMatchingMultiLink: Boolean = false): String {
     findURLsFromString(string, !isMatchingMultiLink).joinToString(separator = "\n").run {

@@ -3,6 +3,7 @@ package com.sleeve.app.ui.page.downloadv2
 import android.Manifest
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -171,6 +172,7 @@ import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.PreferenceUtil.updateBoolean
 import com.sleeve.app.util.getErrorReport
+import com.sleeve.app.util.isHttpOrSearchEntryUrl
 import com.sleeve.app.util.makeToast
 import com.sleeve.app.util.retainedShareCandidate
 import kotlinx.coroutines.Dispatchers
@@ -313,7 +315,13 @@ fun DownloadPageV2(
                 }
             }
             is UiAction.RetryWithCookies -> {
-                dialogViewModel.postAction(Action.ShowSheet(listOf(action.url)))
+                // A task's URL is replayed here, so search pseudo-URLs stay valid;
+                // any other scheme never becomes a new task.
+                if (isHttpOrSearchEntryUrl(action.url)) {
+                    dialogViewModel.postAction(Action.ShowSheet(listOf(action.url)))
+                } else {
+                    Log.w(TAG, "ignored a retry whose URL is not http(s)")
+                }
             }
             is UiAction.OpenThumbnailURL -> {
                 uriHandler.openUri(action.url)

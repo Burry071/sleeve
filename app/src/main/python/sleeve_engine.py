@@ -1716,7 +1716,51 @@ def _gallery_scan(ext, out, pages, depth):
             return
 
 
-def gallery_resolve(url, cookies_file=None, max_items=None):
+# True while gallery-dl's process-global config still holds a proxy this module set.
+_gallery_proxy_applied = False
+def _gallery_apply_proxy(config, proxy_url):
+    """Route gallery-dl's requests through proxy_url for this call, and undo it for the next.
+
+    gallery-dl's config is process-global, like the cookie path, so a proxy left
+    by one call must not ride into a later call that asked for none. A call
+    that never set a proxy writes nothing. proxy-env is switched off while a
+    proxy is set: requests' trust_env would otherwise let HTTP_PROXY / NO_PROXY
+    in the environment steer a request around it.
+    """
+    global _gallery_proxy_applied
+    if proxy_url:
+        config.set(("extractor",), "proxy", proxy_url)
+        config.set(("extractor",), "proxy-env", False)
+        _gallery_proxy_applied = True
+    elif _gallery_proxy_applied:
+        config.set(("extractor",), "proxy", None)
+        config.set(("extractor",), "proxy-env", True)
+        _gallery_proxy_applied = False
+def _redact_proxy(text, proxy_url):
+    """text with the proxy URL, its password and its Basic-auth encoding masked."""
+    if not proxy_url or not isinstance(text, str):
+        return text
+    try:
+        parts = urllib.parse.urlsplit(proxy_url)
+        user, password = parts.username, parts.password
+    except ValueError:
+        user = password = None
+    text = text.replace(proxy_url, "<proxy>")
+    if password:
+        import base64
+        # urlsplit keeps the password percent-encoded; requests decodes it
+        # before it builds the Basic header, so mask both spellings, and the
+        # base64 of every user:password pairing a client could have sent.
+        passwords = {password, urllib.parse.unquote(password)}
+        users = {user or "", urllib.parse.unquote(user or "")}
+        for u in users:
+            for pw in passwords:
+                pair = ("%s:%s" % (u, pw)).encode("utf-8", "ignore")
+                text = text.replace(base64.b64encode(pair).decode("ascii"), "***")
+        for pw in sorted(passwords, key=len, reverse=True):
+            text = text.replace(pw, "***")
+    return text
+def gallery_resolve(url, cookies_file=None, max_items=None, proxy_url=None):
     limit = max_items or _GALLERY_MAX_ITEMS
     try:
         from gallery_dl import extractor
@@ -1732,8 +1776,13 @@ def gallery_resolve(url, cookies_file=None, max_items=None):
             # authenticated call would ride into the next anonymous one and
             # send the user's session cookies to a site it was never meant
             # for. Assign on every call, including the empty one that clears.
+            if _gdl_config is None and proxy_url:
+                # The proxy is what keeps gallery-dl from resolving hosts itself:
+                # without a config to carry it, do not run at all.
+                raise RuntimeError("gallery-dl config unavailable; refusing to run without the proxy")
             if _gdl_config is not None:
                 _gdl_config.set(("extractor",), "cookies", cookies_file or None)
+                _gallery_apply_proxy(_gdl_config, proxy_url)
             ext = extractor.find(url)
             if ext is None:
                 return json.dumps({"ok": False, "error": "no site module matched"})
@@ -1757,7 +1806,10 @@ def gallery_resolve(url, cookies_file=None, max_items=None):
             }
         )
     except Exception as e:
-        return json.dumps({"ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+        # A proxy error can echo the proxy URL, credentials included.
+        return json.dumps(
+            {"ok": False, "error": _redact_proxy("%s: %s" % (type(e).__name__, e), proxy_url)}
+        )
 
 
 # ---------------------------------------------------------------------------
