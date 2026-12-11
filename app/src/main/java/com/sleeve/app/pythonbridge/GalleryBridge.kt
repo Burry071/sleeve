@@ -1,10 +1,27 @@
 package com.sleeve.app.pythonbridge
 
 import android.util.Log
+import com.sleeve.app.download.engine.GuardProxy
+import com.sleeve.app.download.model.DownloadPreferences
+import com.sleeve.app.download.model.DownloadPreferencesFactory
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * The proxy gallery-dl must use. The user's own proxy wins when one is set,
+ * as it does for yt-dlp; otherwise the run goes through [GuardProxy], so
+ * gallery-dl never resolves a host itself. [guardUrl] may throw (the guard
+ * could not listen): the run is then refused, not left unproxied.
+ */
+internal fun galleryProxyFor(
+    proxyEnabled: Boolean,
+    userProxyUrl: String,
+    forceIpv4: Boolean,
+    guardUrl: (ipv4Only: Boolean) -> String,
+): String =
+    if (proxyEnabled && userProxyUrl.isNotBlank()) userProxyUrl else guardUrl(forceIpv4)
 
 /**
  * Gallery extraction, anonymous Instagram embed fallback, and HTML media
@@ -45,15 +62,34 @@ object GalleryBridge {
         }.onFailure { Log.w(TAG, "gallery-dl warmup unavailable: ${it.message}") }
     }
 
-    /** Resolve a page into direct media items (image sites, albums, sniffed pages). */
+    /**
+     * Resolve a page into direct media items (image sites, albums, sniffed pages).
+     * gallery-dl's own requests go through the proxy from [galleryProxyFor]: it
+     * has no way to pin DNS, so a URL that passed the SSRF check would be
+     * looked up again by the library.
+     */
     fun galleryResolve(
         url: String,
         cookiesFile: String = "",
+        preferences: DownloadPreferences = DownloadPreferencesFactory.createFromPreferences(),
     ): Result<Pair<String, List<GalleryItem>>> =
         runCatching {
-            val obj = callEngine("gallery_resolve", url, cookiesFile)
+            val proxy =
+                galleryProxyFor(
+                    proxyEnabled = preferences.proxy,
+                    userProxyUrl = preferences.proxyUrl,
+                    forceIpv4 = preferences.forceIpv4,
+                ) {
+                    GuardProxy.url(ipv4Only = it)
+                }
+            // max_items stays at its default (null); proxy_url is the fourth argument.
+            val obj = callEngine("gallery_resolve", url, cookiesFile, null, proxy)
             if (obj["ok"]?.jsonPrimitive?.contentOrNull != "true") {
-                error(obj["error"]?.jsonPrimitive?.contentOrNull ?: "gallery resolve failed")
+                error(
+                    GuardProxy.redact(
+                        obj["error"]?.jsonPrimitive?.contentOrNull ?: "gallery resolve failed"
+                    )
+                )
             }
             val items = parseGalleryItems(obj)
             obj["category"]?.jsonPrimitive?.contentOrNull.orEmpty() to items

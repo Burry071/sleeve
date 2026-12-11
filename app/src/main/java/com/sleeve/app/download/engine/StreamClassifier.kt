@@ -225,6 +225,13 @@ internal object StreamClassifier {
         return host.isNullOrEmpty() || !isKnownExtractorHost(host)
     }
 
+    /**
+     * True for a yt-dlp search pseudo-URL (`ytsearch5:...`, `ytmsearchall:...`).
+     * Internal flows build these; the entry boundary admits them only where a
+     * task's own URL is replayed (retry), never from an outside intent.
+     */
+    fun isSearchPseudoUrl(url: String): Boolean = SEARCH_URL_REGEX.matches(url.trim())
+
     private val SCHEME_PREFIX_REGEX = Regex("""^[A-Za-z][A-Za-z0-9+.\-]*:""")
 
     private val SEARCH_URL_REGEX =

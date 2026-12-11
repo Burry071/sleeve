@@ -3,6 +3,7 @@ package com.sleeve.app
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,7 @@ import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.sleeve.app.ui.theme.SealTheme
 import com.sleeve.app.util.NotificationUtil
 import com.sleeve.app.util.PreferenceUtil
+import com.sleeve.app.util.isHttpEntryUrl
 import com.sleeve.app.util.matchAllUrlsFromSharedText
 import com.sleeve.app.util.setLanguage
 import kotlinx.coroutines.runBlocking
@@ -80,7 +82,8 @@ class MainActivity : AppCompatActivity() {
         if (url != null) {
             dialogViewModel.postAction(
                 DownloadDialogViewModel.Action.ShowSheet(
-                    url.split("\n").map { it.trim() }.filter { it.isNotBlank() },
+                    // Each line is checked again: nothing but http(s) becomes a task.
+                    url.split("\n").map { it.trim() }.filter { it.isNotBlank() && isHttpEntryUrl(it) },
                 ),
             )
         }
@@ -91,7 +94,12 @@ class MainActivity : AppCompatActivity() {
 
         return when (intent.action) {
             Intent.ACTION_VIEW -> {
-                intent.dataString
+                // Explicit intents bypass the manifest's scheme filter.
+                intent.dataString?.takeIf { isHttpEntryUrl(it) }
+                    ?: run {
+                        Log.w(TAG, "ignored a VIEW intent without an http(s) URL")
+                        null
+                    }
             }
 
             Intent.ACTION_SEND -> {
