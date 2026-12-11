@@ -245,7 +245,12 @@ internal data class RemoteUrlCheck(
 private val UNSAFE_CHECK = RemoteUrlCheck(RemoteUrlVerdict.UNSAFE)
 private val UNRESOLVED_CHECK = RemoteUrlCheck(RemoteUrlVerdict.UNRESOLVED)
 
-internal fun checkRemoteUrl(url: String): RemoteUrlCheck {
+/**
+ * [resolveDns] = false skips only the hostname lookup, so a public-looking hostname passes on text
+ * alone. It exists for UI-thread callers that must not touch the network; every actual request is
+ * still checked with DNS on a background thread.
+ */
+internal fun checkRemoteUrl(url: String, resolveDns: Boolean = true): RemoteUrlCheck {
     if (url.isBlank()) return UNSAFE_CHECK
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return UNSAFE_CHECK
 
@@ -316,6 +321,7 @@ internal fun checkRemoteUrl(url: String): RemoteUrlCheck {
     if (labels.size < 2) return UNSAFE_CHECK
     if (NUMERIC_LABEL_RE.matches(labels.last())) return UNSAFE_CHECK
 
+    if (!resolveDns) return RemoteUrlCheck(RemoteUrlVerdict.SAFE)
     // Hostname text looked public — resolve and validate every address so a
     // DNS name pointing at loopback/private/CGNAT/metadata cannot slip through.
     val addresses =

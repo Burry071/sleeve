@@ -102,7 +102,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 private const val MAX_CAPTURED_STREAMS_PER_PAGE = 60
@@ -136,7 +139,7 @@ fun SniffBrowserPage(
 
     val initialTarget =
         remember(initialUrl) {
-            initialUrl.takeIf { it.isNotBlank() }?.let { normalizeUserAddressInput(it) }
+            initialUrl.takeIf { it.isNotBlank() }?.let { normalizeUserAddressInput(it, resolveDns = false) }
         }
 
     var addressText by rememberSaveable { mutableStateOf(initialTarget ?: initialUrl) }
@@ -182,28 +185,33 @@ fun SniffBrowserPage(
         }
     }
 
+    val navigationJob = remember { AtomicReference<Job?>(null) }
     fun navigateToAddress(raw: String) {
-        val target = normalizeUserAddressInput(raw)
-        if (target == null) {
+        // Validation resolves DNS (SSRF check), which must never run on the UI thread.
+        navigationJob.getAndSet(null)?.cancel()
+        navigationJob.set(
             scope.launch {
-                snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(
-                    message = context.getString(R.string.browser_blocked_scheme),
-                    duration = SnackbarDuration.Short,
-                )
+                val target = withContext(Dispatchers.IO) { normalizeUserAddressInput(raw) }
+                if (target == null) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.browser_blocked_scheme),
+                        duration = SnackbarDuration.Short,
+                    )
+                    return@launch
+                }
+                focusManager.clearFocus()
+                urlFieldFocused = false
+                keyboardController?.hide()
+                addressText = target
+                currentPageUrl = target
+                currentPageUrlRef.set(target)
+                pageGeneration.incrementAndGet()
+                capturedStreams = emptyList()
+                capturedAuthHeaders.clear()
+                webViewRef.value?.loadUrl(target)
             }
-            return
-        }
-        focusManager.clearFocus()
-        urlFieldFocused = false
-        keyboardController?.hide()
-        addressText = target
-        currentPageUrl = target
-        currentPageUrlRef.set(target)
-        pageGeneration.incrementAndGet()
-        capturedStreams = emptyList()
-        capturedAuthHeaders.clear()
-        webViewRef.value?.loadUrl(target)
+        )
     }
 
     BackHandler(enabled = canGoBack) { webViewRef.value?.goBack() }
@@ -423,8 +431,9 @@ fun SniffBrowserPage(
                                     view: WebView?,
                                     request: WebResourceRequest?,
                                 ): Boolean {
+                                    // UI thread: no DNS here. shouldInterceptRequest re-checks with DNS.
                                     val target = request?.url?.toString()
-                                    return !isAllowedBrowserNavigationUrl(target)
+                                    return !isAllowedBrowserNavigationUrl(target, resolveDns = false)
                                 }
 
                                 override fun onPageStarted(
@@ -435,7 +444,7 @@ fun SniffBrowserPage(
                                     if (webViewRef.value !== view) return
                                     isLoading = true
                                     canGoBack = view?.canGoBack() == true
-                                    if (isAllowedBrowserNavigationUrl(url)) {
+                                    if (isAllowedBrowserNavigationUrl(url, resolveDns = false)) {
                                         val safeUrl = url.orEmpty()
                                         val previousUrl = currentPageUrlRef.getAndSet(safeUrl)
                                         currentPageUrl = safeUrl
@@ -530,7 +539,7 @@ fun SniffBrowserPage(
 
                         webViewRef.value = this
                         val resumeTarget = currentPageUrl.ifBlank { initialTarget.orEmpty() }
-                        if (isAllowedBrowserNavigationUrl(resumeTarget)) {
+                        if (isAllowedBrowserNavigationUrl(resumeTarget, resolveDns = false)) {
                             currentPageUrlRef.set(resumeTarget)
                             loadUrl(resumeTarget)
                         }
