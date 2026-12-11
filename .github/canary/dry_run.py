@@ -85,6 +85,7 @@ CLASS_HTTP_403 = "HTTP_403"
 CLASS_SCHEMA = "SCHEMA_BREAK"
 CLASS_TIMEOUT = "TIMEOUT"
 CLASS_IMPORT = "IMPORT_ERROR"
+CLASS_UNSUPPORTED = "UNSUPPORTED_SEARCH_KEY"
 
 IMMEDIATE_ALERT_CLASSES = frozenset({CLASS_IMPORT, CLASS_SCHEMA})
 VALID_TIERS = frozenset({TIER_BLOCKING, TIER_ADVISORY})
@@ -97,6 +98,7 @@ VALID_CLASSIFICATIONS = frozenset(
         CLASS_SCHEMA,
         CLASS_TIMEOUT,
         CLASS_IMPORT,
+        CLASS_UNSUPPORTED,
     }
 )
 
@@ -702,7 +704,7 @@ def check_gallery_dl(offline_only: bool = False) -> tuple[str, str, str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Lane 5: yt-dlp-ladder (online, blocking)
+# Lane 5: yt-dlp-ladder (online, blocking; a datacenter bot check is only a WARN)
 # ---------------------------------------------------------------------------
 
 
@@ -796,6 +798,11 @@ def check_yt_dlp_ladder() -> tuple[str, str, str, str]:
 
     search_summaries: list[str] = []
     search_failures: list[tuple[str, str]] = []
+    # Searches a datacenter IP could not run because YouTube asked for a login or
+    # rate-limited it; and pseudo-URL keys this yt-dlp does not implement.
+    search_blocked: list[str] = []
+    search_unsupported: list[str] = []
+    # ytmsearch3 mirrors what the app sends for its music pool (MetadataMatch).
     for query in ("ytsearch3:test", "ytmsearch3:Daft Punk"):
         args = [
             *cmd_base,
@@ -816,7 +823,16 @@ def check_yt_dlp_ladder() -> tuple[str, str, str, str]:
         if proc.returncode != 0:
             err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
             cls = classify_error(err_msg)
+            if query.startswith("ytm") and "unsupported url scheme" in err_msg.lower():
+                # yt-dlp has no ytmsearch key: not a break in yt-dlp, a request
+                # the app should not make. Visible every run, never blocking.
+                search_summaries.append(f"{query}=UNSUPPORTED_KEY")
+                search_unsupported.append(query)
+                continue
             search_summaries.append(f"{query}=FAIL({cls})")
+            if cls == CLASS_BOT_429:
+                search_blocked.append(query)
+                continue
             search_failures.append((query, err_msg))
             continue
         try:
@@ -833,12 +849,37 @@ def check_yt_dlp_ladder() -> tuple[str, str, str, str]:
         search_summaries.append(f"{query}=OK({len(entries)})")
 
     detail = "; ".join(rung_summaries + search_summaries)
-    if rung_ok_count == 0 or search_failures:
+    # Every rung refused with a bot check or 429 and nothing else went wrong: the
+    # runner's datacenter IP is blocked, which says nothing about yt-dlp or the
+    # app. Any other rung failure (bad JSON, no formats, timeout) is still a break.
+    datacenter_block = (
+        rung_ok_count == 0
+        and bool(rung_errors)
+        and all(classify_error(msg) == CLASS_BOT_429 for _, msg in rung_errors)
+    )
+    if (rung_ok_count == 0 and not datacenter_block) or search_failures:
+        # Name the failure that is a break: a datacenter-blocked rung is not one.
         first_err = (
-            rung_errors[0][1] if rung_ok_count == 0 and rung_errors else search_failures[0][1]
+            rung_errors[0][1]
+            if rung_ok_count == 0 and rung_errors and not datacenter_block
+            else search_failures[0][1]
         )
         return STATUS_FAIL, classify_error(first_err), version, detail
-
+    if datacenter_block or search_blocked:
+        return (
+            STATUS_WARN,
+            CLASS_BOT_429,
+            version,
+            detail + "; datacenter bot check or rate limit (advisory, not a yt-dlp break)",
+        )
+    if search_unsupported:
+        return (
+            STATUS_WARN,
+            CLASS_UNSUPPORTED,
+            version,
+            detail
+            + "; yt-dlp has no ytmsearch key (music search is the music.youtube.com/search URL)",
+        )
     return STATUS_PASS, CLASS_OK, version, detail
 
 
