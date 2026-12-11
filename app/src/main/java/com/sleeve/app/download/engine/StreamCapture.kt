@@ -312,12 +312,15 @@ private val BLOCKED_NON_HTTP_SCHEMES =
  * `file://`, `content://`, `intent://`, `javascript:`, `data:`, `blob:`,
  * `about:`, and private/loopback SSRF targets).
  */
-fun isAllowedBrowserNavigationUrl(url: String?): Boolean {
+fun isAllowedBrowserNavigationUrl(url: String?, resolveDns: Boolean = true): Boolean {
     if (url.isNullOrBlank()) return false
     if (url.any { it.code < 0x20 || it.code == 0x7F }) return false
     val trimmed = url.trim()
     if (trimmed.isEmpty()) return false
-    if (!isSafeRemoteUrl(trimmed)) return false
+    val safe =
+        if (resolveDns) isSafeRemoteUrl(trimmed)
+        else checkRemoteUrl(trimmed, resolveDns = false).verdict == RemoteUrlVerdict.SAFE
+    if (!safe) return false
     return SessionHeaderVault.normalizeOrigin(trimmed) != null
 }
 
@@ -347,14 +350,15 @@ fun isAllowedBrowserSubresourceUrl(url: String?): Boolean {
  * DuckDuckGo search URL, returning `null` for empty input, control characters,
  * blocked schemes, or private/loopback SSRF targets.
  */
-fun normalizeUserAddressInput(rawInput: String): String? {
-    if (rawInput.any { it.code < 0x20 || it.code == 0x7F }) return null
+fun normalizeUserAddressInput(rawInput: String, resolveDns: Boolean = true): String? {
+    // Trim first so a pasted trailing newline/tab is dropped; embedded control chars still fail.
     val trimmed = rawInput.trim()
+    if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) return null
     if (trimmed.isEmpty()) return null
 
     val lower = trimmed.lowercase()
     if ("://" in trimmed || BLOCKED_NON_HTTP_SCHEMES.any { lower.startsWith(it) }) {
-        return trimmed.takeIf { isAllowedBrowserNavigationUrl(it) }
+        return trimmed.takeIf { isAllowedBrowserNavigationUrl(it, resolveDns) }
     }
 
     val hasWhitespace = trimmed.any { it.isWhitespace() }
@@ -366,11 +370,11 @@ fun normalizeUserAddressInput(rawInput: String): String? {
                 trimmed.startsWith("[")
         ) {
             val candidate = "https://$trimmed"
-            return candidate.takeIf { isAllowedBrowserNavigationUrl(it) }
+            return candidate.takeIf { isAllowedBrowserNavigationUrl(it, resolveDns) }
         }
         if ('.' in trimmed) {
             val candidate = "https://$trimmed"
-            return candidate.takeIf { isAllowedBrowserNavigationUrl(it) }
+            return candidate.takeIf { isAllowedBrowserNavigationUrl(it, resolveDns) }
         }
     }
 
