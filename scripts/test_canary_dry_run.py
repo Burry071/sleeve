@@ -405,6 +405,123 @@ class MockedOnlineLaneContractTest(unittest.TestCase):
         self.assertEqual(dry_run.CLASS_SCHEMA, cls)
 
 
+class YtDlpLadderDatacenterTest(unittest.TestCase):
+    """A datacenter bot check is a WARN; every other break still fails the lane."""
+
+    BOT = "ERROR: [youtube] x: Sign in to confirm you're not a bot"
+    NO_KEY = 'ERROR: Unable to handle request: Unsupported url scheme: "ytmsearch3" (requests, urllib)'
+
+    def _run(self, rungs, searches):
+        """rungs: label -> 'ok' | 'bot' | 'badjson' | 'timeout'; searches: prefix -> 'ok' | 'bot' | 'nokey' | 'schema'."""
+
+        def fake_run(args, **kwargs):
+            if "--version" in args:
+                return subprocess.CompletedProcess(args, 0, stdout="2026.12.06\n", stderr="")
+            target = args[-1]
+            if target == dry_run.YOUTUBE_URL:
+                if "youtube:player_client=visionos" in args:
+                    label = "visionos"
+                elif "youtube:player_client=tv,web_embedded" in args:
+                    label = "tv,web_embedded"
+                else:
+                    label = "default"
+                kind = rungs[label]
+                if kind == "timeout":
+                    raise subprocess.TimeoutExpired(args, 60)
+                if kind == "bot":
+                    return subprocess.CompletedProcess(args, 1, stdout="", stderr=self.BOT)
+                if kind == "badjson":
+                    return subprocess.CompletedProcess(args, 0, stdout="not json", stderr="")
+                payload = {
+                    "id": dry_run.YOUTUBE_VIDEO_ID,
+                    "formats": [
+                        {"format_id": "18", "url": "https://cdn.example/v.mp4", "vcodec": "avc1", "acodec": "mp4a"}
+                    ],
+                }
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
+            kind = searches["ytm" if target.startswith("ytm") else "yt"]
+            if kind == "bot":
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr=self.BOT)
+            if kind == "nokey":
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr=self.NO_KEY)
+            if kind == "schema":
+                return subprocess.CompletedProcess(args, 0, stdout="not json", stderr="")
+            payload = {"entries": [{"id": "abc", "title": "Track"}]}
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            return dry_run.check_yt_dlp_ladder()
+
+    ALL_BOT = {"default": "bot", "tv,web_embedded": "bot", "visionos": "bot"}
+    ALL_OK = {"default": "ok", "tv,web_embedded": "ok", "visionos": "ok"}
+
+    def test_every_rung_bot_checked_is_a_warn_not_a_failure(self):
+        status, cls, _, detail = self._run(self.ALL_BOT, {"yt": "ok", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_WARN, status, detail)
+        self.assertEqual(dry_run.CLASS_BOT_429, cls)
+        self.assertIn("datacenter", detail)
+        self.assertIn("default=FAIL(BOT_CHECK_OR_429)", detail)
+
+    def test_the_warn_keeps_the_blocking_exit_code_at_zero_and_raises_no_alert(self):
+        status, cls, version, detail = self._run(self.ALL_BOT, {"yt": "ok", "ytm": "ok"})
+        record = dry_run.make_record("yt-dlp-ladder", "blocking", status, cls, 1.0, version, detail)
+        self.assertEqual(0, dry_run.compute_exit_code([record]))
+        report = dry_run.build_report([record], offline_only=False)
+        self.assertTrue(report["ok"])
+        self.assertEqual(0, report["blocking_failures"])
+        self.assertEqual(1, report["advisory_warnings"])
+        self.assertFalse(report["immediate_alert"])
+
+    def test_a_bot_check_mixed_with_another_rung_failure_is_still_a_failure(self):
+        rungs = {"default": "bot", "tv,web_embedded": "badjson", "visionos": "bot"}
+        status, cls, _, _ = self._run(rungs, {"yt": "ok", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+
+    def test_a_timeout_among_bot_checks_is_still_a_failure(self):
+        rungs = {"default": "bot", "tv,web_embedded": "timeout", "visionos": "bot"}
+        status, cls, _, _ = self._run(rungs, {"yt": "ok", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+
+    def test_a_real_search_break_beside_a_bot_check_is_still_a_failure(self):
+        status, cls, _, _ = self._run(self.ALL_BOT, {"yt": "schema", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+        self.assertEqual(dry_run.CLASS_SCHEMA, cls)
+
+    def test_a_bot_checked_search_is_a_warn(self):
+        status, cls, _, detail = self._run(self.ALL_OK, {"yt": "bot", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_WARN, status, detail)
+        self.assertEqual(dry_run.CLASS_BOT_429, cls)
+
+    def test_one_working_rung_still_passes_when_the_others_are_bot_checked(self):
+        rungs = {"default": "bot", "tv,web_embedded": "ok", "visionos": "bot"}
+        status, cls, _, _ = self._run(rungs, {"yt": "ok", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_PASS, status)
+        self.assertEqual(dry_run.CLASS_OK, cls)
+
+    def test_a_missing_ytmsearch_key_is_a_named_warn_not_a_schema_break(self):
+        status, cls, _, detail = self._run(self.ALL_OK, {"yt": "ok", "ytm": "nokey"})
+        self.assertEqual(dry_run.STATUS_WARN, status, detail)
+        self.assertEqual(dry_run.CLASS_UNSUPPORTED, cls)
+        self.assertIn("ytmsearch3:Daft Punk=UNSUPPORTED_KEY", detail)
+        self.assertIn("ytsearch3:test=OK(1)", detail)
+        self.assertNotIn(dry_run.CLASS_UNSUPPORTED, dry_run.IMMEDIATE_ALERT_CLASSES)
+        record = dry_run.make_record("yt-dlp-ladder", "blocking", status, cls, 1.0, "v", detail)
+        self.assertFalse(dry_run.build_report([record], offline_only=False)["immediate_alert"])
+
+    def test_the_unsupported_key_warn_does_not_hide_a_datacenter_block(self):
+        status, cls, _, _ = self._run(self.ALL_BOT, {"yt": "ok", "ytm": "nokey"})
+        self.assertEqual(dry_run.STATUS_WARN, status)
+        self.assertEqual(dry_run.CLASS_BOT_429, cls)
+
+    def test_only_the_music_probe_may_report_an_unsupported_key(self):
+        # ytsearch itself failing with an unsupported scheme would mean yt-dlp broke.
+        status, cls, _, _ = self._run(self.ALL_OK, {"yt": "nokey", "ytm": "ok"})
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+
+    def test_the_unsupported_class_is_a_valid_classification(self):
+        self.assertIn(dry_run.CLASS_UNSUPPORTED, dry_run.VALID_CLASSIFICATIONS)
+
+
 class WorkflowYamlHygieneTest(unittest.TestCase):
     EXPECTED_PINS = {
         "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
