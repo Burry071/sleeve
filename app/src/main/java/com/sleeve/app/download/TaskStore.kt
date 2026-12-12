@@ -115,8 +115,7 @@ internal class TaskStore(
         get() = progress != null && progress > 0f && progress <= 1f && !byUser
 
     // All state accessors tolerate removal: a cancel/remove racing a running
-    // task used to throw (taskStateMap[this]!!) and could crash the scheduler
-    // collector. Reads fall back to a fresh Idle state without writing; writes
+    // task must not throw, or it would crash the scheduler collector. Reads fall back to a fresh Idle state without writing; writes
     // to a removed task are dropped instead of resurrecting it in the map.
     fun stateOf(task: Task): Task.State =
         taskStateMap[task] ?: Task.State(Idle, null, Task.ViewState(url = task.url, title = task.url))

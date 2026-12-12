@@ -191,9 +191,8 @@ class QuickDownloadActivity : ComponentActivity() {
     /**
      * What one launch asks for, decided once per intent.
      *
-     * Trust used to be recomputed in two entry paths with slightly different
-     * preconditions; one classifier means a launch can only be silent when the
-     * whole rule says so.
+     * Both entry paths share this one classifier, so a launch can only be silent
+     * when the whole trust rule says so.
      */
     private sealed interface QuickLaunch {
         /** URLs to pre-fill the configure sheet with, when there are any. */

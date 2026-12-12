@@ -27,8 +27,8 @@ internal const val QUICK_NONCE_KEY = "quick_nonce"
  *
  * Accepted residual: a malicious launcher can read the nonce out of the
  * shortcut it hosts. Worst case is a cookie-less enqueue that is announced (per
- * the preference below) and cancellable. Do not re-litigate without a wider
- * blast radius.
+ * the preference below) and cancellable. Revisit only if a launcher could
+ * reach more than that.
  *
  * Announcement contract: toast + (if enabled) the per-task progress
  * notification with Cancel. The notification preference is authoritative;

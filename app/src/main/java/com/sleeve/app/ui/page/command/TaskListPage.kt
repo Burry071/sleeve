@@ -165,8 +165,7 @@ fun TaskListPage(
                         when (downloadState) {
                             is Task.DownloadState.Running -> downloadState.progressText
                             is Task.DownloadState.Error -> downloadState.message
-                            // A finished card keeps the command's last line, the
-                            // way the legacy list did.
+                            // A finished card keeps the command's last output line.
                             is Task.DownloadState.Completed -> TaskOutputLog.lastLine(task.id)
                             else -> ""
                         },

@@ -238,8 +238,10 @@ internal object StreamClassifier {
         Regex("""^(?:ytsearchdate|ytsearch|ytmsearch)(?:\d*|all):.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     /**
-     * Strips authentication and session headers so sensitive credentials are
-     * never persisted in task backups or MMKV storage.
+     * Drops Cookie, Authorization, and Proxy-Authorization from [headers].
+     * Not on a production path: session headers live in SessionHeaderVault,
+     * which binds them to one origin, and the Python engine strips them on
+     * redirects, so none ever reaches a task backup.
      */
     fun stripSensitiveHeaders(headers: Map<String, String>): Map<String, String> =
         headers.filterKeys { it.trim().lowercase() !in SENSITIVE_HEADER_NAMES }

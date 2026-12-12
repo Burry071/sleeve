@@ -1,6 +1,6 @@
 # Sleeve
 
-> Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, Sleeve routes links across six built-in engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE for HLS/DASH and timed live DVR, yt-dlp, gallery-dl, a hardened in-app Sniff & Grab browser, and Spotify/Audible .m4b matching.
+> Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, Sleeve routes links across six built-in engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE for HLS/DASH and timed live DVR, yt-dlp, gallery-dl, an in-app Sniff & Grab browser, and Spotify/Audible .m4b matching.
 
 ## Canonical Facts
 
@@ -25,16 +25,16 @@
 
 ## Six Engines & v2.2.2 Capabilities
 
-- Ghost segmented HTTP engine: 8 parallel range connections per file, live 8-segment progress bar, atomic .sleeve.meta.json checkpoint resume validated by exact Content-Length plus strong ETag (weak W/ tags rejected) or Last-Modified, monotonic 8 -> 4 -> 2 -> 1 worker step-down on HTTP 429/503/throttling with yt-dlp failover, and 7-day startup orphan sweeper.
+- Ghost segmented HTTP engine: 8 parallel range connections per file, live 8-segment progress bar, atomic .sleeve.meta.json checkpoint resume validated by exact Content-Length plus strong ETag (weak W/ tags rejected) or Last-Modified, step-down from 8 to 4, 2, then 1 connection on HTTP 429/503/throttling with yt-dlp failover, and 7-day startup orphan sweeper.
 - Pre-flight StreamClassifier and N_m3u8DL-RE: Bounded 1 KB range peek routes progressive files to Ghost and HLS/DASH manifests to bundled N_m3u8DL-RE (v0.6.0-beta), blocks SSRF private targets, fails fast on DRM, falls back to yt-dlp on slow-host timeouts, supports multi-track audio (-sv best -sa all), automatic .mp4/.mkv muxing, timed live DVR (--live-record-limit 30m/1h/2h), and a 500 MB free-space safety guard.
-- Hardened Sniff & Grab mini-browser: Allows http and https navigation only, blocks unsafe schemes and private-network subresources, includes a Shield ad-blocker, ranks public unencrypted streams in a Detected streams sheet (collapsing small clips under Other detected files), keeps captured Cookie/Authorization headers strictly in an in-memory per-task SessionHeaderVault (never persisted to MMKV or logs), and destroys WebView memory on exit.
-- yt-dlp extraction: 1,800+ video and audio sites (YouTube via native Android clients, Vimeo, TikTok, Twitter/X, SoundCloud) with format selection, subtitles, SponsorBlock, metadata embedding, and filename templates.
-- gallery-dl extraction: 500+ image hosts (Instagram, Reddit, Pixiv, Imgur) with anonymous resolution for most public Reddit and Instagram posts.
+- Sniff & Grab mini-browser: Allows http and https navigation only, blocks unsafe schemes and private-network subresources, includes a Shield ad-blocker, ranks public unencrypted streams in a Detected streams sheet (collapsing small clips under Other detected files), keeps captured Cookie/Authorization headers strictly in an in-memory per-task SessionHeaderVault (never persisted to MMKV or logs), and destroys WebView memory on exit.
+- yt-dlp extraction: 1,380+ sites (1,750+ extractors; YouTube via native Android clients, Vimeo, TikTok, Twitter/X, SoundCloud) with format selection, subtitles, SponsorBlock, metadata embedding, and filename templates.
+- gallery-dl extraction: 270+ image hosts (Instagram, Reddit, Pixiv, Imgur) with anonymous resolution for most public Reddit and Instagram posts.
 - Spotify and Audible matching: Resolves public playlist and audiobook catalog metadata, ranks matching YouTube audio tracks, and muxes matched Audible chapters into one .m4b file with chapter markers.
 
 ## Security & Verification
 
-- Zero secret persistence in checkpoints or download task lists (no Cookie, Authorization, Proxy-Authorization, or query tokens in .sleeve.meta.json or MMKV TASK_LIST).
+- Secrets: Cookie, Authorization, and Proxy-Authorization headers captured by Sniff & Grab are held in memory only, sent only to the same origin, and never written to disk, the saved task list, or logs. The .sleeve.meta.json checkpoint stores a URL hash, validators, and segment offsets only. The saved task list (MMKV TASK_LIST) keeps each task's URL and the media URLs yt-dlp reported, which can include signed query strings, plus the configured proxy URL.
 - In-app updater verifies GitHub asset SHA-256 and requires signing certificate match before invoking the Android installer.
 - Read-only CLI verifier: `python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2`
 
