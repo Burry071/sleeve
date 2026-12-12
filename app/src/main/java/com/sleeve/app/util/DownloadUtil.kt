@@ -82,12 +82,14 @@ object DownloadUtil {
         downloadPreferences: DownloadPreferences = DownloadPreferences.createFromPreferences(),
         silent: Boolean = false,
         processId: String? = null,
+        playlistEnd: Int? = null,
     ): Result<YoutubeDLInfo> =
         YtDlpExtractor.getPlaylistOrVideoInfo(
             playlistURL = playlistURL,
             downloadPreferences = downloadPreferences,
             silent = silent,
             processId = processId,
+            playlistEnd = playlistEnd,
         )
 
     internal fun buildMetadataQuery(

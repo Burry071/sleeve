@@ -9,6 +9,7 @@ import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskAuditLog
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.PreferenceUtil.getInt
+import java.net.URLEncoder
 import kotlinx.serialization.encodeToString
 import kotlin.math.roundToInt
 
@@ -68,6 +69,36 @@ internal object MetadataMatch {
      * leg still runs. [isActive] is polled before the second search and after
      * it, so a cancel never leaves that search running.
      */
+    /** Candidates taken from YouTube Music's search page before the wide pool is consulted. */
+    internal const val MUSIC_POOL_SIZE = 5
+
+    /**
+     * YouTube Music search page for [query]. yt-dlp has no `ytmsearch` key (it fails with
+     * "Unsupported url scheme"); its YoutubeMusicSearchURL extractor takes this URL instead.
+     * Spaces become `%20` and every reserved character is escaped, so a title containing `&`,
+     * `#`, `?` or `=` cannot end the query early.
+     */
+    internal fun musicSearchUrl(query: String): String =
+        "https://music.youtube.com/search?q=" +
+            URLEncoder.encode(query, Charsets.UTF_8.name()).replace("+", "%20")
+
+    private val MUSIC_WATCH_ID =
+        Regex("""^https://music\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})(?:&.*)?$""")
+
+    /**
+     * Keeps the playable videos of a music search page, at most [MUSIC_POOL_SIZE]. The page also
+     * lists artist, album and playlist rows (`/browse/...`); those are not tracks and would only
+     * dilute the pool. Each video is rewritten to its `www.youtube.com` watch URL so it matches
+     * the same video from the wide pool and is extracted like any other YouTube video.
+     */
+    internal fun musicVideoEntries(entries: List<PlaylistEntry>): List<PlaylistEntry> =
+        entries
+            .mapNotNull { entry ->
+                val id = entry.url?.let { MUSIC_WATCH_ID.matchEntire(it)?.groupValues?.get(1) }
+                id?.let { entry.copy(id = it, url = "https://www.youtube.com/watch?v=$it") }
+            }
+            .take(MUSIC_POOL_SIZE)
+
     internal fun matchBestCandidates(
         isActive: () -> Boolean,
         musicSearch: () -> List<GhostEngine.RankedCandidate>,
@@ -258,12 +289,13 @@ internal object MetadataMatch {
                     ?: buildMetadataQuery(track, metadata.provider)
             Log.i(TAG, "match query: $query")
 
-            fun search(pool: String): List<PlaylistEntry> =
+            fun search(target: String, playlistEnd: Int? = null): List<PlaylistEntry> =
                 DownloadUtil.getPlaylistOrVideoInfo(
-                        playlistURL = "$pool:$query",
+                        playlistURL = target,
                         downloadPreferences = preferences,
                         silent = true,
                         processId = taskKey,
+                        playlistEnd = playlistEnd,
                     )
                     .map { it as? PlaylistResult }
                     .getOrElse { null }
@@ -280,8 +312,8 @@ internal object MetadataMatch {
 
             // A floor rejection is a failed ranking, not a fatal error: the
             // plain-YouTube pool still needs its chance before the task fails.
-            fun ranked(pool: String): List<GhostEngine.RankedCandidate> {
-                val candidates = search(pool)
+            fun ranked(fetch: () -> List<PlaylistEntry>): List<GhostEngine.RankedCandidate> {
+                val candidates = fetch()
                 if (candidates.isEmpty()) return emptyList()
                 return GhostEngine.rankCandidatesWithAlternatives(
                         track = track,
@@ -296,8 +328,14 @@ internal object MetadataMatch {
             val ranked =
                 matchBestCandidates(
                     isActive = isActive,
-                    musicSearch = { ranked("ytmsearch5") },
-                    wideSearch = { ranked(widePool) },
+                    musicSearch = {
+                        ranked {
+                            musicVideoEntries(
+                                search(musicSearchUrl(query), playlistEnd = MUSIC_POOL_SIZE)
+                            )
+                        }
+                    },
+                    wideSearch = { ranked { search("$widePool:$query") } },
                     limit = poolLimit,
                 )
 
