@@ -95,53 +95,46 @@
     ]
   }
   </script>
+  <script>document.documentElement.classList.add("js");</script>
   <style>
     :root {
-      --bg-light: #f6faf9;
-      --surface-light: #ffffff;
-      --surface-tonal-light: #e8f3f1;
-      --ink-light: #10201e;
-      --muted-light: #3f5552;
-      --brand-light: #0b5d57;
-      --brand-ink-light: #ffffff;
-      --brand-soft-light: #bcece6;
-      --brand-soft-ink-light: #083a36;
-      --border-light: #cfe0dd;
-      --code-bg-light: #10201e;
-      --code-ink-light: #e7f6f3;
+      --paper: #f4f8f6;
+      --paper-2: #e3ede9;
+      --text: #0e1d1a;
+      --muted: #3a504a;
+      --brand: #0b5d57;
+      --on-brand: #ffffff;
+      --tonal: #d3e6e0;
+      --tonal-hover: #c3dcd5;
+      --line: #c9dad4;
 
-      --bg-dark: #0d1514;
-      --surface-dark: #14201e;
-      --surface-tonal-dark: #1a2b29;
-      --ink-dark: #ebf4f2;
-      --muted-dark: #a5beba;
-      --brand-dark: #7de2d6;
-      --brand-ink-dark: #072926;
-      --brand-soft-dark: #164642;
-      --brand-soft-ink-dark: #c8f6f0;
-      --border-dark: #273d3a;
-      --code-bg-dark: #0a1110;
-      --code-ink-dark: #dff4f0;
+      --ink: #0a1d1a;
+      --ink-2: #0f2b27;
+      --on-ink: #eef6f3;
+      --ink-muted: #a9c4be;
+      --ink-line: #24453f;
+      --ink-tonal: #1d3a34;
+      --mint: #7de2d6;
+      --on-mint: #05302b;
+      --track: #1b433d;
 
-      --bg: var(--bg-light);
-      --surface: var(--surface-light);
-      --surface-tonal: var(--surface-tonal-light);
-      --ink: var(--ink-light);
-      --muted: var(--muted-light);
-      --brand: var(--brand-light);
-      --brand-ink: var(--brand-ink-light);
-      --brand-soft: var(--brand-soft-light);
-      --brand-soft-ink: var(--brand-soft-ink-light);
-      --border: var(--border-light);
-      --code-bg: var(--code-bg-light);
-      --code-ink: var(--code-ink-light);
+      --code-bg: #061210;
+      --code: #d6efe9;
+      --code-dim: #8fb3ab;
 
-      --radius-lg: 22px;
-      --radius-md: 14px;
-      --radius-pill: 999px;
-      --max-w: 1080px;
-      --font-sans: "Space Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+      --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+      --text-lg: clamp(2rem, 1.35rem + 2.4vw, 3rem);
+      --text-md: 1.125rem;
+      --text-sm: 0.9375rem;
+
+      --r-xl: 32px;
+      --r-lg: 22px;
+      --r-md: 14px;
+      --r-pill: 999px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --wrap: 1180px;
 
       color-scheme: light dark;
       accent-color: var(--brand);
@@ -149,35 +142,17 @@
 
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: var(--bg-dark);
-        --surface: var(--surface-dark);
-        --surface-tonal: var(--surface-tonal-dark);
-        --ink: var(--ink-dark);
-        --muted: var(--muted-dark);
-        --brand: var(--brand-dark);
-        --brand-ink: var(--brand-ink-dark);
-        --brand-soft: var(--brand-soft-dark);
-        --brand-soft-ink: var(--brand-soft-ink-dark);
-        --border: var(--border-dark);
-        --code-bg: var(--code-bg-dark);
-        --code-ink: var(--code-ink-dark);
-      }
-    }
-
-    @supports (color: light-dark(white, black)) {
-      :root {
-        --bg: light-dark(var(--bg-light), var(--bg-dark));
-        --surface: light-dark(var(--surface-light), var(--surface-dark));
-        --surface-tonal: light-dark(var(--surface-tonal-light), var(--surface-tonal-dark));
-        --ink: light-dark(var(--ink-light), var(--ink-dark));
-        --muted: light-dark(var(--muted-light), var(--muted-dark));
-        --brand: light-dark(var(--brand-light), var(--brand-dark));
-        --brand-ink: light-dark(var(--brand-ink-light), var(--brand-ink-dark));
-        --brand-soft: light-dark(var(--brand-soft-light), var(--brand-soft-dark));
-        --brand-soft-ink: light-dark(var(--brand-soft-ink-light), var(--brand-soft-ink-dark));
-        --border: light-dark(var(--border-light), var(--border-dark));
-        --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
-        --code-ink: light-dark(var(--code-ink-light), var(--code-ink-dark));
+        --paper: #0b1513;
+        --paper-2: #142521;
+        --text: #e7f1ee;
+        --muted: #a1b8b2;
+        --brand: #7de2d6;
+        --on-brand: #05302b;
+        --tonal: #1d3a34;
+        --tonal-hover: #24463f;
+        --line: #24403a;
+        --ink: #0f2622;
+        --ink-2: #163530;
       }
     }
 
@@ -186,832 +161,1231 @@
     }
 
     html {
-      scroll-behavior: smooth;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-      html {
-        scroll-behavior: auto;
-      }
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        transition-duration: 0.01ms !important;
-      }
+      -webkit-text-size-adjust: 100%;
+      scroll-padding-top: 5.5rem;
     }
 
     body {
       margin: 0;
-      background: var(--bg);
-      color: var(--ink);
-      font-family: var(--font-sans);
+      background: var(--paper);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: var(--text-md);
       line-height: 1.6;
+      font-variant-numeric: tabular-nums;
       -webkit-font-smoothing: antialiased;
     }
 
-    .skip-link {
-      position: absolute;
-      left: -9999px;
-      top: 0;
-      background: var(--brand);
-      color: var(--brand-ink);
-      padding: 0.75rem 1.25rem;
-      font-weight: 700;
-      border-radius: 0 0 var(--radius-md) 0;
-      z-index: 100;
-    }
-
-    .skip-link:focus {
-      left: 0;
+    img {
+      display: block;
+      max-width: 100%;
+      height: auto;
     }
 
     a {
       color: var(--brand);
-      text-underline-offset: 0.18em;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.2em;
     }
 
-    a:focus-visible,
-    summary:focus-visible,
-    .table-wrap:focus-visible {
+    a:hover {
+      text-decoration-thickness: 2px;
+    }
+
+    :focus-visible {
       outline: 3px solid var(--brand);
       outline-offset: 3px;
     }
 
-    .container {
-      width: min(100% - 2rem, var(--max-w));
+    .site-header :focus-visible,
+    .hero :focus-visible,
+    .band :focus-visible,
+    .site-footer :focus-visible {
+      outline-color: var(--mint);
+    }
+
+    code, pre {
+      font-family: var(--mono);
+      font-size: var(--text-sm);
+    }
+
+    p code,
+    li code,
+    td code {
+      overflow-wrap: anywhere;
+    }
+
+    p, li, dd, summary {
+      max-width: 65ch;
+    }
+
+    h1, h2, h3 {
+      margin: 0;
+      line-height: 1.1;
+      text-wrap: balance;
+    }
+
+    h2 {
+      font-size: var(--text-lg);
+      font-weight: 750;
+      letter-spacing: -0.035em;
+      line-height: 1.05;
+    }
+
+    h3 {
+      font-size: var(--text-md);
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .wrap {
+      width: min(100% - 2.5rem, var(--wrap));
       margin-inline: auto;
     }
 
-    header.site-header {
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 1rem;
+      top: 0.75rem;
+      z-index: 50;
+      padding: 0.75rem 1.25rem;
+      border-radius: var(--r-pill);
+      background: var(--mint);
+      color: var(--on-mint);
+      font-weight: 700;
+      transform: translateY(-200%);
+      transition: transform 180ms var(--ease);
+    }
+
+    .skip-link:focus {
+      transform: none;
+    }
+
+    /* Header */
+
+    .site-header {
       position: sticky;
       top: 0;
-      z-index: 20;
-      background: var(--bg);
-      border-bottom: 1px solid var(--border);
+      z-index: 30;
+      background: var(--ink);
+      color: var(--on-ink);
+      border-bottom: 1px solid transparent;
+      transition: border-color 200ms var(--ease), box-shadow 200ms var(--ease);
+    }
+
+    .site-header.is-scrolled {
+      border-bottom-color: var(--ink-line);
+      box-shadow: 0 10px 28px rgb(0 0 0 / 0.22);
     }
 
     .header-inner {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem 1.5rem;
-      padding-block: 0.85rem;
+      gap: 0.5rem 2rem;
+      min-height: 4.5rem;
     }
 
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 0.65rem;
-      color: var(--ink);
+      gap: 0.75rem;
+      color: var(--on-ink);
+      font-size: 1.625rem;
+      font-weight: 800;
+      letter-spacing: -0.04em;
       text-decoration: none;
-      font-weight: 700;
-      font-size: 1.125rem;
-      letter-spacing: -0.01em;
     }
 
     .brand img {
-      border-radius: 10px;
-      display: block;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
     }
 
-    nav ul {
+    .nav ul {
       display: flex;
       flex-wrap: wrap;
-      list-style: none;
-      margin: 0;
+      gap: 0.125rem;
+      margin: 0 -0.75rem 0 0;
       padding: 0;
-      gap: 0.25rem 0.5rem;
+      list-style: none;
     }
 
-    nav a {
+    .nav a {
       display: inline-flex;
       align-items: center;
       min-height: 44px;
-      padding: 0.4rem 0.75rem;
-      border-radius: var(--radius-pill);
-      color: var(--ink);
-      text-decoration: none;
+      padding: 0 0.85rem;
+      border-radius: var(--r-pill);
+      color: var(--on-ink);
+      font-size: var(--text-sm);
       font-weight: 600;
-      font-size: 0.95rem;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease);
     }
 
-    nav a:hover {
-      background: var(--surface-tonal);
-      color: var(--brand);
+    .nav a:hover {
+      background: var(--ink-tonal);
+      color: var(--mint);
     }
 
-    main {
-      padding-block: 2.5rem 4rem;
-    }
+    @media (max-width: 860px) {
+      .site-header {
+        position: static;
+      }
 
-    section {
-      margin-block-end: 4rem;
-    }
+      .header-inner {
+        flex-direction: column;
+        align-items: flex-start;
+        padding-block: 0.875rem 0.5rem;
+      }
 
-    .hero {
-      display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-      gap: 2rem;
-      align-items: center;
-    }
-
-    @media (max-width: 820px) {
-      .hero {
-        grid-template-columns: 1fr;
+      .nav ul {
+        margin: 0 0 0 -0.85rem;
       }
     }
 
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5rem;
-      background: var(--brand-soft);
-      color: var(--brand-soft-ink);
-      padding: 0.35rem 0.85rem;
-      border-radius: var(--radius-pill);
-      font-size: 0.875rem;
-      font-weight: 700;
-      margin-bottom: 1rem;
-    }
-
-    h1 {
-      margin: 0 0 1rem;
-      font-size: clamp(2rem, 4.2vw, 3.1rem);
-      line-height: 1.12;
-      letter-spacing: -0.025em;
-    }
-
-    h2 {
-      margin: 0 0 0.75rem;
-      font-size: clamp(1.5rem, 2.8vw, 2rem);
-      line-height: 1.2;
-      letter-spacing: -0.02em;
-    }
-
-    h3 {
-      margin: 0 0 0.5rem;
-      font-size: 1.125rem;
-      line-height: 1.3;
-    }
-
-    .lead {
-      font-size: 1.08rem;
-      color: var(--muted);
-      margin: 0 0 1.5rem;
-      max-width: 62ch;
-    }
-
-    .cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-      margin-bottom: 1.25rem;
-    }
+    /* Buttons */
 
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 0.5rem;
       min-height: 48px;
-      padding: 0.75rem 1.35rem;
-      border-radius: var(--radius-pill);
+      padding: 0.25rem 1.5rem;
+      border: 0;
+      border-radius: var(--r-pill);
+      font: inherit;
       font-weight: 700;
-      font-size: 0.98rem;
+      line-height: 1.25;
+      text-align: center;
       text-decoration: none;
-      border: 1.5px solid transparent;
+      cursor: pointer;
+      transition: background-color 180ms var(--ease), color 180ms var(--ease), box-shadow 180ms var(--ease), transform 180ms var(--ease);
+    }
+
+    .btn:active {
+      transform: scale(0.97);
     }
 
     .btn-primary {
       background: var(--brand);
-      color: var(--brand-ink);
+      color: var(--on-brand);
+    }
+
+    .btn-primary:hover {
+      box-shadow: 0 8px 22px rgb(11 93 87 / 0.3);
     }
 
     .btn-tonal {
-      background: var(--surface-tonal);
-      color: var(--ink);
-      border-color: var(--border);
-    }
-
-    .btn:hover {
-      filter: brightness(0.96);
-    }
-
-    .meta-strip {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.5rem 1.25rem;
-      padding: 0;
-      margin: 0;
-      list-style: none;
-      font-size: 0.9rem;
-      color: var(--muted);
-    }
-
-    .spec-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 1.5rem;
-    }
-
-    .spec-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 0.75rem;
-      margin-bottom: 1rem;
-    }
-
-    .spec-header span {
-      font-size: 0.85rem;
-      font-weight: 700;
+      background: var(--tonal);
       color: var(--brand);
     }
 
-    .ghost-bar {
-      display: grid;
-      grid-template-columns: repeat(8, 1fr);
-      gap: 6px;
-      margin: 0.75rem 0 1.25rem;
+    .btn-tonal:hover {
+      background: var(--tonal-hover);
     }
 
-    .ghost-seg {
-      height: 12px;
-      border-radius: 6px;
-      background: var(--surface-tonal);
+    .hero .btn-primary {
+      background: var(--mint);
+      color: var(--on-mint);
+      min-height: 56px;
+      padding-inline: 2rem;
+    }
+
+    .hero .btn-primary:hover {
+      box-shadow: 0 10px 30px rgb(125 226 214 / 0.28);
+    }
+
+    .copy {
+      min-height: 44px;
+      padding: 0 1.1rem;
+      border: 0;
+      border-radius: var(--r-pill);
+      background: var(--tonal);
+      color: var(--brand);
+      font: inherit;
+      font-size: var(--text-sm);
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 160ms var(--ease);
+    }
+
+    .copy:hover {
+      background: var(--tonal-hover);
+    }
+
+    /* Hero */
+
+    .hero {
+      --seam: clamp(96px, 15vw, 220px);
+      padding-top: clamp(3rem, 7vw, 6rem);
+      background: linear-gradient(to bottom, var(--ink) 0, var(--ink) calc(100% - var(--seam)), var(--paper) calc(100% - var(--seam)));
+      color: var(--on-ink);
+      text-align: center;
       overflow: hidden;
     }
 
-    .ghost-seg > i {
-      display: block;
-      height: 100%;
-      background: var(--brand);
-      border-radius: 6px;
+    .hero h1 {
+      max-width: 13ch;
+      margin-inline: auto;
+      font-size: clamp(2.75rem, 1rem + 7.2vw, 7.25rem);
+      font-weight: 800;
+      line-height: 0.95;
+      letter-spacing: -0.04em;
     }
 
-    .fact-list {
+    .hero-lede {
+      max-width: 38ch;
+      margin: 1.75rem auto 0;
+      color: var(--ink-muted);
+    }
+
+    .hero-action {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      margin-top: 2.25rem;
+    }
+
+    .pill {
+      color: var(--ink-muted);
+      font-size: var(--text-sm);
+    }
+
+    .stage {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: clamp(0.75rem, 2.2vw, 2rem);
+      margin: clamp(3rem, 6vw, 4.5rem) auto 0;
+      padding: 0 1rem clamp(2.5rem, 5vw, 4rem);
+    }
+
+    .phone {
+      flex: 0 1 auto;
+      width: clamp(98px, 23vw, 280px);
+      aspect-ratio: 9 / 19;
+      margin: 0;
+      overflow: hidden;
+      border-radius: clamp(18px, 3.2vw, 38px);
+      background: #000;
+      box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 28px 70px rgb(0 0 0 / 0.34);
+    }
+
+    .phone img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top;
+    }
+
+    .phone-raised {
+      transform: translateY(calc(-1 * clamp(18px, 3.5vw, 48px)));
+    }
+
+    /* Sections */
+
+    .section {
+      padding-block: clamp(3rem, 6.5vw, 5.5rem);
+    }
+
+    .split {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.75rem;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: clamp(2rem, 5vw, 5.5rem);
+      align-items: start;
+    }
+
+    .split-head {
+      position: sticky;
+      top: 6.5rem;
+    }
+
+    .intro {
+      margin: 1.25rem 0 0;
+      color: var(--muted);
+    }
+
+    .rows {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .rows > li {
+      padding-block: 1.5rem;
+      border-top: 1px solid var(--line);
+    }
+
+    .rows > li:last-child {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .rows p {
+      margin: 0.5rem 0 0;
+    }
+
+    .notes strong {
+      font-weight: 700;
+    }
+
+    .snapshot {
+      margin-top: 2.5rem;
+    }
+
+    .snapshot dl,
+    .engine-facts {
+      display: grid;
+      gap: 0.875rem;
       margin: 0;
     }
 
-    .fact-item {
-      background: var(--surface-tonal);
-      border-radius: var(--radius-md);
-      padding: 0.75rem 0.9rem;
-    }
-
-    .fact-item dt {
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-      font-weight: 700;
-    }
-
-    .fact-item dd {
-      margin: 0.2rem 0 0;
-      font-weight: 700;
-      font-size: 0.95rem;
-    }
-
-    .shots {
+    .snapshot div,
+    .engine-facts div {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 1.25rem;
-      margin-top: 1.25rem;
+      gap: 0.125rem;
     }
 
-    @media (max-width: 720px) {
-      .shots {
+    .snapshot dt,
+    .engine-facts dt {
+      color: var(--muted);
+      font-size: var(--text-sm);
+    }
+
+    .snapshot dd,
+    .engine-facts dd {
+      margin: 0;
+      font-weight: 700;
+    }
+
+    @media (max-width: 860px) {
+      .split {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .split-head {
+        position: static;
+      }
+    }
+
+    /* Engines */
+
+    .engines-head {
+      display: grid;
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: 1.5rem clamp(2rem, 5vw, 5.5rem);
+      align-items: end;
+      margin-bottom: clamp(2.5rem, 5vw, 4rem);
+    }
+
+    .engines-head .intro {
+      max-width: 52ch;
+    }
+
+    .engine {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+      gap: 1rem clamp(2rem, 5vw, 5.5rem);
+      padding-block: clamp(1.75rem, 3.5vw, 2.75rem);
+      border-top: 1px solid var(--line);
+    }
+
+    .engine:last-child {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .engine h3 {
+      font-size: var(--text-lg);
+      font-weight: 750;
+      letter-spacing: -0.035em;
+    }
+
+    .engine-lead {
+      margin: 0.75rem 0 0;
+      color: var(--muted);
+    }
+
+    .engine ul {
+      margin: 0;
+      padding-left: 1.15rem;
+    }
+
+    .engine li + li {
+      margin-top: 0.5rem;
+    }
+
+    .engine li::marker {
+      color: var(--brand);
+    }
+
+    .ghost {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 1.75rem;
+      padding: 12px;
+      border-radius: var(--r-lg);
+      background: var(--ink);
+    }
+
+    .seg {
+      height: 44px;
+      overflow: hidden;
+      border-radius: 10px;
+      background: var(--track);
+    }
+
+    .seg i {
+      display: block;
+      height: 100%;
+      background: var(--mint);
+      transform: scaleX(var(--w));
+      transform-origin: left center;
+    }
+
+    .js .seg i {
+      transition: transform 720ms var(--ease);
+      transition-delay: calc(var(--i) * 60ms);
+    }
+
+    .js .ghost:not(.is-visible) .seg i {
+      transform: scaleX(0);
+    }
+
+    @media (max-width: 860px) {
+      .engines-head,
+      .engine {
         grid-template-columns: 1fr;
       }
     }
 
-    figure.shot {
-      margin: 0;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 0.85rem;
-      text-align: center;
+    /* Dark band */
+
+    .band {
+      background: var(--ink);
+      color: var(--on-ink);
     }
 
-    figure.shot img {
-      width: 100%;
-      max-width: 260px;
-      height: auto;
-      border-radius: var(--radius-md);
-      display: inline-block;
+    .band .intro {
+      color: var(--ink-muted);
     }
 
-    figure.shot figcaption {
-      margin-top: 0.65rem;
-      font-size: 0.9rem;
-      color: var(--muted);
+    .band a {
+      color: var(--mint);
     }
 
-    .card-grid {
+    .band .rows > li {
+      border-color: var(--ink-line);
+    }
+
+    .band .rows p {
+      color: var(--ink-muted);
+    }
+
+    .band code {
+      color: var(--on-ink);
+    }
+
+    /* Download */
+
+    .download {
+      padding: clamp(1.5rem, 4.5vw, 4rem);
+      border-radius: var(--r-xl);
+      background: var(--paper-2);
+    }
+
+    .download > .intro {
+      max-width: 60ch;
+    }
+
+    .download-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-      gap: 1.15rem;
-      margin-top: 1.25rem;
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: clamp(2rem, 4.5vw, 4.5rem);
+      margin-top: clamp(2rem, 4vw, 3rem);
     }
 
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 1.35rem;
-    }
-
-    .card p {
+    .apk-list {
       margin: 0;
-      color: var(--muted);
-      font-size: 0.96rem;
+      padding: 0;
+      list-style: none;
     }
 
-    .card ul {
-      margin: 0.75rem 0 0;
-      padding-left: 1.15rem;
-      color: var(--muted);
-      font-size: 0.94rem;
+    .apk-list > li {
+      display: grid;
+      max-width: none;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 1rem 2rem;
+      align-items: center;
+      padding-block: 1.5rem;
+      border-top: 1px solid var(--line);
     }
 
-    .card li + li {
-      margin-top: 0.35rem;
-    }
-
-    .table-wrap {
-      overflow-x: auto;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      margin-top: 1.25rem;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      min-width: 640px;
-      font-size: 0.94rem;
-    }
-
-    caption {
-      text-align: left;
-      padding: 1rem 1.25rem 0.6rem;
-      font-weight: 700;
-      color: var(--muted);
-      font-size: 0.92rem;
-    }
-
-    th, td {
-      padding: 0.85rem 1.1rem;
-      text-align: left;
-      vertical-align: top;
-      border-top: 1px solid var(--border);
-    }
-
-    thead th {
-      background: var(--surface-tonal);
-      font-weight: 700;
+    .apk-list > li:first-child {
+      padding-top: 0;
       border-top: 0;
     }
 
-    tbody th {
-      font-weight: 700;
-      width: 24%;
-    }
-
-    .apk-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 1rem;
-      margin: 1.25rem 0 1.5rem;
-    }
-
-    .apk-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 1.25rem;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 0.85rem;
-    }
-
-    .apk-card p {
-      margin: 0;
+    .apk-list p {
+      margin: 0.375rem 0 0;
       color: var(--muted);
-      font-size: 0.92rem;
     }
-    .apk-card .sha {
-      margin-top: 0.4rem;
-      font-size: 0.76rem;
+
+    .sha,
+    .fingerprint code {
       overflow-wrap: anywhere;
+      word-break: break-all;
+    }
+
+    .apk-list .sha {
+      font-size: var(--text-sm);
+    }
+
+    .apk-list .sha code {
+      display: block;
+      max-width: 32.5ch;
+    }
+
+    .apk-list .btn {
+      font-size: var(--text-sm);
+    }
+
+    .trust h3 + p,
+    .trust h3 + ul {
+      margin-top: 0.5rem;
+    }
+
+    .trust h3:not(:first-child) {
+      margin-top: 2rem;
+    }
+
+    .trust p {
+      margin-bottom: 0;
+      color: var(--muted);
+    }
+
+    .fingerprint {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    .fingerprint code {
+      flex: 0 1 auto;
+      width: calc(32.5ch + 2rem);
+      max-width: 100%;
+      padding: 0.875rem 1rem;
+      border-radius: var(--r-md);
+      background: var(--paper);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .trust ul {
+      margin-bottom: 0;
+      padding-left: 1.15rem;
+    }
+
+    .trust li + li {
+      margin-top: 0.375rem;
+    }
+
+    .trust li::marker {
+      color: var(--brand);
+    }
+
+    .verify {
+      margin-top: clamp(2rem, 4vw, 3rem);
+    }
+
+    .verify-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      margin-bottom: 0.875rem;
     }
 
     pre {
       margin: 0;
-      padding: 1.15rem 1.25rem;
-      background: var(--code-bg);
-      color: var(--code-ink);
-      border-radius: var(--radius-md);
+      padding: clamp(1.25rem, 3vw, 1.75rem);
       overflow-x: auto;
-      font-family: var(--font-mono);
-      font-size: 0.86rem;
-      line-height: 1.55;
-      color-scheme: dark;
-      accent-color: var(--brand);
+      border-radius: var(--r-lg);
+      background: var(--code-bg);
+      color: var(--code);
+      line-height: 1.7;
     }
 
-    code {
-      font-family: var(--font-mono);
-      font-size: 0.9em;
+    pre .c {
+      color: var(--code-dim);
     }
 
-    .faq-list {
-      display: grid;
-      gap: 0.75rem;
-      margin-top: 1.25rem;
+    @media (max-width: 860px) {
+      .download-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
     }
 
-    details {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 0.25rem 1.15rem;
+    @media (max-width: 560px) {
+      .apk-list > li {
+        grid-template-columns: 1fr;
+      }
+
+      .apk-list .btn {
+        width: 100%;
+      }
     }
 
-    summary {
+    /* Compare */
+
+    .table-wrap {
+      margin-top: clamp(2rem, 4vw, 3rem);
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+    }
+
+    table {
+      width: 100%;
+      min-width: 760px;
+      border-collapse: collapse;
+      font-size: var(--text-sm);
+    }
+
+    caption {
+      padding: 1rem 1.25rem 0;
+      color: var(--muted);
+      text-align: left;
+    }
+
+    th, td {
+      padding: 0.875rem 1.25rem;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    thead th {
+      font-weight: 700;
+    }
+
+    tbody th {
+      width: 22%;
+      font-weight: 600;
+    }
+
+    th:nth-child(2),
+    td:nth-child(2) {
+      background: color-mix(in srgb, var(--paper-2) 70%, transparent);
+    }
+
+    /* FAQ */
+
+    .faq-list details {
+      border-top: 1px solid var(--line);
+    }
+
+    .faq-list details:last-child {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .faq-list summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      max-width: none;
+      min-height: 44px;
+      padding-block: 1.25rem;
+      font-weight: 700;
       cursor: pointer;
       list-style: none;
-      padding-block: 0.95rem;
-      font-weight: 700;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 1rem;
-      min-height: 48px;
     }
 
-    summary::-webkit-details-marker {
+    .faq-list summary::-webkit-details-marker {
       display: none;
     }
 
-    summary::after {
+    .faq-list summary::after {
       content: "+";
-      font-size: 1.25rem;
+      flex: none;
       color: var(--brand);
-      flex-shrink: 0;
+      font-size: var(--text-lg);
+      font-weight: 400;
+      line-height: 1;
+      transition: transform 200ms var(--ease);
     }
 
-    details[open] summary::after {
-      content: "-";
+    .faq-list details[open] summary::after {
+      transform: rotate(45deg);
     }
 
-    details p {
-      margin: 0 0 1rem;
+    .faq-list details p {
+      margin: 0 0 1.5rem;
       color: var(--muted);
-      font-size: 0.96rem;
     }
 
-    footer.site-footer {
-      border-top: 1px solid var(--border);
-      padding-block: 2rem 3rem;
-      color: var(--muted);
-      font-size: 0.92rem;
+    /* Footer */
+
+    .site-footer {
+      padding-block: 3rem;
+      background: var(--ink);
+      color: var(--ink-muted);
+      font-size: var(--text-sm);
     }
 
     .footer-links {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.5rem 1.25rem;
-      list-style: none;
-      margin: 0 0 1rem;
+      gap: 0.25rem 1.5rem;
+      margin: 0 0 1.5rem;
       padding: 0;
+      list-style: none;
+    }
+
+    .footer-links a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      color: var(--mint);
+    }
+
+    .site-footer p {
+      margin: 0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        transition-delay: 0s !important;
+      }
+
+      .js .ghost:not(.is-visible) .seg i {
+        transform: scaleX(var(--w));
+      }
+
+      .btn:active {
+        transform: none;
+      }
     }
   </style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
-
   <header class="site-header">
-    <div class="container header-inner">
+    <div class="wrap header-inner">
       <a class="brand" href="#top">
-        <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/app/src/main/res/drawable-nodpi/seal_mascot.png" alt="" width="36" height="36">
+        <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/app/src/main/res/drawable-nodpi/seal_mascot.png" alt="" width="40" height="40">
         <span>Sleeve</span>
       </a>
-      <nav aria-label="Primary navigation">
+      <nav class="nav" aria-label="Primary navigation">
         <ul>
           <li><a href="#features">v2.2.2 Features</a></li>
-          <li><a href="#compare">Compare</a></li>
           <li><a href="#install">Download &amp; Verify</a></li>
+          <li><a href="#compare">Compare</a></li>
           <li><a href="#faq">FAQ</a></li>
           <li><a href="https://github.com/Burry071/sleeve">GitHub</a></li>
         </ul>
       </nav>
     </div>
   </header>
-
-  <main id="main-content" class="container">
+  <main id="main-content">
     <section id="top" class="hero" aria-labelledby="hero-title">
-      <div>
-        <span class="pill">v2.2.2 Stable &middot; Android API 24+ &middot; GPL-3.0</span>
+      <div class="wrap">
         <h1 id="hero-title">Paste a link. Pick a format. Get the file.</h1>
-        <p class="lead">
-          Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, it combines six engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and live DVR, yt-dlp, gallery-dl, a hardened Sniff &amp; Grab browser, and Spotify/Audible <code>.m4b</code> matching.
-        </p>
-        <div class="cta-row">
+        <p class="hero-lede">A free, open-source Android downloader with six built-in engines. No ads, no telemetry, no accounts.</p>
+        <div class="hero-action">
           <a class="btn btn-primary" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-arm64-release.apk">Download v2.2.2 APK (arm64)</a>
-          <a class="btn btn-tonal" href="#install">All APKs &amp; Verification</a>
-          <a class="btn btn-tonal" href="https://github.com/Burry071/sleeve">Source Code</a>
+          <span class="pill">v2.2.2 Stable &middot; Android API 24+ &middot; GPL-3.0</span>
         </div>
-        <ul class="meta-strip">
-          <li>Package: <code>com.sleeve.app</code></li>
-          <li><code>versionCode 202020400</code></li>
-          <li>Strictly non-DRM</li>
-          <li>Zero telemetry</li>
+      </div>
+      <div class="stage">
+        <figure class="phone">
+          <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="Sleeve download queue with All, Downloading, Canceled, and Finished filters" width="1080" height="2152">
+        </figure>
+        <figure class="phone phone-raised">
+          <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Sleeve Settings screen with General, Download directory, and Format options" width="1080" height="1891">
+        </figure>
+        <figure class="phone">
+          <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" alt="Sleeve Network settings screen" width="1080" height="2174">
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="new-title">
+      <div class="wrap split">
+        <div class="split-head">
+          <h2 id="new-title">What's New in v2.2.2</h2>
+          <p class="intro">Fixes for the in-app browser and music matching, plus the network guard now covers gallery downloads.</p>
+          <aside class="snapshot" aria-label="v2.2.2 release snapshot">
+            <dl>
+              <div>
+                <dt>Release</dt>
+                <dd>v2.2.2 (202020400)</dd>
+              </div>
+              <div>
+                <dt>Automated tests</dt>
+                <dd>924 JVM + 338 Python</dd>
+              </div>
+              <div>
+                <dt>Minimum Android</dt>
+                <dd>Android 7.0 (API 24)</dd>
+              </div>
+            </dl>
+          </aside>
+        </div>
+        <ul class="rows notes">
+          <li>
+            <p><strong>The Sniff &amp; Grab browser accepts normal addresses again.</strong> Typing or pasting an https address, or tapping a link on a page, no longer fails with "Only http and https links are allowed". A trailing space or newline is trimmed.</p>
+          </li>
+          <li>
+            <p><strong>Music matching searches YouTube Music.</strong> Sleeve now uses the YouTube Music search page, which yt-dlp supports, so music results join the candidate list.</p>
+          </li>
+          <li>
+            <p><strong>Gallery downloads go through the network guard.</strong> gallery-dl now runs through GuardProxy, the same private-network check as video downloads.</p>
+          </li>
+          <li>
+            <p><strong>Shared links must be plain web addresses.</strong> A link opened from another app starts a download only when it is a single-line http or https address.</p>
+          </li>
+          <li>
+            <p><strong>Proxy credentials stay out of logs.</strong> They are masked in error messages and logs.</p>
+          </li>
         </ul>
       </div>
-
-      <aside class="spec-card" aria-label="v2.2.2 release snapshot">
-        <div class="spec-header">
-          <strong>Ghost 8-Segment Engine</strong>
-          <span>8 &rarr; 4 &rarr; 2 &rarr; 1 adaptive</span>
-        </div>
-        <div class="ghost-bar" role="img" aria-label="Illustration of Sleeve's 8-segment parallel download progress bar">
-          <span class="ghost-seg"><i style="width:100%"></i></span>
-          <span class="ghost-seg"><i style="width:100%"></i></span>
-          <span class="ghost-seg"><i style="width:88%"></i></span>
-          <span class="ghost-seg"><i style="width:76%"></i></span>
-          <span class="ghost-seg"><i style="width:94%"></i></span>
-          <span class="ghost-seg"><i style="width:62%"></i></span>
-          <span class="ghost-seg"><i style="width:71%"></i></span>
-          <span class="ghost-seg"><i style="width:54%"></i></span>
-        </div>
-        <dl class="fact-list">
-          <div class="fact-item">
-            <dt>Release</dt>
-            <dd>v2.2.2 (202020400)</dd>
-          </div>
-          <div class="fact-item">
-            <dt>Automated Tests</dt>
-            <dd>924 JVM + 338 Python</dd>
-          </div>
-          <div class="fact-item">
-            <dt>Bundled Engines</dt>
-            <dd>yt-dlp 2026.12.06 &middot; FFmpeg 7.1 &middot; gallery-dl 1.32.18</dd>
-          </div>
-          <div class="fact-item">
-            <dt>Supported Sites</dt>
-            <dd>1,800+ yt-dlp, 500+ gallery-dl</dd>
-          </div>
-          <div class="fact-item">
-            <dt>Signing Identity</dt>
-            <dd>CN=Sleeve, O=Burry071</dd>
-          </div>
-        </dl>
-      </aside>
     </section>
 
-    <section aria-labelledby="screens-title">
-      <h2 id="screens-title">Interface</h2>
-      <p class="lead">Material 3 Expressive layout with dynamic color, light and dark themes, urgency-sorted download queues, and one-tap stream capture.</p>
-      <div class="shots">
-        <figure class="shot">
-          <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" alt="Sleeve home screen showing link input and quick actions" width="260" height="560" loading="lazy">
-          <figcaption>Home screen</figcaption>
-        </figure>
-        <figure class="shot">
-          <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" alt="Sleeve download format and quality selection sheet" width="260" height="560" loading="lazy">
-          <figcaption>Format selector</figcaption>
-        </figure>
-        <figure class="shot">
-          <img src="https://raw.githubusercontent.com/Burry071/sleeve/main/fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" alt="Sleeve active downloads queue" width="260" height="560" loading="lazy">
-          <figcaption>Active downloads queue</figcaption>
-        </figure>
-      </div>
-    </section>
+    <section id="features" class="section" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="engines-head">
+          <div>
+            <h2 id="features-title">Six engines, one download queue</h2>
+            <p class="intro">Sleeve looks at each link before it queues it, then hands it to the engine built for that format. Every engine runs on your phone.</p>
+          </div>
+          <dl class="engine-facts">
+            <div>
+              <dt>Bundled Engines</dt>
+              <dd>yt-dlp 2026.12.06 &middot; FFmpeg 7.1 &middot; gallery-dl 1.32.18</dd>
+            </div>
+          </dl>
+        </div>
 
-    <section id="features" aria-labelledby="features-title">
-      <h2 id="features-title">Six Engines &amp; What's New in v2.2.2</h2>
-      <p class="lead">Each link is routed to the engine built for that format, keeping downloads fast, resumable, and isolated on your device.</p>
-      <div class="card-grid">
-        <article class="card">
-          <h3>Ghost Segmented HTTP &amp; Checkpoint Resume</h3>
-          <p>Splits direct HTTP downloads across up to 8 range connections with live per-segment progress.</p>
+        <article class="engine">
+          <div>
+            <h3>Ghost</h3>
+            <p class="engine-lead">Large files over up to eight connections, with resume that never corrupts a file.</p>
+          </div>
+          <div>
+            <div class="ghost" role="img" aria-label="Illustration: one file split into eight segments, each downloading over its own connection">
+              <span class="seg"><i style="--w: 1; --i: 0"></i></span>
+              <span class="seg"><i style="--w: 1; --i: 1"></i></span>
+              <span class="seg"><i style="--w: 0.88; --i: 2"></i></span>
+              <span class="seg"><i style="--w: 0.76; --i: 3"></i></span>
+              <span class="seg"><i style="--w: 0.94; --i: 4"></i></span>
+              <span class="seg"><i style="--w: 0.62; --i: 5"></i></span>
+              <span class="seg"><i style="--w: 0.71; --i: 6"></i></span>
+              <span class="seg"><i style="--w: 0.54; --i: 7"></i></span>
+            </div>
+            <ul>
+              <li>Splits a direct HTTP download into up to 8 ranges and shows each segment's progress.</li>
+              <li>Saves byte offsets atomically to <code>.sleeve.meta.json</code>, with no headers, cookies, or query tokens.</li>
+              <li>Resumes only when <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> still match. Otherwise it starts over cleanly.</li>
+              <li>Steps down <code>8 &rarr; 4 &rarr; 2 &rarr; 1</code> connections on HTTP 429 or 503, and hands over to yt-dlp when it has to.</li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="engine">
+          <div>
+            <h3>N_m3u8DL-RE</h3>
+            <p class="engine-lead">HLS and DASH streams, including timed recording of live broadcasts.</p>
+          </div>
           <ul>
-            <li>Atomic <code>.sleeve.meta.json</code> checkpoints store zero headers, cookies, or query tokens.</li>
-            <li>Resumes only when <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match.</li>
-            <li>Monotonic <code>8 &rarr; 4 &rarr; 2 &rarr; 1</code> step-down on HTTP 429/503 with <code>yt-dlp</code> failover and a 7-day orphan sweeper.</li>
+            <li>A 1 KB range peek before queuing spots HLS and DASH manifests and routes them here.</li>
+            <li>Keeps the best video and every audio track (<code>-sv best -sa all</code>) and muxes to <code>.mp4</code> or <code>.mkv</code>.</li>
+            <li>Records live streams for <code>30m</code>, <code>1h</code>, or <code>2h</code>, and will not start with less than 500 MB free.</li>
+            <li>Stops at once on DRM-encrypted manifests.</li>
           </ul>
         </article>
 
-        <article class="card">
-          <h3>Pre-Flight Classifier &amp; N_m3u8DL-RE Live DVR</h3>
-          <p>Runs a bounded 1 KB range peek before queuing unknown links to pick the exact engine.</p>
-          <ul>
-            <li>Routes progressive files to Ghost, HLS/DASH manifests to bundled <code>N_m3u8DL-RE</code>, and slow-host timeouts to <code>yt-dlp</code>.</li>
-            <li>Blocks private-network SSRF targets and fails fast on DRM-encrypted manifests.</li>
-            <li>Multi-track audio (<code>-sv best -sa all</code>), <code>.mp4</code>/<code>.mkv</code> muxing, timed live DVR (<code>30m</code>/<code>1h</code>/<code>2h</code>), and 500 MB free-space guard.</li>
-          </ul>
-        </article>
-
-        <article class="card">
-          <h3>Hardened "Sniff &amp; Grab" Mini-Browser</h3>
-          <p>Browse public sites from the Top App Bar globe icon to capture unencrypted HLS, DASH, MP4, and audio streams.</p>
-          <ul>
-            <li>Enforces <code>http</code>/<code>https</code> only, blocks subresource SSRF, and runs a built-in Shield ad-blocker.</li>
-            <li>Ranked <strong>Detected streams</strong> sheet collapses small clips under <strong>Other detected files</strong>.</li>
-            <li>In-memory-only <code>SessionHeaderVault</code> plus explicit WebView teardown on exit.</li>
-          </ul>
-        </article>
-
-        <article class="card">
-          <h3>yt-dlp &amp; gallery-dl Extraction</h3>
-          <p>Covers 1,800+ video and audio sites plus 500+ image hosts with full local format control.</p>
+        <article class="engine">
+          <div>
+            <h3>yt-dlp</h3>
+            <p class="engine-lead">More than 1,800 video and audio sites, with full control over format and quality.</p>
+          </div>
           <ul>
             <li>Native Android YouTube clients, SponsorBlock, subtitles, metadata embedding, and filename templates.</li>
-            <li>Embedded <code>gallery-dl</code> covers Instagram, Reddit, Pixiv, and Imgur with anonymous public resolution.</li>
+            <li>The built-in copy is pinned by SHA-256, so a fresh install works before any update runs.</li>
           </ul>
         </article>
 
-        <article class="card">
-          <h3>Spotify &amp; Audible .m4b Matching</h3>
-          <p>Resolves public playlist and audiobook metadata and downloads the highest-ranked YouTube audio match.</p>
+        <article class="engine">
+          <div>
+            <h3>gallery-dl</h3>
+            <p class="engine-lead">Image posts and albums from more than 500 hosts.</p>
+          </div>
           <ul>
-            <li>Ranks candidates by title, artist, duration, and live or remix penalties with adjustable strictness.</li>
-            <li>Muxes matched Audible chapters into one <code>.m4b</code> audiobook with embedded chapter markers.</li>
+            <li>Instagram, Reddit, Pixiv, and Imgur, resolved anonymously from public pages.</li>
+            <li>Runs through GuardProxy, like every video download.</li>
           </ul>
         </article>
 
-        <article class="card">
-          <h3>M3 Expressive Daily UX</h3>
-          <p>Queue controls built for clear status separation and one-tap recovery.</p>
+        <article class="engine">
+          <div>
+            <h3>Sniff &amp; Grab</h3>
+            <p class="engine-lead">Find the stream on a page that yt-dlp does not support.</p>
+          </div>
           <ul>
-            <li>Filter chips ordered <code>All | Downloading | Finished | Playlist | Canceled</code> with live counts.</li>
-            <li>Urgency-first sorting on <code>All</code>, bulk <code>Clear canceled</code>, <code>Retry all</code>, and <code>Clear inactive</code>.</li>
-            <li>Clean URL fallback titles, 1-line error taxonomy, and one floating Download FAB.</li>
+            <li>Open it from the globe in the top app bar, play the video, and pick from the ranked <strong>Detected streams</strong> sheet.</li>
+            <li>Captures public, unencrypted HLS, DASH, MP4, and audio. Small clips collapse under <strong>Other detected files</strong>.</li>
+            <li>Built-in Shield ad-blocker.</li>
+          </ul>
+        </article>
+
+        <article class="engine">
+          <div>
+            <h3>Spotify &amp; Audible matching</h3>
+            <p class="engine-lead">Public playlists and audiobooks, matched to the right audio.</p>
+          </div>
+          <ul>
+            <li>Ranks candidates by title, artist, and duration, with penalties for live and remix uploads, at a strictness you choose.</li>
+            <li>Searches YouTube Music first, and widens to YouTube when the music results are weak.</li>
+            <li>Muxes matched Audible chapters into one <code>.m4b</code> file with chapter markers.</li>
           </ul>
         </article>
       </div>
     </section>
 
-    <section id="compare" aria-labelledby="compare-title">
-      <h2 id="compare-title">Sleeve vs. Seal vs. YTDLnis</h2>
-      <p class="lead">All three apps are free, GPL-3.0, non-DRM Android downloaders centered on <code>yt-dlp</code>. Sleeve adds segmented HTTP recovery, native HLS/DASH DVR, a stream sniffer, image galleries, and playlist matching.</p>
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Feature comparison between Sleeve, Seal, and YTDLnis">
-        <table>
-          <caption>Factual feature comparison against Seal 1.13.1 and YTDLnis</caption>
-          <thead>
-            <tr>
-              <th scope="col">Capability</th>
-              <th scope="col">Sleeve (v2.2.2)</th>
-              <th scope="col">Seal</th>
-              <th scope="col">YTDLnis</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">Segmented HTTP &amp; Live Chunk Bar</th>
-              <td>Yes (Ghost 8-connection engine, live 8-segment bar, <code>8&rarr;4&rarr;2&rarr;1</code> step-down)</td>
-              <td>Optional <code>aria2c</code> (no live bar)</td>
-              <td>Optional <code>aria2c</code> (no live bar)</td>
-            </tr>
-            <tr>
-              <th scope="row">HLS/DASH Multi-Track &amp; Live DVR</th>
-              <td>Yes (bundled <code>N_m3u8DL-RE</code>: <code>-sv best -sa all</code>, <code>.mp4</code>/<code>.mkv</code>, timed live DVR)</td>
-              <td>Via <code>yt-dlp</code> / FFmpeg</td>
-              <td>Via <code>yt-dlp</code> / FFmpeg</td>
-            </tr>
-            <tr>
-              <th scope="row">Built-in Stream Sniffer</th>
-              <td>Yes (hardened Sniff &amp; Grab WebView, Shield ad-blocker, ranked stream sheet)</td>
-              <td>No</td>
-              <td>No (in-app browser is for login/cookies)</td>
-            </tr>
-            <tr>
-              <th scope="row">Image Galleries</th>
-              <td>Yes (embedded <code>gallery-dl</code>, 500+ hosts, anonymous Reddit/Instagram)</td>
-              <td>No (<code>yt-dlp</code> only)</td>
-              <td>No (<code>yt-dlp</code> only)</td>
-            </tr>
-            <tr>
-              <th scope="row">Spotify &amp; Audible Matching</th>
-              <td>Yes (public metadata, ranked YouTube match, single <code>.m4b</code> chapter mux)</td>
-              <td>No</td>
-              <td>No</td>
-            </tr>
-            <tr>
-              <th scope="row">Atomic Checkpoint Resume</th>
-              <td>Yes (<code>.sleeve.meta.json</code> with strong <code>ETag</code>/<code>Last-Modified</code> + <code>Content-Length</code>)</td>
-              <td><code>yt-dlp</code> <code>.part</code> resume</td>
-              <td><code>yt-dlp</code> / <code>aria2c</code> <code>.part</code> resume</td>
-            </tr>
-            <tr>
-              <th scope="row">DRM Policy</th>
-              <td>Strictly non-DRM (fails fast on DRM)</td>
-              <td>Strictly non-DRM</td>
-              <td>Strictly non-DRM</td>
-            </tr>
-            <tr>
-              <th scope="row">License</th>
-              <td>GPL-3.0</td>
-              <td>GPL-3.0</td>
-              <td>GPL-3.0</td>
-            </tr>
-          </tbody>
-        </table>
+    <section class="section band" aria-labelledby="safety-title">
+      <div class="wrap split">
+        <div class="split-head">
+          <h2 id="safety-title">Safe by default</h2>
+          <p class="intro">Sleeve checks where every download goes, and it has no analytics, ads, or accounts.</p>
+        </div>
+        <ul class="rows">
+          <li>
+            <h3>GuardProxy checks every address</h3>
+            <p>yt-dlp, gallery-dl, playlists, cookie downloads, and custom commands all go through GuardProxy, a local proxy. It resolves each host, refuses private, loopback, link-local, CGNAT, and cloud-metadata addresses, and connects only to the address it checked. If the check cannot run, the download stops.</p>
+          </li>
+          <li>
+            <h3>A locked-down in-app browser</h3>
+            <p>Sniff &amp; Grab opens only http and https pages, blocks requests to private networks, keeps session headers in memory only, and tears down its WebView when you leave.</p>
+          </li>
+          <li>
+            <h3>No telemetry</h3>
+            <p>Nothing reports on how you use the app. Update checks go to GitHub Releases, and you can turn them off.</p>
+          </li>
+          <li>
+            <h3>Non-DRM by design</h3>
+            <p>DRM-protected services are not supported. Sleeve stops at once on encrypted Widevine, PlayReady, and FairPlay manifests, and it will not add decryption.</p>
+          </li>
+          <li>
+            <h3>An F-Droid build without the updater</h3>
+            <p>The F-Droid flavor is the same app with the same engines. Its in-app updater is switched off at build time, and it does not ask for permission to install packages.</p>
+          </li>
+        </ul>
       </div>
     </section>
 
-    <section id="install" aria-labelledby="install-title">
-      <h2 id="install-title">Download &amp; Cryptographic Verification</h2>
-      <p class="lead">All three v2.2.2 APKs carry <code>versionCode 202020400</code> and the same release certificate (<code>CN=Sleeve, O=Burry071</code>), so you can switch APKs without uninstalling.</p>
-
-      <div class="apk-grid">
-        <div class="apk-card">
-          <div>
-            <h3>Most Phones (arm64-v8a)</h3>
-            <p>Default build for modern Android devices. 85.8 MB.</p>
-            <p class="sha">SHA-256 <code>48f85007c6671c9368bf2cfff0e35256c834b17ed85ec1ff549c744f4aa6ae69</code></p>
+    <section id="install" class="section" aria-labelledby="install-title">
+      <div class="wrap">
+        <div class="download">
+          <h2 id="install-title">Download and verify</h2>
+          <p class="intro">All three v2.2.2 APKs carry <code>versionCode 202020400</code> and one signing certificate, so you can switch between them without uninstalling.</p>
+          <div class="download-grid">
+            <ul class="apk-list">
+              <li>
+                <div>
+                  <h3>Most phones (arm64-v8a)</h3>
+                  <p>Default build for modern Android devices. 85.8 MB.</p>
+                  <p class="sha">SHA-256 <code>48f85007c6671c9368bf2cfff0e35256c834b17ed85ec1ff549c744f4aa6ae69</code></p>
+                </div>
+                <a class="btn btn-primary" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-arm64-release.apk">Sleeve-arm64-release.apk</a>
+              </li>
+              <li>
+                <div>
+                  <h3>x86_64 devices and emulators</h3>
+                  <p>Native x86_64 build for emulators and Chromebooks. 86.7 MB.</p>
+                  <p class="sha">SHA-256 <code>7ef086993662040205d0f51c301224aedffcafd601e61cde968680d9f770be38</code></p>
+                </div>
+                <a class="btn btn-tonal" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-x86_64-release.apk">Sleeve-x86_64-release.apk</a>
+              </li>
+              <li>
+                <div>
+                  <h3>Universal (arm64-v8a + x86_64)</h3>
+                  <p>Combined build if you are unsure of your CPU. 155.0 MB.</p>
+                  <p class="sha">SHA-256 <code>8efb90ff0ea7b15a40484387844fbdc386303c7a9f968a19253ad4a1572c6812</code></p>
+                </div>
+                <a class="btn btn-tonal" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-generic-release.apk">Sleeve-generic-release.apk</a>
+              </li>
+            </ul>
+            <div class="trust">
+              <h3>Signing certificate</h3>
+              <p>SHA-256 fingerprint of the release signing certificate:</p>
+              <div class="fingerprint">
+                <code id="cert-fp">2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3</code>
+                <button class="copy" type="button" data-copy="#cert-fp" data-label="Fingerprint" hidden>Copy</button>
+              </div>
+              <h3>A genuine APK reports</h3>
+              <ul>
+                <li>Package <code>com.sleeve.app</code></li>
+                <li><code>versionCode 202020400</code></li>
+                <li>Signer <code>CN=Sleeve, O=Burry071</code></li>
+              </ul>
+              <h3>Other sources</h3>
+              <ul>
+                <li><a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.sleeve.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBurry071%2Fsleeve%22%2C%22author%22%3A%22Burry071%22%2C%22name%22%3A%22Sleeve%22%7D">Track releases in Obtainium</a></li>
+                <li><a href="https://rookieenough.github.io/Orion-Data/app/?id=sleeve">Orion Store listing</a></li>
+                <li><a href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/SHA256SUMS">v2.2.2 SHA256SUMS</a></li>
+              </ul>
+            </div>
           </div>
-          <a class="btn btn-primary" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-arm64-release.apk">Sleeve-arm64-release.apk</a>
-        </div>
-        <div class="apk-card">
-          <div>
-            <h3>x86_64 Devices &amp; Emulators</h3>
-            <p>Native x86_64 build for emulators and Chromebooks. 86.7 MB.</p>
-            <p class="sha">SHA-256 <code>7ef086993662040205d0f51c301224aedffcafd601e61cde968680d9f770be38</code></p>
-          </div>
-          <a class="btn btn-tonal" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-x86_64-release.apk">Sleeve-x86_64-release.apk</a>
-        </div>
-        <div class="apk-card">
-          <div>
-            <h3>Universal (arm64 + x86_64)</h3>
-            <p>Combined ABI build if you are unsure of your CPU. 155.0 MB.</p>
-            <p class="sha">SHA-256 <code>8efb90ff0ea7b15a40484387844fbdc386303c7a9f968a19253ad4a1572c6812</code></p>
-          </div>
-          <a class="btn btn-tonal" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-generic-release.apk">Sleeve-generic-release.apk</a>
-        </div>
-      </div>
-
-      <div class="cta-row">
-        <a class="btn btn-tonal" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.sleeve.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBurry071%2Fsleeve%22%2C%22author%22%3A%22Burry071%22%2C%22name%22%3A%22Sleeve%22%7D">Track in Obtainium</a>
-        <a class="btn btn-tonal" href="https://rookieenough.github.io/Orion-Data/app/?id=sleeve">Orion Store Listing</a>
-        <a class="btn btn-tonal" href="https://github.com/Burry071/sleeve/releases/download/v2.2.2/SHA256SUMS">v2.2.2 SHA256SUMS</a>
-      </div>
-
-      <pre><code># 1. Verify file digest against v2.2.2 SHA256SUMS
+          <div class="verify">
+            <div class="verify-head">
+              <h3>Verify on a computer</h3>
+              <button class="copy" type="button" data-copy="#verify-cmds" data-label="Commands" hidden>Copy commands</button>
+            </div>
+            <pre><code id="verify-cmds"><span class="c"># 1. Verify file digest against v2.2.2 SHA256SUMS</span>
 sha256sum -c SHA256SUMS --ignore-missing
-
-# 2. Verify permanent release signing certificate
+<span class="c"># 2. Verify permanent release signing certificate</span>
 apksigner verify --print-certs Sleeve-arm64-release.apk
-# Signer #1 certificate DN: CN=Sleeve, O=Burry071
-# Signer #1 certificate SHA-256 digest:
-# 2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3
-
-# 3. Run the repo's read-only release verifier
+<span class="c"># Signer #1 certificate DN: CN=Sleeve, O=Burry071</span>
+<span class="c"># Signer #1 certificate SHA-256 digest:</span>
+<span class="c"># 2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3</span>
+<span class="c"># 3. Run the repo's read-only release verifier</span>
 python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2</code></pre>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section id="faq" aria-labelledby="faq-title">
-      <h2 id="faq-title">Frequently Asked Questions</h2>
-      <div class="faq-list">
-        <details open>
-          <summary>What is Sleeve and how is it different from Seal and YTDLnis?</summary>
-          <p>Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's <code>yt-dlp</code> workflow and adds five engines: Ghost 8-connection segmented HTTP with live segment progress and checkpoint resume, bundled <code>N_m3u8DL-RE</code> for multi-track HLS/DASH and timed live DVR, a hardened Sniff &amp; Grab mini-browser, embedded <code>gallery-dl</code> for 500+ image hosts, and Spotify/Audible <code>.m4b</code> matching.</p>
-        </details>
-        <details>
-          <summary>How do I verify that a Sleeve APK is authentic?</summary>
-          <p>Download from GitHub Releases, Obtainium, or Orion Store, check the APK hash against the release <code>SHA256SUMS</code> file, and run <code>apksigner verify --print-certs</code>. Every official build is signed with <code>CN=Sleeve, O=Burry071</code> and certificate SHA-256 <code>2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3</code>.</p>
-        </details>
-        <details>
-          <summary>How does Ghost resume interrupted downloads without corrupting files?</summary>
-          <p>Ghost writes segment byte offsets atomically to <code>.sleeve.meta.json</code> without storing cookies, auth headers, or query tokens. Before resuming, it verifies that <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match the current server response; if they differ, Ghost restarts cleanly.</p>
-        </details>
-        <details>
-          <summary>Can Sleeve grab streams from websites that yt-dlp does not support?</summary>
-          <p>Yes, for public, unencrypted streams. Open the page in Sleeve's Sniff &amp; Grab mini-browser and start playback. Sleeve filters ads with Shield, ranks detected HLS, DASH, MP4, and audio streams in the <strong>Detected streams</strong> sheet, and hands the selected URL to Ghost or <code>N_m3u8DL-RE</code> while keeping session headers in memory only.</p>
-        </details>
-        <details>
-          <summary>Does Sleeve support DRM-protected services like Netflix, Disney+, or Widevine?</summary>
-          <p>No. DRM-protected content is unsupported by design, and <code>StreamClassifier</code> fails fast when it detects encrypted DRM manifests. Sleeve will not add DRM decryption or key extraction.</p>
-        </details>
-        <details>
-          <summary>How does Sleeve download Spotify playlists and Audible audiobooks?</summary>
-          <p>Sleeve reads public track or chapter metadata, ranks matching YouTube audio streams by title, artist, duration, and live/remix penalties, and downloads the best match. Matched Audible chapters are muxed into a single <code>.m4b</code> file with chapter markers.</p>
-        </details>
+    <section id="compare" class="section" aria-labelledby="compare-title">
+      <div class="wrap">
+        <h2 id="compare-title">Sleeve vs. Seal vs. YTDLnis</h2>
+        <p class="intro">All three apps are free, GPL-3.0, non-DRM Android downloaders centered on <code>yt-dlp</code>. Sleeve adds segmented HTTP recovery, native HLS/DASH DVR, a stream sniffer, image galleries, and playlist matching.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Feature comparison between Sleeve, Seal, and YTDLnis">
+          <table>
+            <caption>Factual feature comparison against Seal 1.13.1 and YTDLnis</caption>
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col">Sleeve (v2.2.2)</th>
+                <th scope="col">Seal</th>
+                <th scope="col">YTDLnis</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Segmented HTTP and live chunk bar</th>
+                <td>Yes (Ghost 8-connection engine, live 8-segment bar, <code>8&rarr;4&rarr;2&rarr;1</code> step-down)</td>
+                <td>Optional <code>aria2c</code> (no live bar)</td>
+                <td>Optional <code>aria2c</code> (no live bar)</td>
+              </tr>
+              <tr>
+                <th scope="row">HLS/DASH multi-track and live DVR</th>
+                <td>Yes (bundled <code>N_m3u8DL-RE</code>: <code>-sv best -sa all</code>, <code>.mp4</code>/<code>.mkv</code>, timed live DVR)</td>
+                <td>Via <code>yt-dlp</code> / FFmpeg</td>
+                <td>Via <code>yt-dlp</code> / FFmpeg</td>
+              </tr>
+              <tr>
+                <th scope="row">Built-in stream sniffer</th>
+                <td>Yes (hardened Sniff &amp; Grab WebView, Shield ad-blocker, ranked stream sheet)</td>
+                <td>No</td>
+                <td>No (in-app browser is for login/cookies)</td>
+              </tr>
+              <tr>
+                <th scope="row">Image galleries</th>
+                <td>Yes (embedded <code>gallery-dl</code>, 500+ hosts, anonymous Reddit/Instagram)</td>
+                <td>No (<code>yt-dlp</code> only)</td>
+                <td>No (<code>yt-dlp</code> only)</td>
+              </tr>
+              <tr>
+                <th scope="row">Spotify and Audible matching</th>
+                <td>Yes (public metadata, ranked YouTube match, single <code>.m4b</code> chapter mux)</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <th scope="row">Atomic checkpoint resume</th>
+                <td>Yes (<code>.sleeve.meta.json</code> with strong <code>ETag</code>/<code>Last-Modified</code> + <code>Content-Length</code>)</td>
+                <td><code>yt-dlp</code> <code>.part</code> resume</td>
+                <td><code>yt-dlp</code> / <code>aria2c</code> <code>.part</code> resume</td>
+              </tr>
+              <tr>
+                <th scope="row">DRM policy</th>
+                <td>Strictly non-DRM (fails fast on DRM)</td>
+                <td>Strictly non-DRM</td>
+                <td>Strictly non-DRM</td>
+              </tr>
+              <tr>
+                <th scope="row">License</th>
+                <td>GPL-3.0</td>
+                <td>GPL-3.0</td>
+                <td>GPL-3.0</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section" aria-labelledby="faq-title">
+      <div class="wrap split">
+        <div class="split-head">
+          <h2 id="faq-title">Frequently asked questions</h2>
+        </div>
+        <div class="faq-list">
+          <details open>
+            <summary>What is Sleeve and how is it different from Seal and YTDLnis?</summary>
+            <p>Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's <code>yt-dlp</code> workflow and adds five engines: Ghost 8-connection segmented HTTP with live segment progress and checkpoint resume, bundled <code>N_m3u8DL-RE</code> for multi-track HLS/DASH and timed live DVR, a hardened Sniff &amp; Grab mini-browser, embedded <code>gallery-dl</code> for 500+ image hosts, and Spotify/Audible <code>.m4b</code> matching.</p>
+          </details>
+          <details>
+            <summary>How do I verify that a Sleeve APK is authentic?</summary>
+            <p>Download from GitHub Releases, Obtainium, or Orion Store, check the APK hash against the release <code>SHA256SUMS</code> file, and run <code>apksigner verify --print-certs</code>. Every official build is signed with <code>CN=Sleeve, O=Burry071</code> and certificate SHA-256 <code>2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3</code>.</p>
+          </details>
+          <details>
+            <summary>How does Ghost resume interrupted downloads without corrupting files?</summary>
+            <p>Ghost writes segment byte offsets atomically to <code>.sleeve.meta.json</code> without storing cookies, auth headers, or query tokens. Before resuming, it verifies that <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match the current server response; if they differ, Ghost restarts cleanly.</p>
+          </details>
+          <details>
+            <summary>Can Sleeve grab streams from websites that yt-dlp does not support?</summary>
+            <p>Yes, for public, unencrypted streams. Open the page in Sleeve's Sniff &amp; Grab mini-browser and start playback. Sleeve filters ads with Shield, ranks detected HLS, DASH, MP4, and audio streams in the <strong>Detected streams</strong> sheet, and hands the selected URL to Ghost or <code>N_m3u8DL-RE</code> while keeping session headers in memory only.</p>
+          </details>
+          <details>
+            <summary>Does Sleeve support DRM-protected services like Netflix, Disney+, or Widevine?</summary>
+            <p>No. DRM-protected content is unsupported by design, and <code>StreamClassifier</code> fails fast when it detects encrypted DRM manifests. Sleeve will not add DRM decryption or key extraction.</p>
+          </details>
+          <details>
+            <summary>How does Sleeve download Spotify playlists and Audible audiobooks?</summary>
+            <p>Sleeve reads public track or chapter metadata, ranks matching YouTube audio streams by title, artist, duration, and live/remix penalties, and downloads the best match. Matched Audible chapters are muxed into a single <code>.m4b</code> file with chapter markers.</p>
+          </details>
+        </div>
       </div>
     </section>
   </main>
-
   <footer class="site-footer">
-    <div class="container">
+    <div class="wrap">
       <ul class="footer-links">
         <li><a href="https://github.com/Burry071/sleeve">GitHub Repository</a></li>
         <li><a href="https://github.com/Burry071/sleeve/blob/main/llms.txt">llms.txt</a></li>
@@ -1024,5 +1398,54 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2</code></pre
       <p>Sleeve is free software licensed under GPL-3.0. Independent fork of Seal; not endorsed by Seal, Ghost Downloader, yt-dlp, gallery-dl, or N_m3u8DL-RE.</p>
     </div>
   </footer>
+  <p class="sr-only" id="copy-status" aria-live="polite"></p>
+  <script>
+    (function () {
+      var header = document.querySelector(".site-header");
+      function onScroll() {
+        header.classList.toggle("is-scrolled", window.scrollY > 8);
+      }
+      onScroll();
+      window.addEventListener("scroll", onScroll, { passive: true });
+
+      var status = document.getElementById("copy-status");
+      if (navigator.clipboard && window.isSecureContext) {
+        document.querySelectorAll("[data-copy]").forEach(function (button) {
+          var target = document.querySelector(button.getAttribute("data-copy"));
+          if (!target) return;
+          var idle = button.textContent;
+          var timer;
+          button.hidden = false;
+          button.addEventListener("click", function () {
+            navigator.clipboard.writeText(target.textContent.trim()).then(function () {
+              button.textContent = "Copied";
+              status.textContent = button.getAttribute("data-label") + " copied to the clipboard.";
+              clearTimeout(timer);
+              timer = setTimeout(function () {
+                button.textContent = idle;
+              }, 1600);
+            });
+          });
+        });
+      }
+
+      var ghost = document.querySelector(".ghost");
+      if (ghost) {
+        if ("IntersectionObserver" in window) {
+          var observer = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+              if (entry.isIntersecting) {
+                ghost.classList.add("is-visible");
+                observer.disconnect();
+              }
+            });
+          }, { threshold: 0.4 });
+          observer.observe(ghost);
+        } else {
+          ghost.classList.add("is-visible");
+        }
+      }
+    })();
+  </script>
 </body>
 </html>
