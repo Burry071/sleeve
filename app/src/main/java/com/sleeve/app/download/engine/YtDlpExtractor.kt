@@ -55,6 +55,7 @@ internal object YtDlpExtractor {
         preferences: DownloadPreferences,
         customUserAgentEnabled: Boolean = USER_AGENT.getBoolean(),
         applyCookies: YoutubeDLRequest.(String) -> YoutubeDLRequest = { enableCookies(it) },
+        playlistEnd: Int? = null,
     ): YoutubeDLRequest =
         YoutubeDLRequest(playlistURL)
             .maybeRedditUserAgent(playlistURL, customUserAgentEnabled)
@@ -63,6 +64,9 @@ internal object YtDlpExtractor {
                 // yt-dlp's own client selection like every other rung.
                 // addOption("--compat-options", "no-youtube-unavailable-videos")
                 addOption("--flat-playlist")
+                if (playlistEnd != null) {
+                    addOption("--playlist-end", playlistEnd)
+                }
                 addOption("--dump-single-json")
                 addOption("-o", DownloadUtil.BASENAME)
                 addOption("-R", "1")
@@ -88,12 +92,13 @@ internal object YtDlpExtractor {
         downloadPreferences: DownloadPreferences = DownloadPreferencesFactory.createFromPreferences(),
         silent: Boolean = false,
         processId: String? = null,
+        playlistEnd: Int? = null,
     ): Result<YoutubeDLInfo> =
         YoutubeDL.runCatching {
             if (!silent) {
                 ToastUtil.makeToastSuspend(context.getString(R.string.fetching_playlist_info))
             }
-            val request = buildPlaylistOrVideoInfoRequest(playlistURL, downloadPreferences)
+            val request = buildPlaylistOrVideoInfoRequest(playlistURL, downloadPreferences, playlistEnd = playlistEnd)
             // The task id lets a canceled match kill its yt-dlp search through
             // destroyProcessById; playlist browsing keeps the URL key.
             // Receiver-style call: there is no getInstance() to grep for, so wrap it explicitly.
