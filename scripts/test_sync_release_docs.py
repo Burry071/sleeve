@@ -31,6 +31,11 @@ COPIED = (
     sync.MANIFEST_FILE,
 )
 
+# The scratch copies are pinned to this release, so these tests exercise the sync tool against a
+# fixed starting point (and a fictional next release) instead of whatever the repo shipped last.
+# The checked-in docs are gated separately by test_the_checked_in_docs_match_the_latest_recorded_release.
+PINNED_TAG = "v2.2.1"
+
 NEXT_SHA = {
     "Sleeve-arm64-release.apk": "a1" * 32,
     "Sleeve-x86_64-release.apk": "b2" * 32,
@@ -65,6 +70,7 @@ class TempRepo(unittest.TestCase):
         guard = mock.patch.object(socket, "socket", side_effect=AssertionError("network used"))
         guard.start()
         self.addCleanup(guard.stop)
+        self.pin_to_release(PINNED_TAG)
 
     def path(self, rel: str) -> str:
         return os.path.join(self.root, rel)
@@ -81,6 +87,23 @@ class TempRepo(unittest.TestCase):
         record = json.loads(self.read(sync.RECORD_FILE))
         change(record)
         self.write(sync.RECORD_FILE, json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+
+    def pin_to_release(self, tag: str) -> None:
+        """Drop every later release from the scratch record, set Version.kt to [tag], regenerate docs."""
+        def trim(record):
+            tags = [release["tag"] for release in record["releases"]]
+            record["releases"] = record["releases"][: tags.index(tag) + 1]
+
+        self.edit_record(trim)
+        major, minor, patch = (int(part) for part in tag.lstrip("v").split("."))
+        version = re.sub(
+            r"Version\.Stable\([^)]*\)",
+            f"Version.Stable(versionMajor = {major}, versionMinor = {minor}, versionPatch = {patch})",
+            self.read(sync.VERSION_FILE),
+        )
+        self.write(sync.VERSION_FILE, version)
+        code, out, err = run(self.root, "--write")
+        self.assertEqual(code, 0, out + err)
 
     def release_next(self, tag="v2.2.2", code=202_020_400, stable=True) -> None:
         """Record a newer release and bump Version.kt to match."""

@@ -9,21 +9,21 @@
 - Platform: Android 7.0 (API 24) and newer; target SDK 35; arm64-v8a and x86_64
 - License: GPL-3.0
 - Cost and privacy: Free; zero ads, analytics, telemetry, remote config, or accounts
-- Current stable release: v2.2.1 (versionCode 202010400, published 2026-12-06)
-- Release APKs (v2.2.1):
-  - arm64-v8a (default): https://github.com/Burry071/sleeve/releases/download/v2.2.1/Sleeve-arm64-release.apk (85,773,795 bytes, SHA-256 c13dc760f6b061d4b7b15ff00f3e6adaa238f76973f54fb81abdfb7493df21f7)
-  - x86_64: https://github.com/Burry071/sleeve/releases/download/v2.2.1/Sleeve-x86_64-release.apk (86,708,477 bytes, SHA-256 7492933394fe971b766979a1ff0d8ee55e9dbbafcd522a8e5c3c37213bbe0818)
-  - universal (arm64-v8a + x86_64): https://github.com/Burry071/sleeve/releases/download/v2.2.1/Sleeve-generic-release.apk (154,957,074 bytes, SHA-256 3de905e4697fdc4ae75bae8a12beb583aa98c56188e7aa6789dc80fc87267f8e)
-  - checksums: https://github.com/Burry071/sleeve/releases/download/v2.2.1/SHA256SUMS
+- Current stable release: v2.2.2 (versionCode 202020400, published 2026-12-12)
+- Release APKs (v2.2.2):
+  - arm64-v8a (default): https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-arm64-release.apk (85,793,067 bytes, SHA-256 48f85007c6671c9368bf2cfff0e35256c834b17ed85ec1ff549c744f4aa6ae69)
+  - x86_64: https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-x86_64-release.apk (86,727,757 bytes, SHA-256 7ef086993662040205d0f51c301224aedffcafd601e61cde968680d9f770be38)
+  - universal (arm64-v8a + x86_64): https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-generic-release.apk (154,976,346 bytes, SHA-256 8efb90ff0ea7b15a40484387844fbdc386303c7a9f968a19253ad4a1572c6812)
+  - checksums: https://github.com/Burry071/sleeve/releases/download/v2.2.2/SHA256SUMS
 - Bundled engines: yt-dlp 2026.12.06, FFmpeg 7.1, gallery-dl 1.32.18
 - Signing certificate DN: CN=Sleeve, O=Burry071
 - Signing certificate SHA-256: 2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3
-- Automated test suite: 805 JVM unit tests + 267 Python unit tests
+- Automated test suite: 924 JVM unit tests + 338 Python unit tests
 - DRM policy: Strictly non-DRM; Widevine, PlayReady, FairPlay, Netflix, and Disney+ are unsupported by design
 - Source repository: https://github.com/Burry071/sleeve
 - Project website: https://burry071.github.io/sleeve/
 
-## Six Engines & v2.2.1 Capabilities
+## Six Engines & v2.2.2 Capabilities
 
 - Ghost segmented HTTP engine: 8 parallel range connections per file, live 8-segment progress bar, atomic .sleeve.meta.json checkpoint resume validated by exact Content-Length plus strong ETag (weak W/ tags rejected) or Last-Modified, monotonic 8 -> 4 -> 2 -> 1 worker step-down on HTTP 429/503/throttling with yt-dlp failover, and 7-day startup orphan sweeper.
 - Pre-flight StreamClassifier and N_m3u8DL-RE: Bounded 1 KB range peek routes progressive files to Ghost and HLS/DASH manifests to bundled N_m3u8DL-RE (v0.6.0-beta), blocks SSRF private targets, fails fast on DRM, falls back to yt-dlp on slow-host timeouts, supports multi-track audio (-sv best -sa all), automatic .mp4/.mkv muxing, timed live DVR (--live-record-limit 30m/1h/2h), and a 500 MB free-space safety guard.
@@ -36,7 +36,7 @@
 
 - Zero secret persistence in checkpoints or download task lists (no Cookie, Authorization, Proxy-Authorization, or query tokens in .sleeve.meta.json or MMKV TASK_LIST).
 - In-app updater verifies GitHub asset SHA-256 and requires signing certificate match before invoking the Android installer.
-- Read-only CLI verifier: `python3 scripts/verify_release.py --channel auto --expect-tag v2.2.1`
+- Read-only CLI verifier: `python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2`
 
 ## Comparison Summary
 
@@ -45,8 +45,8 @@
 
 ## Documentation Links
 
-- [README](https://github.com/Burry071/sleeve/blob/main/README.md): Overview, v2.2.1 features, comparison table, verification steps, and FAQ
-- [Landing Page](https://burry071.github.io/sleeve/): Single-page overview and direct v2.2.1 download links
+- [README](https://github.com/Burry071/sleeve/blob/main/README.md): Overview, v2.2.2 features, comparison table, verification steps, and FAQ
+- [Landing Page](https://burry071.github.io/sleeve/): Single-page overview and direct v2.2.2 download links
 - [Releases](https://github.com/Burry071/sleeve/releases): Signed APKs, SHA256SUMS, and release notes
 - [Release Record](https://github.com/Burry071/sleeve/blob/main/release-record.json): Machine-readable release history, sizes, and SHA-256 hashes
 - [Security](https://github.com/Burry071/sleeve/blob/main/SECURITY.md): Security guarantees, SSRF rules, and private vulnerability reporting
