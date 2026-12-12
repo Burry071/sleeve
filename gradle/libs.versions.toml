@@ -28,7 +28,7 @@ serialization = "1.7.2"
 # Stay on 5.0.0-alpha.10: stable OkHttp 5.x needs Kotlin 2.2 metadata and
 # newer Android artifacts want compileSdk 37 + AGP 8.9.1. Bump with the
 # Kotlin/AGP toolchain, not alone.
-okhttp = "5.0.0-alpha.10"
+okhttp = "5.5.1"
 
 room = "2.6.1"
 ksp = "2.0.20-1.0.25"
