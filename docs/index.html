@@ -9,7 +9,7 @@
   <link rel="canonical" href="https://burry071.github.io/sleeve/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Sleeve v2.2.2 | Open-Source Media Downloader for Android">
-  <meta property="og:description" content="Free GPL-3.0 Android media downloader with Ghost 8-segment HTTP, N_m3u8DL-RE live DVR, hardened Sniff &amp; Grab browser, yt-dlp, gallery-dl, and Spotify/Audible .m4b matching.">
+  <meta property="og:description" content="Free GPL-3.0 Android media downloader with Ghost 8-segment HTTP, N_m3u8DL-RE live DVR, Sniff &amp; Grab browser, yt-dlp, gallery-dl, and Spotify/Audible .m4b matching.">
   <meta property="og:url" content="https://burry071.github.io/sleeve/">
   <meta property="og:image" content="https://raw.githubusercontent.com/Burry071/sleeve/main/app/src/main/res/drawable-nodpi/seal_mascot.png">
   <meta name="twitter:card" content="summary">
@@ -37,7 +37,7 @@
         "downloadUrl": "https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-arm64-release.apk",
         "codeRepository": "https://github.com/Burry071/sleeve",
         "releaseNotes": "https://github.com/Burry071/sleeve/releases/tag/v2.2.2",
-        "description": "Free, open-source (GPL-3.0) media downloader for Android 7.0+ with Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and timed live DVR, hardened Sniff & Grab mini-browser, yt-dlp, gallery-dl, and Spotify/Audible .m4b matching. Strictly non-DRM with no ads, telemetry, or accounts."
+        "description": "Free, open-source (GPL-3.0) media downloader for Android 7.0+ with Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and timed live DVR, Sniff & Grab mini-browser, yt-dlp, gallery-dl, and Spotify/Audible .m4b matching. Strictly non-DRM with no ads, telemetry, or accounts."
       },
       {
         "@type": "FAQPage",
@@ -47,7 +47,7 @@
             "name": "What is Sleeve and how is it different from Seal and YTDLnis?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's yt-dlp workflow and adds Ghost 8-connection segmented HTTP with live segment progress and atomic checkpoint resume, bundled N_m3u8DL-RE for multi-track HLS/DASH and timed live DVR, a hardened Sniff & Grab mini-browser, embedded gallery-dl for 500+ image hosts, and Spotify/Audible .m4b matching."
+              "text": "Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's yt-dlp workflow and adds Ghost 8-connection segmented HTTP with live segment progress and atomic checkpoint resume, bundled N_m3u8DL-RE for multi-track HLS/DASH and timed live DVR, a Sniff & Grab mini-browser, embedded gallery-dl for 270+ image hosts, and Spotify/Audible .m4b matching."
             }
           },
           {
@@ -63,7 +63,7 @@
             "name": "How does Ghost resume interrupted downloads without corrupting files?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Ghost writes segment byte offsets atomically to .sleeve.meta.json without storing headers, cookies, or query tokens. On resume, it checks that Content-Length and a strong ETag or Last-Modified match the current server probe, restarting cleanly if the remote file changed."
+              "text": "Ghost writes segment byte offsets atomically to .sleeve.meta.json without storing headers, cookies, or URL query strings. On resume, it checks that Content-Length and a strong ETag or Last-Modified match the current server probe, restarting cleanly if the remote file changed."
             }
           },
           {
@@ -1109,7 +1109,7 @@
             </div>
             <ul>
               <li>Splits a direct HTTP download into up to 8 ranges and shows each segment's progress.</li>
-              <li>Saves byte offsets atomically to <code>.sleeve.meta.json</code>, with no headers, cookies, or query tokens.</li>
+              <li>Saves byte offsets atomically to <code>.sleeve.meta.json</code>, with no headers, cookies, or URL query strings.</li>
               <li>Resumes only when <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> still match. Otherwise it starts over cleanly.</li>
               <li>Steps down <code>8 &rarr; 4 &rarr; 2 &rarr; 1</code> connections on HTTP 429 or 503, and hands over to yt-dlp when it has to.</li>
             </ul>
@@ -1132,7 +1132,7 @@
         <article class="engine">
           <div>
             <h3>yt-dlp</h3>
-            <p class="engine-lead">More than 1,800 video and audio sites, with full control over format and quality.</p>
+            <p class="engine-lead">More than 1,380 sites (1,750+ extractors), with full control over format and quality.</p>
           </div>
           <ul>
             <li>Native Android YouTube clients, SponsorBlock, subtitles, metadata embedding, and filename templates.</li>
@@ -1143,7 +1143,7 @@
         <article class="engine">
           <div>
             <h3>gallery-dl</h3>
-            <p class="engine-lead">Image posts and albums from more than 500 hosts.</p>
+            <p class="engine-lead">Image posts and albums from more than 270 hosts.</p>
           </div>
           <ul>
             <li>Instagram, Reddit, Pixiv, and Imgur, resolved anonymously from public pages.</li>
@@ -1310,13 +1310,13 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2</code></pre
               </tr>
               <tr>
                 <th scope="row">Built-in stream sniffer</th>
-                <td>Yes (hardened Sniff &amp; Grab WebView, Shield ad-blocker, ranked stream sheet)</td>
+                <td>Yes (Sniff &amp; Grab WebView, Shield ad-blocker, ranked stream sheet)</td>
                 <td>No</td>
                 <td>No (in-app browser is for login/cookies)</td>
               </tr>
               <tr>
                 <th scope="row">Image galleries</th>
-                <td>Yes (embedded <code>gallery-dl</code>, 500+ hosts, anonymous Reddit/Instagram)</td>
+                <td>Yes (embedded <code>gallery-dl</code>, 270+ hosts, anonymous Reddit/Instagram)</td>
                 <td>No (<code>yt-dlp</code> only)</td>
                 <td>No (<code>yt-dlp</code> only)</td>
               </tr>
@@ -1358,7 +1358,7 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2</code></pre
         <div class="faq-list">
           <details open>
             <summary>What is Sleeve and how is it different from Seal and YTDLnis?</summary>
-            <p>Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's <code>yt-dlp</code> workflow and adds five engines: Ghost 8-connection segmented HTTP with live segment progress and checkpoint resume, bundled <code>N_m3u8DL-RE</code> for multi-track HLS/DASH and timed live DVR, a hardened Sniff &amp; Grab mini-browser, embedded <code>gallery-dl</code> for 500+ image hosts, and Spotify/Audible <code>.m4b</code> matching.</p>
+            <p>Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's <code>yt-dlp</code> workflow and adds five engines: Ghost 8-connection segmented HTTP with live segment progress and checkpoint resume, bundled <code>N_m3u8DL-RE</code> for multi-track HLS/DASH and timed live DVR, a Sniff &amp; Grab mini-browser, embedded <code>gallery-dl</code> for 270+ image hosts, and Spotify/Audible <code>.m4b</code> matching.</p>
           </details>
           <details>
             <summary>How do I verify that a Sleeve APK is authentic?</summary>
@@ -1366,7 +1366,7 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2</code></pre
           </details>
           <details>
             <summary>How does Ghost resume interrupted downloads without corrupting files?</summary>
-            <p>Ghost writes segment byte offsets atomically to <code>.sleeve.meta.json</code> without storing cookies, auth headers, or query tokens. Before resuming, it verifies that <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match the current server response; if they differ, Ghost restarts cleanly.</p>
+            <p>Ghost writes segment byte offsets atomically to <code>.sleeve.meta.json</code> without storing cookies, auth headers, or URL query strings. Before resuming, it verifies that <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match the current server response; if they differ, Ghost restarts cleanly.</p>
           </details>
           <details>
             <summary>Can Sleeve grab streams from websites that yt-dlp does not support?</summary>

@@ -471,8 +471,8 @@ fun DownloadPageImplV2(
     var dismissedBatches by remember { mutableStateOf(PreferenceUtil.getDismissedBatches()) }
     var dismissTarget by remember { mutableStateOf<BatchInfo?>(null) }
     // Only collapsed ids are stored: a new batch opens expanded, and removing
-    // an id is the same operation as expanding it (the old tri-state map could
-    // not tell "never touched" from "expanded again").
+    // an id is the same operation as expanding it, so "never touched" and
+    // "expanded again" are one state.
     var collapsedBatches by remember { mutableStateOf(emptySet<String>()) }
     val liveBatchIds by
         remember {

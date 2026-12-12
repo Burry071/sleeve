@@ -326,7 +326,7 @@ class MockedOnlineLaneContractTest(unittest.TestCase):
             mock.patch.object(
                 sleeve_spotify,
                 "_via_anon_token",
-                return_value=("Song", valid_tr["tracks"]),  # Wave 0 tuple bug!
+                return_value=("Song", valid_tr["tracks"]),  # a tuple where a dict is expected
             ),
         ):
             status, cls, _, detail = dry_run.check_spotify()

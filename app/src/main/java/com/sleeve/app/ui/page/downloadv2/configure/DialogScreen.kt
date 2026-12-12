@@ -8,10 +8,10 @@ import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Sheet
  * The one thing the configure flow puts on screen, derived from all three of
  * its flows at once.
  *
- * The sheet visibility and the selection page used to be decided separately in
- * both hosts, so a fetch that resolved and hid the sheet in one frame could
- * leave the sheet and its replacement on screen together. A selection wins
- * here: it is the result the sheet was waiting for. [SheetValue.Hidden] wins
+ * Deciding sheet visibility and the selection page separately in each host
+ * would let a fetch that resolves and hides the sheet in one frame leave the
+ * sheet and its replacement on screen together. A selection wins here: it is
+ * the result the sheet was waiting for. [SheetValue.Hidden] wins
  * over a stale [SheetState] for the same reason — a hidden sheet shows nothing.
  */
 sealed interface DialogScreen {

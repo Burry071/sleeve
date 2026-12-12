@@ -109,7 +109,7 @@ data class MatchResult(
     /**
      * Duration the downloaded file actually measured, in ms. `0` when the
      * post-download check never ran or could not measure the file. Defaulted
-     * so match JSON written before phase 1b still decodes.
+     * so match JSON saved without this field still decodes.
      */
     val actualDurationMs: Long = 0L,
     /**

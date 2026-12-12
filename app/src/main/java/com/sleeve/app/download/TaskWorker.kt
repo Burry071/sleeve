@@ -874,13 +874,14 @@ internal class TaskWorker(
     }
 
     /**
-     * Phase 1b safety net for an Audible book: measure the file that actually
-     * landed against the catalogue runtime. Returns null for every other task;
-     * there is nothing to prove.
+     * Safety net for an Audible book: measure the file that actually landed
+     * against the catalogue runtime. Returns null for every other task; there is
+     * nothing to prove.
      *
-     * A mismatch writes the measured duration, re-opens the review entry through
-     * the columns phase 1a already renders, and keeps the file: a short book the
-     * user can still play beats deleting a download they waited for.
+     * A mismatch writes the measured duration, re-opens the review entry (the
+     * review sheet shows expected and measured length), and keeps the file: a
+     * short book the user can still play beats deleting a download they waited
+     * for.
      *
      * [localDurationMs] is the measurement the finish line already took while
      * the file was local — the only one possible for an SD-card task, whose

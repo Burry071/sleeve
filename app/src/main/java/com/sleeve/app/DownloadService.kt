@@ -67,7 +67,7 @@ class DownloadService : Service() {
         Log.d(TAG, "onUnbind: ")
         if (!isStartedMode) {
             // Bind-only lifetime (no downloads were ever started through the
-            // scheduler): old behavior — drop foreground and die.
+            // scheduler): drop foreground and stop.
             exitForeground()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)

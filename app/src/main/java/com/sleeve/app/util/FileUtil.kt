@@ -642,7 +642,7 @@ private fun File.recursiveSize(): Long =
 
 /**
  * One-time move of the cookie file out of cacheDir. The target wins when both
- * copies exist: after this change only the filesDir copy receives writes.
+ * copies exist, and only the filesDir copy receives writes.
  * @return true when the legacy copy was moved.
  */
 internal fun migrateLegacyCookieFile(legacy: File, target: File): Boolean {

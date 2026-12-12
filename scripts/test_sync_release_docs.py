@@ -242,7 +242,7 @@ class WriteAndCheckTest(TempRepo):
 
     def test_unmanaged_prose_is_left_alone(self):
         readme = self.read("README.md")
-        marker = "Additional v2.2.0 captures"
+        marker = "The WebView stays isolated and releases its memory when closed."
         self.assertIn(marker, readme)
         self.release_next()
         run(self.root, "--write")

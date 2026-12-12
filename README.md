@@ -6,7 +6,7 @@
 
 **Paste a link. Pick a format. Get the file.**
 
-Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, it combines six engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and live DVR, yt-dlp, gallery-dl, a hardened Sniff & Grab browser, and Spotify/Audible `.m4b` matching.
+Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, it combines six engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and live DVR, yt-dlp, gallery-dl, a Sniff & Grab browser, and Spotify/Audible `.m4b` matching.
 
 [![Release v2.2.2](https://img.shields.io/badge/release-v2.2.2-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.2.2)
 [![License: GPL-3.0](https://img.shields.io/github/license/Burry071/sleeve)](LICENSE)
@@ -23,35 +23,32 @@ Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 2
 
 <div align="center">
 
-<img width="260" alt="Sleeve home screen" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png">&nbsp;
-<img width="260" alt="Sleeve download options sheet" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png">&nbsp;
-<img width="260" alt="Sleeve active downloads queue" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png">
+<img width="260" alt="Sleeve download queue with All, Downloading, Canceled, and Finished filters" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png">&nbsp;
+<img width="260" alt="Sleeve Settings screen with General, Download directory, and Format options" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png">&nbsp;
+<img width="260" alt="Sleeve Network settings screen" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png">
 
-*Home screen, format selector, and active downloads queue. Additional v2.2.0 captures (Sniff & Grab mini-browser, live 8-segment Ghost bar, and updated Active Downloads) can be dropped into `fastlane/metadata/android/en-US/images/phoneScreenshots/`.*
+*Download queue, Settings, and Network settings.*
 
 </div>
-
-<!-- Ready slots for fresh v2.2.0 captures:
-  4.png: Active Downloads (v2.2.0 Top App Bar globe entry + single FAB + live 8-segment Ghost bar)
-  5.png: Sniff & Grab Mini-Browser + Detected streams bottom sheet
--->
 
 ## What's New in v2.2.2 & Core Capabilities
 
 Sleeve v2.2.2 (`versionCode 202020400`) bundles `yt-dlp` 2026.12.06, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 924 JVM unit tests and 338 Python unit tests.
 
+v2.2.2 is a fix release. The private-network (SSRF) guard now fails closed: yt-dlp downloads, playlists, cookie runs, custom commands, and gallery-dl all go through the local `GuardProxy`, which checks the resolved addresses and stops the download if the check cannot run. Proxy credentials are masked in logs and error messages, and a link opened from another app starts a download only when it is a single-line `http` or `https` address. The Sniff & Grab address bar and in-page links accept normal `https` addresses again (a DNS lookup on the UI thread was rejecting every hostname, and a pasted trailing newline is now trimmed). Music matching searches the YouTube Music search page, which `yt-dlp` supports, instead of an unsupported `ytmsearch` key.
+
 v2.2.1 refreshes the built-in `yt-dlp` baseline (SHA-256 pinned, so a fresh install works before any update runs) and moves to FFmpeg 7.1. The `yt-dlp` update check now waits for the first frame and can never swap the engine under a running download. The About page shows the installed `yt-dlp` version, and automatic GitHub update checks are on by default (never in F-Droid builds).
 
-v2.2.0 added a hardened in-app stream sniffer, a pre-flight stream classifier with timed live DVR recording, atomic checkpoint resume with adaptive throttling recovery in Ghost, and an M3 Expressive UI polish pass.
+v2.2.0 added an in-app stream sniffer, a pre-flight stream classifier with timed live DVR recording, atomic checkpoint resume with adaptive throttling recovery in Ghost, and an M3 Expressive UI polish pass.
 
 ### Ghost Segmented HTTP Engine & Checkpoint Resume
 
 Ghost splits direct file downloads into up to 8 parallel HTTP range connections and displays each segment live on the download card. When a connection drops or a host rate-limits requests, Ghost preserves progress safely on disk and steps concurrency down automatically before failing over to `yt-dlp`.
 
 - **Live 8-segment visualizer:** Shows per-segment byte progress directly inside Active Downloads.
-- **Atomic checkpoint journal (`.sleeve.meta.json`):** Writes segment offsets via temp-file replace without saving `Cookie`, `Authorization`, `Proxy-Authorization`, or query tokens to disk.
+- **Atomic checkpoint journal (`.sleeve.meta.json`):** Writes segment offsets via temp-file replace. The file holds a hash of the URL, the `ETag` or `Last-Modified` validator, the length, and the segment offsets, and no headers, cookies, or URL query strings.
 - **Strict resume validation:** Resumes partial files only when `Content-Length` and a strong `ETag` (weak `W/` tags rejected) or `Last-Modified` header match the current probe, preventing corrupted merges.
-- **Monotonic worker step-down:** Steps concurrency down (`8 -> 4 -> 2 -> 1`) on HTTP 429, HTTP 503, or throttling, then hands off cleanly to `yt-dlp` if 1 worker still fails.
+- **Connection step-down:** After HTTP 429, HTTP 503, or throttling, Ghost drops from 8 to 4, 2, then 1 connection, and hands the download to `yt-dlp` if a single connection still fails.
 - **7-day startup orphan sweeper:** Cleans stale `.parts-*` and `.sleeve.meta.json` files older than 7 days on startup with canonical-path symlink checks.
 
 ### Pre-Flight Stream Classifier, Multi-Track Audio & Timed Live DVR
@@ -63,25 +60,25 @@ Before starting an unknown link, `StreamClassifier` runs a bounded 1 KB HTTP ran
 - **Timed live DVR:** Record live HLS/DASH broadcasts with `--live-record-limit` presets (`30m`, `1h`, or `2h`).
 - **Free-space safety guard:** Blocks or pauses downloads when free storage drops below `500 MB`.
 
-### Hardened In-App "Sniff & Grab" Mini-Browser
+### In-App "Sniff & Grab" Mini-Browser
 
 Open public pages directly inside Sleeve from the Top App Bar globe icon or Navigation Drawer to capture public, unencrypted video and audio streams (HLS, DASH, MP4, audio) on sites without a dedicated extractor. The WebView stays isolated and releases its memory when closed.
 
 - **Strict navigation & SSRF guard:** Allows `http` and `https` schemes only and blocks private-network subresources.
 - **Built-in Shield ad-blocker:** Filters ad and tracker requests during browsing.
 - **Ranked `Detected streams` sheet:** Surfaces the primary media stream at the top and collapses small clips or pre-rolls under `Other detected files`, with one-tap handoff to Ghost or `N_m3u8DL-RE`.
-- **In-memory-only `SessionHeaderVault`:** Keeps captured session cookies and auth headers in a bounded per-task memory vault that evicts on task exit and never writes secrets to MMKV or logs.
+- **In-memory-only `SessionHeaderVault`:** Keeps the `Cookie`, `Authorization`, and `Proxy-Authorization` headers captured while sniffing in a bounded per-task memory vault, sends them only to the same origin, and evicts them when the task ends. They are never written to disk, the saved task list, or logs.
 - **Explicit WebView teardown:** Clears history, pauses timers, and destroys the WebView on screen exit.
 
 ### Material 3 Expressive UI, Playlists & Galleries
 
-Sleeve organizes active, queued, completed, playlist, and canceled items in a single queue with urgency-first sorting and direct recovery controls. Alongside 1,800+ `yt-dlp` sites, embedded `gallery-dl` and Spotify/Audible matchers cover image hosts, playlists, and audiobooks.
+Sleeve organizes active, queued, completed, playlist, and canceled items in a single queue with urgency-first sorting and direct recovery controls. Alongside the 1,380+ sites (1,750+ extractors) that `yt-dlp` covers, embedded `gallery-dl` and Spotify/Audible matchers cover image hosts, playlists, and audiobooks.
 
 - **Queue ergonomics:** Top App Bar Mini-Browser button leaves one floating Download FAB; filter chips run `All | Downloading | Finished | Playlist | Canceled` with live counts and auto-scroll.
 - **Urgency sorting & bulk actions:** `All` sorts `Active -> Needs Action -> Finished -> Canceled`; `Canceled` adds `Clear canceled` and `Retry all`; `Playlist` adds `Clear inactive` with cleaner `Unmatched`, `Review`, and `Retry` controls.
 - **Readable fallbacks & errors:** Unfetched or failed URLs show clean host/path titles and 1-line error summaries with tap-to-inspect details.
 - **Spotify & Audible matching:** Reads public metadata, ranks YouTube matches by title, artist, duration, and remix/live penalties, and muxes matched Audible chapters into one `.m4b` file with chapter markers.
-- **Image galleries:** Embedded `gallery-dl` covers Instagram, Reddit, Pixiv, Imgur, and 500+ image hosts, including anonymous resolution for most public Reddit and Instagram posts.
+- **Image galleries:** Embedded `gallery-dl` covers Instagram, Reddit, Pixiv, Imgur, and 270+ image hosts, including anonymous resolution for most public Reddit and Instagram posts.
 
 ## Sleeve vs. Seal vs. YTDLnis
 
@@ -91,8 +88,8 @@ All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with 
 | --- | --- | --- | --- |
 | Segmented HTTP & Live Chunk Bar | Yes (Ghost 8-connection engine, live 8-segment bar, `8 -> 4 -> 2 -> 1` step-down) | Optional `aria2c` (no live segment bar) | Optional `aria2c` (no live segment bar) |
 | HLS/DASH Multi-Track & Live DVR | Yes (bundled `N_m3u8DL-RE`: `-sv best -sa all`, `.mp4`/`.mkv`, timed live DVR) | Via `yt-dlp` / FFmpeg | Via `yt-dlp` / FFmpeg |
-| Built-in Stream Sniffer | Yes (hardened Sniff & Grab WebView, Shield ad-blocker, ranked stream sheet) | No | No (in-app browser is for login/cookies) |
-| Image Galleries | Yes (embedded `gallery-dl`, 500+ hosts, anonymous Reddit/Instagram) | No (`yt-dlp` only) | No (`yt-dlp` only) |
+| Built-in Stream Sniffer | Yes (Sniff & Grab WebView, Shield ad-blocker, ranked stream sheet) | No | No (in-app browser is for login/cookies) |
+| Image Galleries | Yes (embedded `gallery-dl`, 270+ hosts, anonymous Reddit/Instagram) | No (`yt-dlp` only) | No (`yt-dlp` only) |
 | Spotify & Audible Matching | Yes (public metadata, ranked YouTube match, single `.m4b` chapter mux) | No | No |
 | Atomic Checkpoint Resume | Yes (`.sleeve.meta.json` with strong `ETag`/`Last-Modified` + `Content-Length` check) | `yt-dlp` `.part` resume | `yt-dlp` / `aria2c` `.part` resume |
 | DRM Policy | Strictly non-DRM (fails fast on DRM) | Strictly non-DRM | Strictly non-DRM |
@@ -143,13 +140,13 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.2.2
 ## FAQ
 
 **1. What is Sleeve and how is it different from Seal and YTDLnis?**
-Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's `yt-dlp` workflow and adds five engines: Ghost 8-connection segmented HTTP with live segment progress and checkpoint resume, `N_m3u8DL-RE` for multi-track HLS/DASH and timed live DVR, a hardened Sniff & Grab mini-browser, embedded `gallery-dl` for 500+ image hosts, and Spotify/Audible `.m4b` matching.
+Sleeve is a GPL-3.0 Android 7.0+ fork of Seal that keeps Seal's `yt-dlp` workflow and adds five engines: Ghost 8-connection segmented HTTP with live segment progress and checkpoint resume, `N_m3u8DL-RE` for multi-track HLS/DASH and timed live DVR, a Sniff & Grab mini-browser, embedded `gallery-dl` for 270+ image hosts, and Spotify/Audible `.m4b` matching.
 
 **2. How do I verify that a Sleeve APK is authentic?**
 Download from GitHub Releases, Obtainium, or Orion Store, check the file hash against the release's `SHA256SUMS` asset, and run `apksigner verify --print-certs`. Every official Sleeve release is signed with `CN=Sleeve, O=Burry071` and certificate SHA-256 `2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3`.
 
 **3. How does Ghost resume interrupted downloads without corrupting files?**
-Ghost writes segment offsets atomically to `.sleeve.meta.json` (storing zero headers, cookies, or query tokens). On resume, it verifies that `Content-Length` and a strong `ETag` or `Last-Modified` value match the server response; if they differ, Ghost restarts cleanly instead of stitching mismatched bytes.
+Ghost writes segment offsets atomically to `.sleeve.meta.json` (storing no headers, cookies, or URL query strings). On resume, it verifies that `Content-Length` and a strong `ETag` or `Last-Modified` value match the server response; if they differ, Ghost restarts cleanly instead of stitching mismatched bytes.
 
 **4. Can Sleeve grab streams from websites that yt-dlp does not support?**
 Yes, for public, unencrypted streams. Open the page in Sleeve's Sniff & Grab mini-browser (Top App Bar globe icon) and start playback. Sleeve filters ads with Shield, ranks detected HLS, DASH, MP4, and audio streams in the `Detected streams` sheet, and hands the selected URL to Ghost or `N_m3u8DL-RE` while keeping any session headers strictly in memory.
