@@ -27,6 +27,11 @@ dry_run = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(dry_run)
 
 
+# The pre-music-URL probes. The fake yt-dlp runners below still exercise the generic probe
+# handling (OK, bot check, unsupported key, schema break) with them, so those cases stay covered.
+LEGACY_SEARCH_PROBES = ("ytsearch3:test", "ytmsearch3:Daft Punk")
+
+
 class ClassificationTest(unittest.TestCase):
     def test_429_and_bot_check_classify_as_bot_check_or_429(self):
         err_429 = urllib.error.HTTPError(
@@ -353,7 +358,10 @@ class MockedOnlineLaneContractTest(unittest.TestCase):
             }
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
 
-        with mock.patch("subprocess.run", side_effect=_fake_run):
+        with (
+            mock.patch("subprocess.run", side_effect=_fake_run),
+            mock.patch.object(dry_run, "SEARCH_PROBES", LEGACY_SEARCH_PROBES),
+        ):
             status, cls, version, detail = dry_run.check_yt_dlp_ladder()
 
         self.assertEqual(dry_run.STATUS_PASS, status, detail)
@@ -449,7 +457,10 @@ class YtDlpLadderDatacenterTest(unittest.TestCase):
             payload = {"entries": [{"id": "abc", "title": "Track"}]}
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
 
-        with mock.patch("subprocess.run", side_effect=fake_run):
+        with (
+            mock.patch("subprocess.run", side_effect=fake_run),
+            mock.patch.object(dry_run, "SEARCH_PROBES", LEGACY_SEARCH_PROBES),
+        ):
             return dry_run.check_yt_dlp_ladder()
 
     ALL_BOT = {"default": "bot", "tv,web_embedded": "bot", "visionos": "bot"}
@@ -647,6 +658,87 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
                     proc.returncode,
                     f"bash -n failed for run block #{idx}:\n{proc.stderr}\nSCRIPT:\n{script}",
                 )
+
+class YtDlpMusicSearchProbeTest(unittest.TestCase):
+    """The production music probe is the music.youtube.com search page the app fetches."""
+
+    MUSIC_URL = "https://music.youtube.com/search?q=Daft%20Punk"
+    BOT = "ERROR: [youtube] x: Sign in to confirm you're not a bot"
+
+    def _run(self, music="ok", calls=None):
+        def fake_run(args, **kwargs):
+            if calls is not None:
+                calls.append(list(args))
+            if "--version" in args:
+                return subprocess.CompletedProcess(args, 0, stdout="2026.12.06\n", stderr="")
+            target = args[-1]
+            if target == dry_run.YOUTUBE_URL:
+                payload = {
+                    "id": dry_run.YOUTUBE_VIDEO_ID,
+                    "formats": [
+                        {"format_id": "18", "url": "https://cdn.example/v.mp4", "vcodec": "avc1", "acodec": "mp4a"}
+                    ],
+                }
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
+            if target == self.MUSIC_URL:
+                if music == "bot":
+                    return subprocess.CompletedProcess(args, 1, stdout="", stderr=self.BOT)
+                if music == "schema":
+                    return subprocess.CompletedProcess(args, 0, stdout="not json", stderr="")
+                if music == "empty":
+                    return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"entries": []}), stderr="")
+                if music == "timeout":
+                    raise subprocess.TimeoutExpired(args, 60)
+            payload = {"entries": [{"id": "abc", "title": "Track"}]}
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(payload), stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            return dry_run.check_yt_dlp_ladder()
+
+    def test_the_default_probes_are_ytsearch_and_the_music_search_page(self):
+        self.assertEqual(("ytsearch3:test", self.MUSIC_URL), dry_run.SEARCH_PROBES)
+        self.assertEqual(self.MUSIC_URL, dry_run.MUSIC_SEARCH_PROBE)
+        self.assertFalse(any(probe.startswith("ytm") for probe in dry_run.SEARCH_PROBES))
+
+    def test_the_music_probe_passes_and_is_capped_like_the_apps_pool(self):
+        calls: list[list[str]] = []
+        status, cls, _, detail = self._run("ok", calls)
+        self.assertEqual(dry_run.STATUS_PASS, status, detail)
+        self.assertEqual(dry_run.CLASS_OK, cls)
+        self.assertIn(f"{self.MUSIC_URL}=OK(1)", detail)
+        self.assertIn("ytsearch3:test=OK(1)", detail)
+        self.assertNotIn("ytmsearch", detail)
+        music = [c for c in calls if c[-1] == self.MUSIC_URL]
+        self.assertEqual(1, len(music))
+        args = music[0]
+        self.assertEqual("5", args[args.index("--playlist-end") + 1])
+        self.assertIn("--flat-playlist", args)
+        self.assertLess(args.index("--playlist-end"), args.index("--dump-single-json"))
+        self.assertEqual("--", args[-2])
+        plain = [c for c in calls if c[-1] == "ytsearch3:test"]
+        self.assertEqual(1, len(plain))
+        self.assertNotIn("--playlist-end", plain[0])
+
+    def test_a_music_page_without_entries_is_a_failure(self):
+        status, cls, _, detail = self._run("empty")
+        self.assertEqual(dry_run.STATUS_FAIL, status, detail)
+        self.assertIn(f"{self.MUSIC_URL}=0_entries", detail)
+
+    def test_a_music_page_that_is_not_json_is_a_schema_break(self):
+        status, cls, _, detail = self._run("schema")
+        self.assertEqual(dry_run.STATUS_FAIL, status, detail)
+        self.assertEqual(dry_run.CLASS_SCHEMA, cls)
+        self.assertIn(f"{self.MUSIC_URL}=SCHEMA_BREAK", detail)
+
+    def test_a_music_search_timeout_is_a_failure(self):
+        status, _, _, detail = self._run("timeout")
+        self.assertEqual(dry_run.STATUS_FAIL, status, detail)
+        self.assertIn(f"{self.MUSIC_URL}=TIMEOUT", detail)
+
+    def test_a_bot_checked_music_page_is_a_warn_not_a_failure(self):
+        status, cls, _, detail = self._run("bot")
+        self.assertEqual(dry_run.STATUS_WARN, status, detail)
+        self.assertEqual(dry_run.CLASS_BOT_429, cls)
 
 
 if __name__ == "__main__":

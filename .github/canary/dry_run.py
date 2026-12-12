@@ -50,6 +50,11 @@ GALLERY_URL = (
 WIKIMEDIA_URL = "https://commons.wikimedia.org/wiki/File:Example.jpg"
 YOUTUBE_VIDEO_ID = "jNQXAC9IVRw"
 YOUTUBE_URL = f"https://www.youtube.com/watch?v={YOUTUBE_VIDEO_ID}"
+# Search probes of the yt-dlp ladder. The second is the YouTube Music search page the app's
+# music pool fetches (yt-dlp has no ytmsearch key); it is capped like the app's pool.
+MUSIC_SEARCH_PROBE = "https://music.youtube.com/search?q=Daft%20Punk"
+MUSIC_PLAYLIST_END = ("--playlist-end", "5")
+SEARCH_PROBES = ("ytsearch3:test", MUSIC_SEARCH_PROBE)
 SPOTIFY_PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
 SPOTIFY_PLAYLIST_URL = f"https://open.spotify.com/playlist/{SPOTIFY_PLAYLIST_ID}"
 SPOTIFY_TRACK_ID = "4cOdK2wGLETKBW3PvgPWqT"
@@ -802,11 +807,13 @@ def check_yt_dlp_ladder() -> tuple[str, str, str, str]:
     # rate-limited it; and pseudo-URL keys this yt-dlp does not implement.
     search_blocked: list[str] = []
     search_unsupported: list[str] = []
-    # ytmsearch3 mirrors what the app sends for its music pool (MetadataMatch).
-    for query in ("ytsearch3:test", "ytmsearch3:Daft Punk"):
+    # The music probe mirrors what the app sends for its music pool (MetadataMatch):
+    # the music.youtube.com search page, capped at 5 entries.
+    for query in SEARCH_PROBES:
         args = [
             *cmd_base,
             "--flat-playlist",
+            *(MUSIC_PLAYLIST_END if query.startswith("https://") else ()),
             "--dump-single-json",
             "--no-warnings",
             "--",

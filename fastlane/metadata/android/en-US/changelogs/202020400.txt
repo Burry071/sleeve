@@ -1,0 +1,7 @@
+2.2.2
+Browser and search fixes
+• Sniff & Grab: typing or pasting a normal https address, and tapping links on a page, no longer fails with "Only http and https links are allowed". Addresses with a trailing newline or space are accepted.
+• Music matching now searches YouTube Music through its search page, which yt-dlp supports, instead of a search key it does not have, so music results join the candidate list.
+• Gallery downloads (gallery-dl) now go through the same private-network guard as video downloads.
+• Links opened from other apps must be single-line http or https addresses; anything else is ignored.
+• Proxy credentials are masked in error messages and logs.
