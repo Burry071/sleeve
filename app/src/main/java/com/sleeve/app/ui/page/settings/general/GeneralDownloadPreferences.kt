@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.ContentPasteOff
-import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HistoryToggleOff
@@ -31,11 +30,8 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.PrintDisabled
-import androidx.compose.material.icons.outlined.RemoveDone
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Update
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,10 +86,8 @@ import com.sleeve.app.ui.component.SealDialog
 import com.sleeve.app.ui.page.download.NotificationPermissionDialog
 import com.sleeve.app.ui.page.settings.interaction.DownloadTypePreference
 import com.sleeve.app.util.CLIPBOARD_QUICK_DOWNLOAD
-import com.sleeve.app.util.CONFIGURE
 import com.sleeve.app.util.CUSTOM_COMMAND
 import com.sleeve.app.util.DEBUG
-import com.sleeve.app.util.DISABLE_PREVIEW
 import com.sleeve.app.util.DOWNLOAD_ARCHIVE
 import com.sleeve.app.util.FileUtil.getArchiveFile
 import com.sleeve.app.util.NOTIFICATION
@@ -144,7 +138,6 @@ fun GeneralDownloadPreferences(
 
     var isPrivateModeEnabled by remember { mutableStateOf(PRIVATE_MODE.getBoolean()) }
 
-    var isPreviewDisabled by remember { mutableStateOf(DISABLE_PREVIEW.getBoolean()) }
     var isNotificationPermissionGranted by remember {
         mutableStateOf(NotificationUtil.areNotificationsEnabled())
     }
@@ -293,20 +286,6 @@ fun GeneralDownloadPreferences(
                         },
                     )
 
-                    var configureBeforeDownload by CONFIGURE.booleanState
-                    PreferenceSwitch(
-                        title = stringResource(id = R.string.settings_before_download),
-                        description = stringResource(id = R.string.settings_before_download_desc),
-                        icon =
-                            if (configureBeforeDownload) Icons.Outlined.DoneAll
-                            else Icons.Outlined.RemoveDone,
-                        isChecked = configureBeforeDownload,
-                        onClick = {
-                            configureBeforeDownload = !configureBeforeDownload
-                            PreferenceUtil.updateValue(CONFIGURE, configureBeforeDownload)
-                        },
-                    )
-
                     var thumbnailSwitch by remember { mutableStateOf(THUMBNAIL.getBoolean()) }
                     PreferenceSwitch(
                         title = stringResource(id = R.string.create_thumbnail),
@@ -352,19 +331,6 @@ fun GeneralDownloadPreferences(
                         onClick = {
                             isPrivateModeEnabled = !isPrivateModeEnabled
                             PreferenceUtil.updateValue(PRIVATE_MODE, isPrivateModeEnabled)
-                        },
-                    )
-                    PreferenceSwitch(
-                        title = stringResource(R.string.disable_preview),
-                        description = stringResource(R.string.disable_preview_desc),
-                        icon =
-                            if (isPreviewDisabled) Icons.Outlined.VisibilityOff
-                            else Icons.Outlined.Visibility,
-                        isChecked = isPreviewDisabled,
-                        enabled = !isCustomCommandEnabled,
-                        onClick = {
-                            isPreviewDisabled = !isPreviewDisabled
-                            PreferenceUtil.updateValue(DISABLE_PREVIEW, isPreviewDisabled)
                         },
                     )
                     }

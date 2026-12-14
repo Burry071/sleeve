@@ -42,7 +42,6 @@ const val THUMBNAIL = "create_thumbnail"
 const val YT_DLP_VERSION = "yt-dlp_init"
 const val YT_DLP_AUTO_UPDATE = "yt-dlp_update"
 const val DEBUG = "debug"
-const val CONFIGURE = "configure"
 const val DARK_THEME_VALUE = "dark_theme_value"
 const val AUDIO_CONVERT = "audio_convert"
 const val AUDIO_CONVERSION_FORMAT = "audio_convert_format"
@@ -101,7 +100,6 @@ const val CELLULAR_DOWNLOAD = "cellular_download"
 const val RATE_LIMIT = "rate_limit"
 const val MAX_RATE = "max_rate"
 private const val HIGH_CONTRAST = "high_contrast"
-const val DISABLE_PREVIEW = "disable_preview"
 const val PRIVATE_DIRECTORY = "private_directory"
 const val CROP_ARTWORK = "crop_artwork"
 const val EMBED_THUMBNAIL = "embed_thumbnail"
@@ -234,7 +232,6 @@ private val StringPreferenceDefaults =
 internal val BooleanPreferenceDefaults =
     mapOf(
         FORMAT_SELECTION to false,
-        CONFIGURE to true,
         CELLULAR_DOWNLOAD to false,
         GUARD_KNOWN_EXTRACTOR_HOSTS to true,
         // Without an entry here the in-app updater's switch reads false, so a
