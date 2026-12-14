@@ -1043,7 +1043,7 @@ class StreamClassifierTest {
     }
 
     @Test
-    fun `probe sends the page Referer and UA but never session headers or injected lines`() {
+    fun `probe sends the UA but never session headers, injected lines, or an https Referer to http`() {
         val seen = java.util.concurrent.atomic.AtomicReference<Map<String, String>>()
         MiniHttpServer { req, out ->
             seen.set(req.headers)
@@ -1068,7 +1068,9 @@ class StreamClassifierTest {
             assertEquals(StreamKind.HLS_MANIFEST, result.kind)
             assertTrue(result.manifestText.contains("RESOLUTION=1280x720"))
             val headers = seen.get()
-            assertEquals("https://movies.example/watch/9X-Evil: 1", headers["referer"])
+            // https page to an http target: strict-origin sends no Referer,
+            // and the injected line never becomes a header of its own.
+            assertEquals(null, headers["referer"])
             assertEquals("PageUA/1", headers["user-agent"])
             assertEquals(null, headers["cookie"])
             assertEquals(null, headers["authorization"])
