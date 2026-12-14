@@ -64,6 +64,9 @@ class SpotifyResolveTest(unittest.TestCase):
                 "album": "",
                 "durationMs": 307151,
                 "isrc": "",
+                "cover": "",
+                "trackNumber": 0,
+                "trackId": "7eqoqGkKwgOaWNNHx90uEZ",
             },
             parsed["tracks"][0],
         )
@@ -439,6 +442,117 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertEqual(250, cc_big["totalTracks"])
         self.assertTrue(cc_big["truncated"])
 
+
+class SpotifyCoverTest(unittest.TestCase):
+    def _resolve_embed(self, entity, url):
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=_embed_html(entity)):
+            return json.loads(sleeve_spotify.resolve(url))
+
+    def test_best_image_picks_the_largest_in_either_shape(self):
+        v1 = [
+            {"url": "small", "width": 64, "height": 64},
+            {"url": "big", "width": 640, "height": 640},
+            {"url": "mid", "width": 300, "height": 300},
+        ]
+        embed = [{"url": "a", "maxWidth": 300}, {"url": "b", "maxWidth": 640}]
+        self.assertEqual("big", sleeve_spotify._best_image(v1))
+        self.assertEqual("b", sleeve_spotify._best_image(None, embed))
+        self.assertEqual("", sleeve_spotify._best_image(None, []))
+
+    def test_embed_track_carries_cover_and_id(self):
+        parsed = self._resolve_embed(
+            {
+                "type": "track",
+                "title": "Nights",
+                "artists": [{"name": "Frank Ocean"}],
+                "duration": 1,
+                "coverArt": {"sources": [{"url": "c64", "width": 64}, {"url": "c640", "width": 640}]},
+            },
+            "https://open.spotify.com/track/7eqoqGkKwgOaWNNHx90uEZ",
+        )
+        track = parsed["tracks"][0]
+        self.assertEqual("c640", track["cover"])
+        self.assertEqual("7eqoqGkKwgOaWNNHx90uEZ", track["trackId"])
+
+    def test_embed_album_gives_every_song_the_album_art_and_its_number(self):
+        parsed = self._resolve_embed(
+            {
+                "name": "Blonde",
+                "coverArt": {"sources": [{"url": "art", "width": 640}]},
+                "trackList": [
+                    {"title": "Nikes", "subtitle": "Frank Ocean", "uri": "spotify:track:aaa"},
+                    {"title": "Ivy", "subtitle": "Frank Ocean", "uri": "spotify:track:bbb"},
+                ],
+            },
+            "https://open.spotify.com/album/3mH6qwIy9crq0I9YQbOuDf",
+        )
+        self.assertEqual(["art", "art"], [t["cover"] for t in parsed["tracks"]])
+        self.assertEqual([1, 2], [t["trackNumber"] for t in parsed["tracks"]])
+        self.assertEqual(["aaa", "bbb"], [t["trackId"] for t in parsed["tracks"]])
+
+    def test_embed_playlist_never_lends_its_own_cover_to_songs(self):
+        parsed = self._resolve_embed(
+            {
+                "name": "Mix",
+                "coverArt": {"sources": [{"url": "playlist-art", "width": 640}]},
+                "trackList": [{"title": "Song", "subtitle": "A", "uri": "spotify:track:ccc"}],
+            },
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+        )
+        self.assertEqual("", parsed["tracks"][0]["cover"])
+        self.assertEqual("ccc", parsed["tracks"][0]["trackId"])
+
+    def test_cover_for_track_reads_the_track_embed_and_fails_quietly(self):
+        html = _embed_html({"type": "track", "coverArt": {"sources": [{"url": "u", "width": 640}]}})
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html):
+            self.assertEqual("u", sleeve_spotify.cover_for_track("abc123"))
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=OSError("down")):
+            self.assertEqual("", sleeve_spotify.cover_for_track("abc123"))
+        self.assertEqual("", sleeve_spotify.cover_for_track("../x"))
+
+
+
+class MusicSongsParseTest(unittest.TestCase):
+    def row(self, video_id, title, details):
+        return {
+            "musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": video_id},
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": title}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": t} for t in details]}}},
+                ],
+            }
+        }
+
+    def test_rows_become_candidates_with_artist_album_and_length(self):
+        payload = {"contents": {"x": [
+            self.row("IN72OkyDohY", "Mera Bichraa Yaar", ["Strings", " \u2022 ", "Dhaani", " \u2022 ", "4:52"]),
+            self.row("bad", "No id", ["A", " \u2022 ", "1:00"]),
+            self.row("6SdBZ4-kQfc", "Long one", ["Strings", " \u2022 ", "1:02:03"]),
+        ]}}
+        rows = sleeve_spotify.parse_music_songs(payload, 5)
+        self.assertEqual([r["id"] for r in rows], ["IN72OkyDohY", "6SdBZ4-kQfc"])
+        self.assertEqual(rows[0]["uploader"], "Strings")
+        self.assertEqual(rows[0]["album"], "Dhaani")
+        self.assertEqual(rows[0]["duration"], 292)
+        self.assertEqual(rows[0]["url"], "https://www.youtube.com/watch?v=IN72OkyDohY")
+        self.assertEqual(rows[1]["duration"], 3723)
+
+    def test_a_view_count_is_not_an_album_and_the_limit_holds(self):
+        payload = [self.row("WxnxkVu_OKs", "Clip", ["Uploader", " \u2022 ", "8.8M views", " \u2022 ", "1:27"])] * 3
+        rows = sleeve_spotify.parse_music_songs(payload, 2)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["album"], "")
+
+    def test_a_failed_search_is_an_empty_list(self):
+        original = sleeve_spotify.urllib.request.urlopen
+        def boom(*args, **kwargs):
+            raise OSError("offline")
+        sleeve_spotify.urllib.request.urlopen = boom
+        try:
+            self.assertEqual(sleeve_spotify.music_songs("anything"), "[]")
+        finally:
+            sleeve_spotify.urllib.request.urlopen = original
 
 if __name__ == "__main__":
     unittest.main()
