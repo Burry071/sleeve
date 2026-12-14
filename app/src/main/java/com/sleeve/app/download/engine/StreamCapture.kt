@@ -34,6 +34,13 @@ data class StreamCapture(
     val drm: Boolean = false,
     /** Normalized keys of the variant playlists this master lists; those rows fold into it. */
     val variantKeys: Set<String> = emptySet(),
+    /**
+     * True only when the WebView request itself carried a Referer header. When
+     * it did not, [referer] holds the page address as a fallback for a download
+     * the user starts, and an automatic probe must not send it: the page may
+     * have asked for no Referer at all.
+     */
+    val refererFromWebView: Boolean = false,
 ) {
     /** Clean lowercase host stripped of `www.`, using `java.net.URI`, never throwing. */
     fun hostDisplay(): String =

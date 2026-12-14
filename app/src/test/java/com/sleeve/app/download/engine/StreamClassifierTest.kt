@@ -1129,6 +1129,66 @@ class StreamClassifierTest {
     }
 
     @Test
+    fun `probe referer is stripped of query and dropped on a cross origin redirect`() {
+        val seenReferers = mutableListOf<String?>()
+        MiniHttpServer { req, out ->
+            seenReferers += req.headers["referer"]
+            writeResponse(
+                out,
+                "200 OK",
+                listOf("Content-Type" to "application/vnd.apple.mpegurl"),
+                "#EXTM3U\n".toByteArray(),
+            )
+        }.use { target ->
+            MiniHttpServer { req, out ->
+                seenReferers += req.headers["referer"]
+                when (req.path) {
+                    "/same" -> writeResponse(out, "302 Found", listOf("Location" to "/final"))
+                    "/final" ->
+                        writeResponse(
+                            out,
+                            "200 OK",
+                            listOf("Content-Type" to "application/vnd.apple.mpegurl"),
+                            "#EXTM3U\n".toByteArray(),
+                        )
+                    else ->
+                        writeResponse(
+                            out,
+                            "302 Found",
+                            listOf("Location" to "http://127.0.0.1:${target.port}/m.m3u8"),
+                        )
+                }
+            }.use { origin ->
+                val page = "http://127.0.0.1:${origin.port}/watch/9?token=secret#t=3"
+                val sameOrigin =
+                    StreamClassifier.classify(
+                        url = "http://127.0.0.1:${origin.port}/same",
+                        isAllowedInitialUrl = { true },
+                        isAllowedRedirectUrl = { true },
+                        enforceSsrfDnsOnConnect = false,
+                        requestHeaders = mapOf("Referer" to page),
+                        maxBodyBytes = MAX_MANIFEST_PROBE_BYTES,
+                    )
+                assertEquals(StreamKind.HLS_MANIFEST, sameOrigin.kind)
+
+                val crossOrigin =
+                    StreamClassifier.classify(
+                        url = "http://127.0.0.1:${origin.port}/away",
+                        isAllowedInitialUrl = { true },
+                        isAllowedRedirectUrl = { true },
+                        enforceSsrfDnsOnConnect = false,
+                        requestHeaders = mapOf("Referer" to page),
+                        maxBodyBytes = MAX_MANIFEST_PROBE_BYTES,
+                    )
+                assertEquals(StreamKind.HLS_MANIFEST, crossOrigin.kind)
+            }
+        }
+        val stripped = seenReferers.first()
+        assertTrue(stripped != null && stripped.endsWith("/watch/9"))
+        assertEquals(listOf(stripped, stripped, stripped, null), seenReferers)
+    }
+
+    @Test
     fun `probe headers do not let a redirect reach a private address`() {
         val targetHits = AtomicInteger(0)
         MiniHttpServer { _, out ->

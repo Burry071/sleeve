@@ -64,7 +64,10 @@ class MovieSiteDetectionTest {
                 )
             assertNotNull("Expected a candidate for $url", capture)
             assertEquals(StreamMediaKind.OTHER, capture!!.mediaKind)
+            // No Referer header came with the request, so the page address is
+            // only the download fallback and a probe must not send it.
             assertEquals("https://movies.example/watch/9", capture.referer)
+            assertFalse(capture.refererFromWebView)
             assertEquals("UA/1", capture.userAgent)
             assertTrue(needsManifestProbe(capture))
         }
@@ -114,14 +117,15 @@ class MovieSiteDetectionTest {
     }
 
     @Test
-    fun `probe sends only Referer and User-Agent and skips unsafe urls`() {
+    fun `probe sends only a cut-down Referer and User-Agent and skips unsafe urls`() {
         val calls = mutableListOf<Pair<String, Map<String, String>>>()
         val capture =
             StreamCapture(
                 url = "https://cdn.example.com/hls/stream",
                 mediaKind = StreamMediaKind.OTHER,
-                referer = "https://movies.example/watch/9",
+                referer = "https://movies.example/watch/9?token=secret#t=3",
                 userAgent = "UA/1",
+                refererFromWebView = true,
             )
         val facts =
             probeManifest(capture) { url, headers ->
@@ -135,7 +139,7 @@ class MovieSiteDetectionTest {
         assertEquals(
             listOf(
                 "https://cdn.example.com/hls/stream" to
-                    mapOf("Referer" to "https://movies.example/watch/9", "User-Agent" to "UA/1"),
+                    mapOf("Referer" to "https://movies.example/", "User-Agent" to "UA/1"),
             ),
             calls,
         )

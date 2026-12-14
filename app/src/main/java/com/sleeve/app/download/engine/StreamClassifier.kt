@@ -305,12 +305,15 @@ internal object StreamClassifier {
                 .build()
         // Referer and User-Agent only, never session headers. A value OkHttp
         // would refuse is dropped so it cannot turn the probe into a fallback.
+        // The Referer is cut down by refererForRequest before the first hop
+        // and dropped on a cross-origin redirect, so a page address with a
+        // query token never reaches a third party.
         fun probeHeader(name: String): String? =
             requestHeaders.entries
                 .firstOrNull { it.key.trim().equals(name, ignoreCase = true) }
                 ?.value
                 .let(::headerValueOrNull)
-        val referer = probeHeader("Referer")
+        var referer = probeHeader("Referer")?.let { refererForRequest(it, url) }
         val userAgent = probeHeader("User-Agent") ?: PROBE_USER_AGENT
         var currentUrl = url
         var hops = 0
@@ -342,6 +345,7 @@ internal object StreamClassifier {
                             RemoteUrlVerdict.UNRESOLVED -> return unresolved(resolved)
                             RemoteUrlVerdict.SAFE -> Unit
                         }
+                        referer = refererAfterRedirect(referer, currentUrl, resolved)
                         currentUrl = resolved
                         hops++
                         return@use

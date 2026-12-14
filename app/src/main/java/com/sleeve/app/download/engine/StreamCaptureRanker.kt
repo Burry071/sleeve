@@ -162,6 +162,7 @@ object StreamCaptureRanker {
             estimatedSizeBytes = estimatedSize,
             label = label,
             detectedAtMs = detectedAtMs,
+            refererFromWebView = sanitizeLine(headerReferer).isNotEmpty(),
         )
     }
 
@@ -188,16 +189,15 @@ object StreamCaptureRanker {
             return null
         }
         if (!MANIFEST_TOKEN_REGEX.containsMatchIn(extractPathAndQuery(trimmedUrl))) return null
+        val headerReferer = findHeaderIgnoreCase(requestHeaders, "Referer")
         return StreamCapture(
             url = trimmedUrl,
             mediaKind = StreamMediaKind.OTHER,
-            referer =
-                sanitizeLine(
-                    findHeaderIgnoreCase(requestHeaders, "Referer").ifBlank { pageUrl },
-                ),
+            referer = sanitizeLine(headerReferer.ifBlank { pageUrl }),
             origin = SessionHeaderVault.normalizeOrigin(trimmedUrl).orEmpty(),
             userAgent = sanitizeLine(findHeaderIgnoreCase(requestHeaders, "User-Agent").ifBlank { userAgent }),
             detectedAtMs = detectedAtMs,
+            refererFromWebView = sanitizeLine(headerReferer).isNotEmpty(),
         )
     }
 
@@ -426,9 +426,18 @@ object StreamCaptureRanker {
                 incoming.label.length > existing.label.length -> incoming.label
                 else -> existing.label
             }
+        // A Referer the WebView actually sent wins over the page-address
+        // fallback, and the provenance flag follows whichever value is kept.
+        val refererSource =
+            when {
+                incoming.refererFromWebView && !existing.refererFromWebView -> incoming
+                existing.referer.isNotBlank() -> existing
+                else -> incoming
+            }
         return existing.copy(
             mediaKind = mergedKind,
-            referer = existing.referer.ifBlank { incoming.referer },
+            referer = refererSource.referer,
+            refererFromWebView = refererSource.refererFromWebView,
             origin = existing.origin.ifBlank { incoming.origin },
             userAgent = existing.userAgent.ifBlank { incoming.userAgent },
             estimatedSizeBytes = maxOf(existing.estimatedSizeBytes, incoming.estimatedSizeBytes),

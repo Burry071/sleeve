@@ -112,9 +112,12 @@ internal fun applyManifestFacts(capture: StreamCapture, facts: ManifestFacts): S
 }
 
 /**
- * One capped read of a captured manifest, with the Referer and User-Agent the
- * page used. Session headers never go out. The pinned client checks every
- * redirect hop against private and metadata addresses.
+ * One capped read of a captured manifest, with the User-Agent the page used
+ * and, only when the WebView request itself carried one, a Referer cut down
+ * by [refererForRequest]. The page-address fallback in [StreamCapture.referer]
+ * never goes out on this automatic fetch. Session headers never go out. The
+ * pinned client checks every redirect hop against private and metadata
+ * addresses and drops the Referer on a cross-origin hop.
  */
 internal fun probeManifest(
     capture: StreamCapture,
@@ -124,7 +127,9 @@ internal fun probeManifest(
 ): ManifestFacts? {
     if (!isSafeRemoteUrl(capture.url)) return null
     val headers = buildMap {
-        if (capture.referer.isNotBlank()) put("Referer", capture.referer)
+        if (capture.refererFromWebView) {
+            refererForRequest(capture.referer, capture.url)?.let { put("Referer", it) }
+        }
         if (capture.userAgent.isNotBlank()) put("User-Agent", capture.userAgent)
     }
     return runCatching { manifestFactsFrom(classify(capture.url, headers)) }.getOrNull()
