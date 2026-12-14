@@ -121,6 +121,39 @@ class YtdlpSelfUpdateTest {
         assertEquals(listOf("yt-dlp"), target.parentFile!!.list()!!.toList())
     }
 
+    // Windows-style rename: refuses to replace an existing file.
+    private val renameWithoutReplace: (File, File) -> Boolean = { from, to ->
+        !to.exists() && from.renameTo(to)
+    }
+
+    private fun staged(target: File) = File(target.parentFile, "yt-dlp.download").also { it.writeBytes(zipapp) }
+
+    @Test
+    fun `a refused plain rename falls back to moving the old binary aside`() {
+        val target = binary()
+        val staged = staged(target)
+        YtdlpSelfUpdate.replaceBinary(staged, target, renameWithoutReplace)
+        assertTrue(target.readBytes().contentEquals(zipapp))
+        assertEquals(listOf("yt-dlp"), target.parentFile!!.list()!!.toList())
+    }
+
+    @Test
+    fun `a failed move puts the old binary back and reports it`() {
+        val target = binary()
+        val staged = staged(target)
+        val neverInstall: (File, File) -> Boolean = { from, to ->
+            if (from.name.endsWith(".download")) false else from.renameTo(to)
+        }
+        try {
+            YtdlpSelfUpdate.replaceBinary(staged, target, neverInstall)
+            fail("expected the move to fail")
+        } catch (expected: IOException) {
+            assertEquals("could not move yt-dlp into place", expected.message)
+        }
+        assertEquals("old", target.readText())
+        assertEquals(listOf("yt-dlp", "yt-dlp.download"), target.parentFile!!.list()!!.sorted())
+    }
+
     @Test
     fun `engine work is not blocked while the update downloads`() {
         val target = binary()

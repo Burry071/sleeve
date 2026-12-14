@@ -63,7 +63,7 @@ internal class YtdlpSelfUpdate(
             if (!looksLikeZipapp(staged)) throw IOException("downloaded yt-dlp is not a zipapp")
             val swapped =
                 gate.trySwap {
-                    if (!staged.renameTo(binary)) throw IOException("could not move yt-dlp into place")
+                    if (!staged.renameTo(binary)) replaceBinary(staged, binary)
                     true
                 }
             return if (swapped == true) {
@@ -78,6 +78,29 @@ internal class YtdlpSelfUpdate(
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * Puts [staged] at [binary] after a plain rename refused. A plain rename replaces an existing
+         * file on Android and Linux but not on Windows (host-side tests). This moves the current
+         * binary aside, renames the new one in, and puts the old one back if that fails, so a failed
+         * update never leaves the engine without a binary. [rename] is a seam for tests.
+         */
+        internal fun replaceBinary(
+            staged: File,
+            binary: File,
+            rename: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
+        ) {
+            val aside = File(checkNotNull(binary.parentFile), "${binary.name}.previous")
+            aside.delete()
+            if (binary.exists() && !rename(binary, aside)) {
+                throw IOException("could not move yt-dlp into place")
+            }
+            if (!rename(staged, binary)) {
+                if (aside.exists()) rename(aside, binary)
+                throw IOException("could not move yt-dlp into place")
+            }
+            aside.delete()
+        }
 
         fun parseRelease(body: String): YtdlpRelease? =
             runCatching {

@@ -2,9 +2,14 @@ package com.sleeve.app
 
 import java.io.File
 
-/** Reads main sources by their path under com/sleeve/app, joined in the given order. */
+/**
+ * Reads main sources by their path under com/sleeve/app, joined in the given order. Line endings
+ * are normalized to \n so text matches behave the same on a Windows checkout (autocrlf).
+ */
 internal fun sourceOf(vararg paths: String): String =
-    paths.joinToString("\n") { File("src/main/java/com/sleeve/app/" + it).readText() }
+    paths.joinToString("\n") {
+        File("src/main/java/com/sleeve/app/" + it).readText().replace("\r\n", "\n")
+    }
 
 /** The downloads screen and the files split out of it. */
 internal fun downloadsPageSource(): String =
