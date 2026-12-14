@@ -15,7 +15,8 @@ fetched from YouTube via yt-dlp. No DRM is touched.
 Public surface (JSON strings, like sleeve_engine):
     resolve(url, client_id, client_secret) ->
         '{"ok": true, "kind": "...", "title": ..., "tracks":
-         [{"title", "artist", "album", "durationMs", "isrc"}]}'
+         [{"title", "artist", "album", "durationMs", "isrc", "cover",
+           "trackNumber", "trackId"}]}'
 
 urllib only, so it runs on Chaquopy as-is.
 """
@@ -40,14 +41,67 @@ _NEXT_DATA_RE = re.compile(
 )
 
 
-def _track_dto(title, artist, album="", duration_ms=0, isrc=""):
+def _best_image(*sources):
+    """URL of the largest image among Spotify image lists (v1 or embed shapes)."""
+    best_url, best_size = "", -1
+    for images in sources:
+        if not isinstance(images, list):
+            continue
+        for img in images:
+            if not isinstance(img, dict) or not img.get("url"):
+                continue
+            size = max(
+                int(img.get("width") or img.get("maxWidth") or 0),
+                int(img.get("height") or img.get("maxHeight") or 0),
+            )
+            if size > best_size:
+                best_url, best_size = img["url"], size
+    return best_url
+
+
+def _entity_cover(entity):
+    """Cover of an embed entity: coverArt.sources, then visualIdentity.image."""
+    entity = entity or {}
+    return _best_image(
+        (entity.get("coverArt") or {}).get("sources"),
+        (entity.get("visualIdentity") or {}).get("image"),
+        entity.get("images"),
+    )
+
+
+def _uri_id(uri):
+    m = re.search(r"track[:/]([A-Za-z0-9]+)", uri or "")
+    return m.group(1) if m else ""
+
+
+def _track_dto(
+    title, artist, album="", duration_ms=0, isrc="", cover="", track_number=0, track_id=""
+):
     return {
         "title": title or "",
         "artist": artist or "",
         "album": album or "",
         "durationMs": int(duration_ms or 0),
         "isrc": isrc,
+        "cover": cover or "",
+        "trackNumber": int(track_number or 0),
+        "trackId": track_id or "",
     }
+
+
+def cover_for_track(track_id):
+    """Largest album art of one track, from its public embed page; "" when none."""
+    if not re.fullmatch(r"[A-Za-z0-9]+", track_id or ""):
+        return ""
+    try:
+        html = _http_get("https://open.spotify.com/embed/track/" + track_id)
+        m = _NEXT_DATA_RE.search(html)
+        data = json.loads(m.group(1)) if m else {}
+        page = (data.get("props") or {}).get("pageProps") or {}
+        entity = ((page.get("state") or {}).get("data") or {}).get("entity") or {}
+        return _entity_cover(entity)
+    except Exception:  # noqa: BLE001 art is optional; the song still downloads
+        return ""
 
 
 def _http_get(url, headers=None):
@@ -107,6 +161,8 @@ def _via_embed(kind, obj_id):
                 title=entity.get("title") or entity.get("name") or "",
                 artist=artist_names(entity),
                 duration_ms=entity.get("duration") or 0,
+                cover=_entity_cover(entity),
+                track_id=obj_id,
             )
         ]
         return {
@@ -131,14 +187,20 @@ def _via_embed(kind, obj_id):
         if isinstance(entity_total, int) and entity_total > raw_total
         else raw_total
     )
+    entity_cover = _entity_cover(entity)
     tracks = [
         _track_dto(
             title=t.get("title") or "",
             artist=artist_names(t) or t.get("subtitle") or "",
             album=entity.get("name") if kind == "album" else "",
             duration_ms=t.get("duration") or 0,
+            # An album's art is every track's art. A playlist's is not, so its
+            # songs fetch their own art when they download.
+            cover=entity_cover if kind == "album" else _best_image(t.get("images")),
+            track_number=(pos + 1) if kind == "album" else 0,
+            track_id=_uri_id(t.get("uri")),
         )
-        for t in track_list[:MAX_TRACKS]
+        for pos, t in enumerate(track_list[:MAX_TRACKS])
     ]
     title = entity.get("name") or ""
     return {
@@ -175,6 +237,9 @@ def _v1_tracks(kind, obj_id, token):
                 album=(t.get("album") or {}).get("name", ""),
                 duration_ms=t.get("duration_ms") or 0,
                 isrc=(t.get("external_ids") or {}).get("isrc", ""),
+                cover=_best_image((t.get("album") or {}).get("images")),
+                track_number=t.get("track_number") or 0,
+                track_id=obj_id,
             )
         ]
         return t.get("name", ""), tracks, len(tracks), False
@@ -201,6 +266,9 @@ def _v1_tracks(kind, obj_id, token):
                         ),
                         album=album_name,
                         duration_ms=t.get("duration_ms") or 0,
+                        cover=_best_image(album.get("images")),
+                        track_number=t.get("track_number") or 0,
+                        track_id=t.get("id") or "",
                     )
                 )
 
@@ -249,6 +317,9 @@ def _v1_tracks(kind, obj_id, token):
                             album=(t.get("album") or {}).get("name", ""),
                             duration_ms=t.get("duration_ms") or 0,
                             isrc=(t.get("external_ids") or {}).get("isrc", ""),
+                            cover=_best_image((t.get("album") or {}).get("images")),
+                            track_number=t.get("track_number") or 0,
+                            track_id=t.get("id") or "",
                         )
                     )
         nxt = page.get("next")
@@ -361,6 +432,101 @@ def resolve(url, client_id="", client_secret=""):
     )
 
 
+# ------------------------------------------------------------ music search
+# YouTube Music's Songs search. One JSON request gives title, artists, album and length.
+
+_MUSIC_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+_MUSIC_CLIENT = {"clientName": "WEB_REMIX", "clientVersion": "1.20241211.01.00", "hl": "en", "gl": "US"}
+# Songs filter of the search page (the "Songs" chip).
+_MUSIC_SONGS_PARAMS = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
+_CLOCK_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$")
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def _clock_seconds(text):
+    m = _CLOCK_RE.match((text or "").strip())
+    if not m:
+        return None
+    hours, minutes, seconds = m.groups()
+    return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds)
+
+
+def _runs_text(column):
+    text = ((column or {}).get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text") or {}
+    return [run.get("text", "") for run in text.get("runs") or []]
+
+
+def _music_rows(node):
+    if isinstance(node, dict):
+        row = node.get("musicResponsiveListItemRenderer")
+        if row is not None:
+            yield row
+        for value in node.values():
+            yield from _music_rows(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _music_rows(value)
+
+
+def parse_music_songs(payload, limit=5):
+    """Song rows of a search reply as ranker candidates. Rows without a video id are skipped."""
+    out = []
+    for row in _music_rows(payload):
+        video_id = ((row.get("playlistItemData") or {}).get("videoId")) or ""
+        if not _VIDEO_ID_RE.match(video_id):
+            continue
+        columns = row.get("flexColumns") or []
+        title = "".join(_runs_text(columns[0] if columns else None)).strip()
+        details = [part.strip() for part in "".join(_runs_text(columns[1] if len(columns) > 1 else None)).split("\u2022")]
+        details = [part for part in details if part]
+        duration = _clock_seconds(details[-1]) if details else None
+        if duration is not None:
+            details = details[:-1]
+        artist = details[0] if details else ""
+        album = details[1] if len(details) > 1 else ""
+        if re.search(r"\b(?:views|plays)$", album):
+            album = ""
+        if not title:
+            continue
+        out.append(
+            {
+                "id": video_id,
+                "url": "https://www.youtube.com/watch?v=" + video_id,
+                "title": title,
+                "uploader": artist,
+                "channel": artist,
+                "album": album,
+                "duration": duration,
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def music_songs(query, limit=5):
+    """'[candidates]' from YouTube Music's Songs search; '[]' on any failure so the caller falls back."""
+    try:
+        body = json.dumps(
+            {"context": {"client": _MUSIC_CLIENT}, "query": query, "params": _MUSIC_SONGS_PARAMS}
+        ).encode()
+        req = urllib.request.Request(
+            _MUSIC_SEARCH_URL,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": _UA,
+                "Origin": "https://music.youtube.com",
+                "Referer": "https://music.youtube.com/",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+            payload = json.loads(resp.read().decode())
+        return json.dumps(parse_music_songs(payload, int(limit)))
+    except Exception:  # noqa: BLE001 any failure falls back to the yt-dlp search
+        return "[]"
+
+
 # ------------------------------------------------------------ ranked matching
 # Quality-ranked candidate picking (spotDL-adapted recipe):
 #   - name match: difflib ratio on slugified token strings (floor 60); for
@@ -382,6 +548,40 @@ _FORBIDDEN_WORDS = [
     "instrumental", "cover", "karaoke", "nightcore", "spedup", "speedup",
     "1hour", "fullalbum", "reaction",
 ]
+
+# A different recording of the same song. A candidate carrying one of these is
+# refused outright unless the catalogue title says the same thing.
+_VARIANT_WORDS = (
+    ("live", "live"), ("cover", "cover"), ("remix", "remix"), ("slowed", "slowed"),
+    ("spedup", "sped up"), ("speedup", "sped up"), ("8d", "8D"), ("nightcore", "nightcore"),
+    ("karaoke", "karaoke"), ("instrumental", "instrumental"), ("reverb", "reverb"),
+)
+
+# Seconds a music candidate may differ from the catalogue length.
+_MUSIC_DURATION_TOLERANCE_S = 3.0
+# A few seconds more (a longer fade, a second of silence) are accepted only when the title
+# and the artist both match strongly; past this the upload is another recording.
+_MUSIC_DURATION_STRETCH_S = 7.0
+_MUSIC_STRONG_MATCH = 85.0
+
+
+def _variant_of(track_title, cand_title):
+    """The variant word the candidate carries and the track title does not."""
+    cand_words = _raw_slug(cand_title).split()
+    cand_joined = "".join(cand_words)
+    track_words = _raw_slug(track_title).split()
+    track_joined = "".join(track_words)
+    for key, label in _VARIANT_WORDS:
+        if key in ("spedup", "speedup"):
+            in_cand = key in cand_joined
+            in_track = key in track_joined
+        else:
+            in_cand = key in cand_words or (key == "8d" and "8daudio" in cand_joined)
+            in_track = key in track_words or (key == "8d" and "8daudio" in track_joined)
+        if in_cand and not in_track:
+            return label
+    return None
+
 
 # Channels that host re-uploads rather than the artist's own audio.
 _JUNK_CHANNEL_WORDS = (
@@ -457,11 +657,61 @@ def _strip_long_form_decor(title):
     return " ".join(text.split())
 
 
+# Show and series names catalogues append to a song title ("Tu Mera Nahi Nescafe
+# Basement", "Song Coke Studio Season 9", "Song | Velo Sound Station").
+_SHOW_WORDS = {
+    "nescafe", "basement", "coke", "studio", "season", "velo", "sound", "station",
+    "session", "sessions", "episode", "ep", "series", "ost", "soundtrack", "vol",
+    "volume", "presents", "original", "from", "the"}
+_PIPE_SUFFIX_RE = re.compile(r"\s+\|\s+.*$")
+_FROM_SUFFIX_RE = re.compile(r"\s*[\(\[]\s*from\s[^\)\]]*[\)\]]", re.I)
+
+
+def _core_title(title):
+    """The title without a trailing "| show" or "(From ...)" piece."""
+    text = _PIPE_SUFFIX_RE.sub("", title or "")
+    text = _FROM_SUFFIX_RE.sub(" ", text)
+    return text.strip() or (title or "")
+
+
+# Spotify puts version notes after a dash ("Yesterday - Remastered 2009") where YouTube
+# Music uses brackets. Only the catalogue title is read this way.
+_DASH_NOTE_RE = re.compile(r"\s+-\s+[^-]+$")
+
+
+def _catalogue_core(title):
+    """The catalogue title with its trailing " - note" read as a bracket."""
+    core = _core_title(title)
+    plain = _DASH_NOTE_RE.sub("", core).strip()
+    return plain or core
+
+
+def _suffix_is_show(extra):
+    """True when every leftover word is a show/series word or a number."""
+    if not extra:
+        return False
+    return all(word in _SHOW_WORDS or word.isdigit() or re.fullmatch(r"\d+(st|nd|rd|th)?", word) for word in extra)
+
+
+def _show_suffix_score(track_title, cand_title):
+    """100 when one title is the other plus only a show/series suffix, else 0."""
+    t = _slug(_core_title(track_title)).split()
+    c = _slug(_core_title(cand_title)).split()
+    if not t or not c or t == c:
+        return 0.0
+    short, long_ = (t, c) if len(t) < len(c) else (c, t)
+    if not short or long_[: len(short)] != short:
+        return 0.0
+    return 100.0 if _suffix_is_show(long_[len(short) :]) else 0.0
+
+
 def _name_score(track_title, track_artist, cand_title, long_form=False):
-    t = _slug(track_title)
-    scored_title = _strip_long_form_decor(cand_title) if long_form else cand_title
+    t = _slug(_catalogue_core(track_title) if not long_form else track_title)
+    scored_title = _strip_long_form_decor(cand_title) if long_form else _core_title(cand_title)
     c = _slug(scored_title)
     score = _ratio(" ".join(sorted(t.split())), " ".join(sorted(c.split())))
+    if not long_form:
+        score = max(score, _show_suffix_score(track_title, cand_title))
     if score <= 75.0:
         full = _slug(track_artist + " " + track_title)
         score = max(score, _ratio(" ".join(sorted(full.split())), " ".join(sorted(c.split()))))
@@ -608,6 +858,26 @@ def rank_candidates(track_json, candidates_json, strictness=1, top_n=3):
                     }
                 )
                 continue
+            # Music is strict: a live, cover or sped-up upload is a different
+            # recording, and a length off by more than a few seconds is too.
+            needs_strong = False
+            if not long_form and strictness >= 2:
+                variant = _variant_of(title, cand_title)
+                if variant:
+                    rejected.append(
+                        {"index": i, "id": cand.get("id") or "", "title": cand_title,
+                         "reason": "%s version" % variant}
+                    )
+                    continue
+                delta, _ = _duration_delta(duration_ms, cand_s)
+                if delta is not None and delta > _MUSIC_DURATION_TOLERANCE_S:
+                    if delta > _MUSIC_DURATION_STRETCH_S:
+                        rejected.append(
+                            {"index": i, "id": cand.get("id") or "", "title": cand_title,
+                             "reason": "duration off by %ds" % round(delta)}
+                        )
+                        continue
+                    needs_strong = True
             name = _name_score(title, artist, cand_title, long_form=long_form)
             name_floor = {0: 50.0, 1: 60.0, 2: 75.0}.get(strictness, 60.0)
             if name < name_floor:
@@ -622,6 +892,13 @@ def rank_candidates(track_json, candidates_json, strictness=1, top_n=3):
             # author — the artist signal is weak there; the title carries it.
             artist_floor = {0: 0.0, 1: 40.0, 2: 60.0}.get(strictness, 40.0)
             if artist_s < artist_floor and not (long_form and strictness < 2):
+                continue
+            if needs_strong and (name < _MUSIC_STRONG_MATCH or artist_s < _MUSIC_STRONG_MATCH):
+                delta, _ = _duration_delta(duration_ms, cand_s)
+                rejected.append(
+                    {"index": i, "id": cand.get("id") or "", "title": cand_title,
+                     "reason": "duration off by %ds" % round(delta)}
+                )
                 continue
             _, dur_pct = _duration_delta(duration_ms, cand.get("duration"))
             if strictness == 2 and dur_pct is not None and dur_pct > 10.0:
@@ -661,7 +938,7 @@ def rank_candidates(track_json, candidates_json, strictness=1, top_n=3):
             error = (
                 "no candidate matched the book's duration/length"
                 if long_form
-                else "no candidate passed the floor"
+                else ("no exact match" if strictness >= 2 else "no candidate passed the floor")
             )
             return json.dumps({"ok": False, "error": error, "rejected": rejected})
         ranked.sort(key=lambda item: item["score"], reverse=True)

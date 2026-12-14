@@ -30,12 +30,11 @@ object UpdateUtil {
         if (!updateMutex.tryLock()) return UpdateOutcome.Busy
         return try {
             withContext(Dispatchers.IO) {
-                // The gate keeps the swap away from a running yt-dlp: the library
-                // deletes the old binary before it writes the new one, and a
-                // download that starts in between would find nothing to run.
-                // Engine work that is already running makes this a Busy no-op.
-                val outcome =
-                    ytdlpEngineGate.trySwap { runUpdate() } ?: return@withContext UpdateOutcome.Busy
+                // Lookup and download run while downloads keep going; only the
+                // final rename takes the engine gate. Engine work running at
+                // that moment makes this a Busy no-op.
+                val outcome = runUpdate()
+                if (outcome == UpdateOutcome.Busy) return@withContext outcome
                 applyBookkeeping(
                     UpdaterPolicy.bookkeeping(
                         outcome = outcome,
@@ -51,7 +50,6 @@ object UpdateUtil {
         }
     }
 
-    /** Runs with the gate held exclusively. */
     private fun runUpdate(): UpdateOutcome {
         val result =
             runCatching {
@@ -60,20 +58,30 @@ object UpdateUtil {
                         YT_DLP_NIGHTLY -> YoutubeDL.UpdateChannel.NIGHTLY
                         else -> YoutubeDL.UpdateChannel.STABLE
                     }
-                YoutubeDL.getInstance().updateYoutubeDL(appContext = context, updateChannel = channel)
+                YtdlpSelfUpdate(GithubReleaseSource, ytdlpEngineGate)
+                    .run(
+                        apiUrl = channel.apiUrl,
+                        installedTag = YoutubeDL.getInstance().version(context),
+                        binary = YtdlpBaseline.installedBinary(context),
+                    )
             }
-        // Success or failure, ask the disk what is installed now. A failed update
-        // makes the library restore its bundled payload, and DONE changes the
-        // file, so the stored version is only right if it is re-derived here.
-        // This is also the one place YT_DLP_VERSION is written after start-up.
+        val step = result.getOrNull()
+        if (step == SelfUpdateResult.Busy) return UpdateOutcome.Busy
+        if (step is SelfUpdateResult.Installed) YtdlpBaseline.recordRuntime(context, step.tag, step.name)
+        // Success or failure, ask the disk what is installed now. This is also
+        // the one place YT_DLP_VERSION is written after start-up.
         val installed =
-            YtdlpBaseline.reconcile(context)
-                ?: YtdlpVersion.normalize(YoutubeDL.getInstance().version(context))
+            reconcileUnderGate(
+                gate = ytdlpEngineGate,
+                reconcile = { YtdlpBaseline.reconcile(context) },
+                fallback = { YtdlpVersion.normalize(YoutubeDL.getInstance().version(context)) },
+            )
         return result.fold(
             onSuccess = { UpdateOutcome.Succeeded(installed) },
             onFailure = { UpdateOutcome.Failed(it.message ?: "unknown", it) },
         )
     }
+
     /**
      * A manual attempt starts from zero: the failure streak and the 6 h retry
      * window both belong to the previous attempt, and the row's failure suffix
@@ -92,3 +100,14 @@ object UpdateUtil {
         }
     }
 }
+
+/**
+ * The baseline check can rename the yt-dlp binary, so it runs on the exclusive side of the
+ * engine gate. While a download holds the engine it is skipped and the version on record is
+ * reported; the next check runs it.
+ */
+internal fun reconcileUnderGate(
+    gate: EngineGate,
+    reconcile: () -> String?,
+    fallback: () -> String?,
+): String? = gate.trySwap { Result.success(reconcile()) }?.getOrNull() ?: fallback()

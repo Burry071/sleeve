@@ -104,7 +104,7 @@ android {
         applicationId = "com.sleeve.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 202_020_400
+        versionCode = 203_000_400
         check(versionCode == currentVersionCode)
 
         versionName = baseVersionName
@@ -238,7 +238,8 @@ dependencies {
     implementation(libs.mmkv)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext)
     androidTestImplementation(libs.androidx.test.espresso.core)
-    implementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -14,7 +14,7 @@ class FilterVisibilityTest {
     @Test
     fun `task cards are visible on every filter except Playlist`() {
         assertEquals(
-            listOf(Filter.All, Filter.Downloading, Filter.Canceled, Filter.Finished),
+            listOf(Filter.All, Filter.Downloading, Filter.Canceled, Filter.Finished, Filter.Pictures),
             Filter.entries.filter { it.showsTaskCards },
         )
     }

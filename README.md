@@ -33,7 +33,7 @@ Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 2
 
 ## What's New in v2.2.2 & Core Capabilities
 
-Sleeve v2.2.2 (`versionCode 202020400`) bundles `yt-dlp` 2026.12.06, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 924 JVM unit tests and 338 Python unit tests.
+Sleeve v2.2.2 (`versionCode 202020400`) bundles `yt-dlp` 2026.12.12, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 924 JVM unit tests and 338 Python unit tests.
 
 v2.2.2 is a fix release. The private-network (SSRF) guard now fails closed: yt-dlp downloads, playlists, cookie runs, custom commands, and gallery-dl all go through the local `GuardProxy`, which checks the resolved addresses and stops the download if the check cannot run. Proxy credentials are masked in logs and error messages, and a link opened from another app starts a download only when it is a single-line `http` or `https` address. The Sniff & Grab address bar and in-page links accept normal `https` addresses again (a DNS lookup on the UI thread was rejecting every hostname, and a pasted trailing newline is now trimmed). Music matching searches the YouTube Music search page, which `yt-dlp` supports, instead of an unsupported `ytmsearch` key.
 

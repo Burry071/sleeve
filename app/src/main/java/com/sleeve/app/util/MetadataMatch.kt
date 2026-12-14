@@ -7,11 +7,15 @@ import com.sleeve.app.download.MatchOps
 import com.sleeve.app.download.MatchResult
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskAuditLog
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.ghostengine.GhostEngine
+import com.sleeve.app.pythonbridge.SpotifyBridge
 import com.sleeve.app.util.PreferenceUtil.getInt
 import java.net.URLEncoder
-import kotlinx.serialization.encodeToString
 import kotlin.math.roundToInt
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 
 private const val TAG = DownloadUtil.TAG
 
@@ -35,10 +39,22 @@ internal object MetadataMatch {
     ): String =
         if (provider.equals(AUDIBLE_PROVIDER, ignoreCase = true)) buildAudibleQuery(track)
         else
-            listOf(track.artist, track.title, "audio")
-                .filter { it.isNotBlank() }
-                .joinToString(separator = " ")
-                .let(::collapse)
+            searchTerms(track.artist, track.title, "audio")
+
+    /** The YouTube Music Songs query: artist and title, nothing a song title never says. */
+    internal fun buildMusicQuery(track: GhostEngine.SpotifyTrack): String =
+        searchTerms(track.artist, track.title)
+
+    /**
+     * Joins query words as plain terms. A word starting with "-" is an exclude operator to
+     * YouTube, so "Jal -The Band" searched for Jal without "The": the hyphen goes.
+     */
+    internal fun searchTerms(vararg parts: String): String =
+        parts
+            .filter { it.isNotBlank() }
+            .joinToString(separator = " ")
+            .replace(Regex("""(^|\s)-+(?=\S)"""), "$1")
+            .let(::collapse)
 
     /** "<exact title>" <authors> audiobook — falls back to the quoted title. */
     internal fun buildAudibleQuery(track: GhostEngine.SpotifyTrack): String {
@@ -81,6 +97,39 @@ internal object MetadataMatch {
     internal fun musicSearchUrl(query: String): String =
         "https://music.youtube.com/search?q=" +
             URLEncoder.encode(query, Charsets.UTF_8.name()).replace("+", "%20")
+
+    /** The Songs section only: no music videos, live cuts or fan uploads. */
+    internal fun musicSongsUrl(query: String): String = musicSearchUrl(query) + "#songs"
+
+    /**
+     * The ISRC to search before the text query, or null. Audiobooks have none,
+     * and a user-edited query means the catalogue data was not good enough.
+     */
+    internal fun isrcQuery(metadata: Task.TypeInfo.MetadataTrack, queryOverride: String): String? =
+        metadata.isrc.trim().takeIf {
+            it.isNotEmpty() &&
+                queryOverride.isBlank() &&
+                !metadata.provider.equals("audible", ignoreCase = true)
+        }
+
+    /**
+     * The Songs search with each row's artist and length. [fallback] runs when it returns
+     * nothing.
+     */
+    internal fun musicSongEntries(
+        query: String,
+        direct: (String) -> String,
+        fallback: () -> List<PlaylistEntry>,
+    ): List<PlaylistEntry> {
+        val rows =
+            runCatching {
+                    DownloadUtil.jsonFormat.decodeFromString<List<PlaylistEntry>>(direct(query))
+                }
+                .getOrDefault(emptyList())
+                .filter { !it.id.isNullOrBlank() && !it.url.isNullOrBlank() }
+                .take(MUSIC_POOL_SIZE)
+        return rows.ifEmpty { fallback() }
+    }
 
     private val MUSIC_WATCH_ID =
         Regex("""^https://music\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})(?:&.*)?$""")
@@ -137,6 +186,7 @@ internal object MetadataMatch {
     internal fun noSourceResolution(
         metadata: Task.TypeInfo.MetadataTrack,
         reason: String,
+        skipped: Boolean = false,
     ): DownloadUtil.MetadataResolution =
         DownloadUtil.MetadataResolution(
             videoInfo =
@@ -153,6 +203,7 @@ internal object MetadataMatch {
                     held = true,
                     expectedDurationMs = metadata.durationMs,
                     gateReason = reason,
+                    skipped = skipped,
                 ),
         )
 
@@ -167,13 +218,13 @@ internal object MetadataMatch {
     /** Logs every ranker score so the pick is auditable on the device later. */
     private fun logMatch(taskKey: String, track: GhostEngine.SpotifyTrack, ranked: List<MatchCandidate>, flagged: Boolean) {
         val header = "match: \"${track.title}\" by \"${track.artist}\" — ${ranked.size} candidate(s)"
-        Log.i(TAG, "$taskKey $header")
+        Log.i(TAG, "${taskIdForLog(taskKey)} $header")
         TaskAuditLog.append(taskKey, header)
         ranked.forEachIndexed { i, c ->
             val why = c.reasons.joinToString(", ")
             val line =
                 "match: #${i + 1} ${c.percent}% \"${c.title}\"" + if (why.isBlank()) "" else " ($why)"
-            Log.i(TAG, "$taskKey $line")
+            Log.i(TAG, "${taskIdForLog(taskKey)} $line")
             TaskAuditLog.append(taskKey, line)
         }
         val verdict =
@@ -184,7 +235,7 @@ internal object MetadataMatch {
             } else {
                 "match: confident — top ${ranked.first().percent}%"
             }
-        Log.i(TAG, "$taskKey $verdict")
+        Log.i(TAG, "${taskIdForLog(taskKey)} $verdict")
         TaskAuditLog.append(taskKey, verdict)
     }
 
@@ -204,7 +255,7 @@ internal object MetadataMatch {
         if (gate == null) {
             val reason =
                 attempt.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "unknown error"
-            Log.w(TAG, "$taskKey audible gate unavailable: $reason")
+            Log.w(TAG, "${taskIdForLog(taskKey)} audible gate unavailable: ${redactUrls(reason)}")
             TaskAuditLog.append(taskKey, "gate: unavailable — $reason; using rank #1")
             return null
         }
@@ -215,7 +266,7 @@ internal object MetadataMatch {
                 } else {
                     " (best ${(gate.bestRatio * 100).roundToInt()}% of book)"
                 }
-        Log.i(TAG, "$taskKey $line")
+        Log.i(TAG, "${taskIdForLog(taskKey)} $line")
         TaskAuditLog.append(taskKey, line)
         return gate
     }
@@ -302,6 +353,7 @@ internal object MetadataMatch {
                     ?.entries
                     .orEmpty()
 
+            val songsSearch = { q: String -> SpotifyBridge.musicSongs(q, MUSIC_POOL_SIZE) }
             var rankError: Throwable? = null
             // Audible must see the whole search pool: a full-book upload can
             // sit below rank 3, and a 12-part set needs more than 10 rows. The
@@ -318,21 +370,43 @@ internal object MetadataMatch {
                 return GhostEngine.rankCandidatesWithAlternatives(
                         track = track,
                         candidatesJson = DownloadUtil.jsonFormat.encodeToString(candidates),
-                        strictness = RANKING_STRICTNESS.getInt(),
+                        // Audiobook matching is tuned at normal; strict is for songs.
+                        strictness =
+                            if (audible) minOf(RANKING_STRICTNESS.getInt(), 1)
+                            else RANKING_STRICTNESS.getInt(),
                         topN = poolLimit,
                     )
                     .onFailure { rankError = it }
                     .getOrElse { emptyList() }
             }
 
+            // The recording code finds the exact release when YouTube Music has
+            // it; the ranker still checks title, artist and duration.
+            val byIsrc =
+                isrcQuery(metadata, queryOverride)?.let { isrc ->
+                    ranked {
+                        musicSongEntries(isrc, songsSearch) {
+                            musicVideoEntries(search(musicSongsUrl(isrc), playlistEnd = MUSIC_POOL_SIZE))
+                        }
+                    }
+                }
+            if (!isActive()) return matchCanceled()
             val ranked =
-                matchBestCandidates(
+                byIsrc?.sortedByDescending { it.score }?.take(poolLimit)?.ifEmpty { null }
+                    ?: matchBestCandidates(
                     isActive = isActive,
                     musicSearch = {
                         ranked {
-                            musicVideoEntries(
-                                search(musicSearchUrl(query), playlistEnd = MUSIC_POOL_SIZE)
-                            )
+                            if (audible) {
+                                musicVideoEntries(search(musicSearchUrl(query), playlistEnd = MUSIC_POOL_SIZE))
+                            } else {
+                                val songsQuery = queryOverride.trim().ifBlank { buildMusicQuery(track) }
+                                musicSongEntries(songsQuery, songsSearch) {
+                                    musicVideoEntries(
+                                        search(musicSongsUrl(songsQuery), playlistEnd = MUSIC_POOL_SIZE)
+                                    )
+                                }
+                            }
                         }
                     },
                     wideSearch = { ranked { search("$widePool:$query") } },
@@ -347,12 +421,17 @@ internal object MetadataMatch {
                 // Nothing to rank is a reviewable hold, not a terminal error:
                 // the review sheet offers paste-link, search-again and the
                 // catalogue page for exactly this case.
+                // A song with no exact match is skipped so the playlist carries on;
+                // the review sheet can still take a pasted link for it.
+                val skip = !audible && RANKING_STRICTNESS.getInt() >= 2
                 val reason =
-                    "no confident match for \"${track.title}\" by \"${track.artist}\"" +
-                        (rankError?.message?.let { ": $it" } ?: "")
-                Log.i(TAG, "$taskKey gate: no_source — $reason")
-                TaskAuditLog.append(taskKey, "gate: no_source — $reason")
-                return@runCatching noSourceResolution(metadata, reason)
+                    if (skip) "no exact match"
+                    else
+                        "no confident match for \"${track.title}\" by \"${track.artist}\"" +
+                            (rankError?.message?.let { ": $it" } ?: "")
+                Log.i(TAG, "${taskIdForLog(taskKey)} gate: no_source: ${redactUrls(reason)}")
+                TaskAuditLog.append(taskKey, "gate: no_source: $reason")
+                return@runCatching noSourceResolution(metadata, reason, skipped = skip)
             }
 
             val best = ranked.first()

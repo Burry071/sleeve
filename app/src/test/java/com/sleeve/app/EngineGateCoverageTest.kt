@@ -46,19 +46,19 @@ class EngineGateCoverageTest {
     }
 
     @Test
-    fun `the library update only runs as an exclusive swap`() {
-        val callers = sources.filter { ".updateYoutubeDL(" in it.readText() }
-        assertEquals(
-            "updateYoutubeDL must have exactly one caller",
-            listOf("UpdateUtil.kt"),
-            callers.map { it.name },
-        )
-        val text = callers.single().readText()
-        // The call lives in runUpdate(), and runUpdate() is reached only through the gate.
-        val calls = Regex("""(?<!fun )\brunUpdate\(\)""").findAll(text).toList()
-        assertEquals(1, calls.size)
-        val start = calls.single().range.first
-        val before = text.substring(maxOf(0, start - 60), start)
-        assertTrue("runUpdate() must be inside trySwap: $before", "ytdlpEngineGate.trySwap" in before)
+    fun `the update swaps yt-dlp only under the gate and never downloads under it`() {
+        // The library updater deletes and downloads under one call, so it must not come back.
+        assertEquals(emptyList<String>(), sources.filter { ".updateYoutubeDL(" in it.readText() }.map { it.name })
+        val updater = sources.single { it.name == "YtdlpSelfUpdate.kt" }.readText()
+        val swaps = Regex("""gate\.trySwap \{(.*?)\n {16}\}""", RegexOption.DOT_MATCHES_ALL).findAll(updater).toList()
+        assertEquals(1, swaps.size)
+        val body = swaps.single().groupValues[1]
+        assertTrue("the swap must rename the staged file: $body", "staged.renameTo(binary)" in body)
+        for (network in listOf("download(", "text(", "latest(", "sha256(")) {
+            assertTrue("$network must run outside the gate", network !in body)
+        }
+        val update = sources.single { it.name == "UpdateUtil.kt" }.readText()
+        assertTrue("ytdlpEngineGate.trySwap" !in update)
+        assertTrue("YtdlpSelfUpdate(GithubReleaseSource, ytdlpEngineGate)" in update)
     }
 }

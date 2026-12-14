@@ -21,10 +21,10 @@ import com.sleeve.app.util.SplitHistoryPolicy
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.exportToM4b
 import com.sleeve.app.util.toHttpsUrl
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * The single finish line every lane goes through. Runs under
@@ -54,7 +54,7 @@ internal suspend fun onFinishDownloading(
                         ?: videoInfo.title
                 }).substringBefore('?').take(150)
 
-            Log.d(TRANSFER_TAG, "onFinishDownloading: $fileName")
+            Log.d(TRANSFER_TAG, "onFinishDownloading")
 
             val source = produced?.takeIf { it.isFile && it.length() > 0L }
             var exported: File? = null
@@ -169,7 +169,7 @@ internal suspend fun onFinishDownloading(
                 }
             savedFiles.fold(
                 onSuccess = { paths ->
-                    Log.d(TRANSFER_TAG, "history insert: ${paths.size} file(s) $paths")
+                    Log.d(TRANSFER_TAG, "history insert: ${paths.size} file(s)")
                     finalizePublishedPaths(
                         paths = paths,
                         privateMode = privateMode,

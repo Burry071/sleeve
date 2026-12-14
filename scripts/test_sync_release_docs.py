@@ -302,7 +302,10 @@ class FactsTest(TempRepo):
 
     def test_a_manifest_bump_flows_into_every_doc(self):
         manifest = self.read(sync.MANIFEST_FILE)
-        self.write(sync.MANIFEST_FILE, manifest.replace('"version": "2026.12.06"', '"version": "2027.01.02"'))
+        current = next(e for e in json.loads(manifest)["nativeBinaries"] if e["name"] == "yt-dlp")["version"]
+        bumped = manifest.replace('"version": "%s"' % current, '"version": "2027.01.02"')
+        self.assertNotEqual(bumped, manifest)
+        self.write(sync.MANIFEST_FILE, bumped)
         self.assertEqual(run(self.root, "--check")[0], 1)
         self.assertEqual(run(self.root, "--write")[0], 0)
         for rel in ("README.md", "llms.txt", os.path.join("docs", "index.html")):

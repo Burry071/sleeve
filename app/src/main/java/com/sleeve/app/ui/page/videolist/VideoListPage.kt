@@ -8,21 +8,14 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -37,6 +30,7 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.rememberModalBottomSheetState
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.DropdownMenu
@@ -83,7 +77,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sleeve.app.App
-import androidx.compose.ui.res.painterResource
 import com.sleeve.app.R
 import com.sleeve.app.database.backup.BackupUtil
 import com.sleeve.app.database.backup.BackupUtil.BackupDestination.Clipboard
@@ -97,12 +90,11 @@ import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.CheckBoxItem
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
+import com.sleeve.app.ui.component.EmptyState
 import com.sleeve.app.ui.component.MediaListItem
 import com.sleeve.app.ui.component.SealDialog
 import com.sleeve.app.ui.component.SealSearchBar
 import com.sleeve.app.ui.component.VideoFilterChip
-import com.sleeve.app.ui.common.motion.EmphasizedDecelerate
-import com.sleeve.app.ui.svg.drawablevectors.videoSteaming
 import com.sleeve.app.util.AUDIO_REGEX
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.ToastUtil
@@ -430,56 +422,11 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
         snackbarHost = { SnackbarHost(hostState = hostState) },
     ) { innerPadding ->
         if (fullVideoList.isEmpty())
-            Box(modifier = Modifier.fillMaxSize()) {
-                val painter = painterResource(R.drawable.seal_mascot)
-                // First-impression entrance: rare tier, so a gentle stagger is welcome.
-                val entered = remember { MutableTransitionState(false).apply { targetState = true } }
-                Column(
-                    modifier = Modifier.align(Alignment.Center).widthIn(max = 360.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    AnimatedVisibility(
-                        visibleState = entered,
-                        enter =
-                            fadeIn(tween(durationMillis = 400, easing = EmphasizedDecelerate)) +
-                                scaleIn(
-                                    initialScale = 0.94f,
-                                    animationSpec =
-                                        tween(durationMillis = 400, easing = EmphasizedDecelerate),
-                                ),
-                    ) {
-                        Image(
-                            painter = painter,
-                            contentDescription = null,
-                            modifier =
-                                Modifier.padding(vertical = 20.dp)
-                                    .fillMaxWidth(0.5f)
-                                    .widthIn(max = 240.dp),
-                        )
-                    }
-                    AnimatedVisibility(
-                        visibleState = entered,
-                        enter =
-                            fadeIn(
-                                tween(durationMillis = 300, delayMillis = 120, easing = EmphasizedDecelerate)
-                            ) +
-                                slideInVertically(
-                                    animationSpec =
-                                        tween(
-                                            durationMillis = 300,
-                                            delayMillis = 120,
-                                            easing = EmphasizedDecelerate,
-                                        )
-                                ) { it / 6 },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.no_downloaded_media),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            EmptyState(
+                icon = Icons.Outlined.VideoLibrary,
+                title = stringResource(R.string.no_downloaded_media),
+                modifier = Modifier.padding(innerPadding),
+            )
 
         val cellCount =
             when (LocalWindowWidthState.current) {

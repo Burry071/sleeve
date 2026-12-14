@@ -107,6 +107,8 @@ data class FormatPickerState(
     val isSplittingVideo: Boolean = false,
     val clipRange: ClosedFloatingPointRange<Float> = 0f..0f,
     val rename: String = "",
+    /** The result is an MP4 (Prefer MP4 or Compatible speed): pair AAC-family audio. */
+    val mp4Output: Boolean = false,
 ) {
     val videoOnlyFormats: List<Format>
         get() = partitioned.videoOnly
@@ -197,7 +199,12 @@ data class FormatPickerState(
         // A silent video needs an audio track; pair one so the task cannot
         // silently save as video-only.
         val pairIndex =
-            FormatSelectionPolicy.audioPairIndex(selectedAudioOnlyFormats, audioOnlyFormats)
+            FormatSelectionPolicy.audioPairIndex(
+                selected = selectedAudioOnlyFormats,
+                audioOnlyFormats = audioOnlyFormats,
+                video = videoOnlyFormats[index],
+                mp4Output = mp4Output,
+            )
         val nextAudio =
             if (pairIndex != NOT_SELECTED && pairIndex !in selectedAudioOnlyFormats) {
                 if (mergeAudioStream) selectedAudioOnlyFormats + pairIndex else listOf(pairIndex)
@@ -367,6 +374,7 @@ data class FormatPickerState(
             mergeAudioStream: Boolean = !audioOnly && basePreferences.mergeAudioStream,
             subtitleLanguagePatterns: String = basePreferences.subtitleLanguage,
             downloadSubtitle: Boolean = basePreferences.downloadSubtitle,
+            mp4Output: Boolean = false,
         ): FormatPickerState {
             val partitioned = partitionFormats(videoInfo.formats.orEmpty())
             val suggestedFormats = FormatSelectionPolicy.suggestedFormats(videoInfo, audioOnly)
@@ -411,6 +419,7 @@ data class FormatPickerState(
                 isSplittingVideo = initialSplitByChapter,
                 clipRange = durationRange,
                 rename = "",
+                mp4Output = mp4Output,
             )
         }
     }

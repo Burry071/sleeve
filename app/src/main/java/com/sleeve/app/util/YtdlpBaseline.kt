@@ -28,6 +28,7 @@ internal object YtdlpBaseline {
     // "already up to date" comparison honest.
     private const val LIBRARY_PREFS = "youtubedl-android"
     private const val LIBRARY_VERSION_KEY = "dlpVersion"
+    private const val LIBRARY_VERSION_NAME_KEY = "dlpVersionName"
 
     fun installedBinary(context: Context): File =
         File(
@@ -72,6 +73,16 @@ internal object YtdlpBaseline {
             Log.e(TAG, "could not reconcile the installed yt-dlp", e)
             null
         }
+
+    /** Records a runtime download in the library's preferences, as its own updater did. */
+    fun recordRuntime(context: Context, tag: String, name: String) {
+        context
+            .getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(LIBRARY_VERSION_KEY, tag)
+            .putString(LIBRARY_VERSION_NAME_KEY, name)
+            .commit()
+    }
 
     private fun installBaseline(context: Context, binary: File) {
         val dir = checkNotNull(binary.parentFile)

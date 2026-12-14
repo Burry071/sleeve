@@ -292,104 +292,35 @@ internal fun formatDisplayTitle(
     }
 
     val host = normalizeHost(rawHost)
-    val segments = pathSegments(uri)
-    val lowerPath = uri.rawPath.orEmpty().lowercase(Locale.ROOT)
-
-    val (baseTitle, baseSubtitle) =
+    val decodedLast = pathSegments(uri).lastOrNull()?.let(::decodeSegment)
+    val isDirectMedia =
+        decodedLast != null &&
+            DIRECT_MEDIA_EXTENSIONS.any { ext ->
+                decodedLast.lowercase(Locale.ROOT).endsWith(ext) && decodedLast.length > ext.length
+            }
+    // A real file name is a fine title. Anything else shows the link itself, short and
+    // readable, instead of a made-up label.
+    val title = if (isDirectMedia) decodedLast!! else readableLink(host, uri)
+    val subtitle =
         when {
-            host == "youtube.com" || host == "youtu.be" || host == "music.youtube.com" -> {
-                val first = segments.firstOrNull()?.lowercase(Locale.ROOT)
-                when {
-                    first == "shorts" && segments.size >= 2 -> {
-                        val id = decodeSegment(segments[1]).takeIf { it.isNotEmpty() }
-                        "YouTube Short" to if (id != null) "youtube.com · $id" else "youtube.com"
-                    }
-                    host == "youtu.be" && segments.isNotEmpty() -> {
-                        val id = decodeSegment(segments[0]).takeIf { it.isNotEmpty() }
-                        "YouTube video" to if (id != null) "youtube.com · $id" else "youtube.com"
-                    }
-                    first == "watch" -> {
-                        val id = queryParam(uri, "v")
-                        "YouTube video" to if (id != null) "youtube.com · $id" else "youtube.com"
-                    }
-                    (first == "live" || first == "embed") && segments.size >= 2 -> {
-                        val id = decodeSegment(segments[1]).takeIf { it.isNotEmpty() }
-                        "YouTube video" to if (id != null) "youtube.com · $id" else "youtube.com"
-                    }
-                    first == "playlist" -> {
-                        val id = queryParam(uri, "list")
-                        "YouTube playlist" to if (id != null) "youtube.com · $id" else "youtube.com"
-                    }
-                    else -> "YouTube video" to "youtube.com"
-                }
-            }
-            host == "instagram.com" -> {
-                val reelIdx =
-                    segments.indexOfFirst {
-                        it.equals("reel", ignoreCase = true) || it.equals("reels", ignoreCase = true)
-                    }
-                when {
-                    reelIdx >= 0 -> {
-                        val id =
-                            segments.getOrNull(reelIdx + 1)
-                                ?.let(::decodeSegment)
-                                ?.takeIf { it.isNotEmpty() && it.length <= 20 }
-                        "Instagram reel" to
-                            if (id != null) "instagram.com · $id" else "instagram.com"
-                    }
-                    segments.any { it.equals("stories", ignoreCase = true) } ->
-                        "Instagram story" to "instagram.com"
-                    else -> "Instagram post" to "instagram.com"
-                }
-            }
-            host == "tiktok.com" || host == "vm.tiktok.com" || host == "vt.tiktok.com" ->
-                "TikTok video" to "tiktok.com"
-            host == "x.com" || host == "twitter.com" -> "X post" to "x.com"
-            host == "soundcloud.com" -> "SoundCloud track" to "soundcloud.com"
-            host == "open.spotify.com" || host == "spotify.com" -> {
-                val spotifyTitle =
-                    when {
-                        "/playlist/" in lowerPath || lowerPath.endsWith("/playlist") ->
-                            "Spotify playlist"
-                        "/album/" in lowerPath || lowerPath.endsWith("/album") ->
-                            "Spotify album"
-                        "/episode/" in lowerPath ||
-                            "/show/" in lowerPath ||
-                            lowerPath.endsWith("/episode") ||
-                            lowerPath.endsWith("/show") -> "Spotify podcast"
-                        else -> "Spotify track"
-                    }
-                spotifyTitle to "spotify.com"
-            }
-            host == "audible.com" || host.startsWith("audible.") ->
-                "Audible audiobook" to host
-            host == "twitch.tv" -> "Twitch stream" to "twitch.tv"
-            host == "vimeo.com" -> "Vimeo video" to "vimeo.com"
-            else -> {
-                val decodedLast = segments.lastOrNull()?.let(::decodeSegment)
-                val isDirectMedia =
-                    decodedLast != null &&
-                        DIRECT_MEDIA_EXTENSIONS.any { ext ->
-                            decodedLast.lowercase(Locale.ROOT).endsWith(ext) &&
-                                decodedLast.length > ext.length
-                        }
-                when {
-                    isDirectMedia -> decodedLast!! to host
-                    host.isNotEmpty() -> host to null
-                    else -> FALLBACK_MEDIA_TITLE to null
-                }
-            }
+            !isDirectMedia -> cleanUploader?.takeIf { !it.equals(host, ignoreCase = true) }
+            cleanUploader == null -> host
+            host.contains(cleanUploader, ignoreCase = true) -> host
+            else -> "$cleanUploader · $host"
         }
+    return DisplayTitle(title = title.trim().ifEmpty { FALLBACK_MEDIA_TITLE }, subtitle = subtitle)
+}
 
-    val combinedSubtitle =
-        when {
-            cleanUploader == null -> baseSubtitle
-            baseSubtitle == null -> cleanUploader
-            baseSubtitle.contains(cleanUploader, ignoreCase = true) -> baseSubtitle
-            else -> "$cleanUploader · $baseSubtitle"
+/** "youtube.com/watch?v=abc" for a link with no title: host, path, and the id that names it. */
+private fun readableLink(host: String, uri: URI): String {
+    val path = decodeSegment(uri.rawPath.orEmpty()).trimEnd('/')
+    val id =
+        when (path) {
+            "/watch" -> queryParam(uri, "v")?.let { "?v=$it" }
+            "/playlist" -> queryParam(uri, "list")?.let { "?list=$it" }
+            else -> null
         }
-    val finalTitle = baseTitle.trim().ifEmpty { FALLBACK_MEDIA_TITLE }
-    return DisplayTitle(title = finalTitle, subtitle = combinedSubtitle)
+    return host + path + id.orEmpty()
 }
 
 internal enum class CardErrorCategory {

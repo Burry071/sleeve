@@ -41,6 +41,19 @@ fun youTubeIdFrom(url: String): String? {
 /** True for the bare 11-character id a flat playlist entry carries. */
 fun isYouTubeId(value: String): Boolean = YOUTUBE_ID.matches(value)
 
+private val YOUTUBE_PLAYLIST_ID = Regex("^[A-Za-z0-9_-]{12,80}$")
+
+/** True for a YouTube `/playlist?list=` URL yt-dlp can download as a playlist. */
+fun isYouTubePlaylistUrl(url: String): Boolean {
+    val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) return false
+    val host = uri.host ?: return false
+    if (!YOUTUBE_HOST.containsMatchIn(host)) return false
+    if (uri.path.orEmpty().trimEnd('/') != "/playlist") return false
+    val list = queryValue(uri.rawQuery, "list") ?: return false
+    return YOUTUBE_PLAYLIST_ID.matches(list)
+}
+
 private fun queryValue(rawQuery: String?, key: String): String? =
     rawQuery
         ?.split('&')

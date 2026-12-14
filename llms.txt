@@ -15,7 +15,7 @@
   - x86_64: https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-x86_64-release.apk (86,727,757 bytes, SHA-256 7ef086993662040205d0f51c301224aedffcafd601e61cde968680d9f770be38)
   - universal (arm64-v8a + x86_64): https://github.com/Burry071/sleeve/releases/download/v2.2.2/Sleeve-generic-release.apk (154,976,346 bytes, SHA-256 8efb90ff0ea7b15a40484387844fbdc386303c7a9f968a19253ad4a1572c6812)
   - checksums: https://github.com/Burry071/sleeve/releases/download/v2.2.2/SHA256SUMS
-- Bundled engines: yt-dlp 2026.12.06, FFmpeg 7.1, gallery-dl 1.32.18
+- Bundled engines: yt-dlp 2026.12.12, FFmpeg 7.1, gallery-dl 1.32.18
 - Signing certificate DN: CN=Sleeve, O=Burry071
 - Signing certificate SHA-256: 2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3
 - Automated test suite: 924 JVM unit tests + 338 Python unit tests

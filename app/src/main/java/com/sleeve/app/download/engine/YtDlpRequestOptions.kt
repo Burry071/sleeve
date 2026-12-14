@@ -8,11 +8,11 @@ import com.sleeve.app.util.CONVERT_MP3
 import com.sleeve.app.util.CONVERT_SRT
 import com.sleeve.app.util.CONVERT_VTT
 import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.FORMAT_COMPATIBILITY
+import com.sleeve.app.util.FORMAT_QUALITY
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.FileUtil.getArchiveFile
 import com.sleeve.app.util.FileUtil.getConfigFile
-import com.sleeve.app.util.FORMAT_COMPATIBILITY
-import com.sleeve.app.util.FORMAT_QUALITY
 import com.sleeve.app.util.HIGH
 import com.sleeve.app.util.LOW
 import com.sleeve.app.util.M4A
@@ -41,6 +41,22 @@ internal fun YoutubeDLRequest.maybeRedditUserAgent(
         if (RedditResolver.isRedditHost(url) && !customUserAgentEnabled) {
             addOption("--user-agent", RedditResolver.BROWSER_UA)
         }
+    }
+
+/**
+ * Headers the in-app browser sent for a captured stream. Without the Referer a
+ * hotlink-protected CDN answers 403. yt-dlp scopes a Cookie header to the URL's
+ * own domain, so it never reaches another host.
+ */
+internal fun YoutubeDLRequest.addCaptureHeaders(
+    referer: String,
+    userAgent: String,
+    cookie: String,
+): YoutubeDLRequest =
+    apply {
+        if (referer.isNotBlank()) addOption("--add-headers", "Referer:$referer")
+        if (userAgent.isNotBlank() && !hasOption("--user-agent")) addOption("--user-agent", userAgent)
+        if (cookie.isNotBlank()) addOption("--add-headers", "Cookie:$cookie")
     }
 
 internal fun YoutubeDLRequest.enableProxy(proxyUrl: String): YoutubeDLRequest =
@@ -83,6 +99,16 @@ internal fun YoutubeDLRequest.useDownloadArchive(): YoutubeDLRequest =
 
 internal fun YoutubeDLRequest.enableAria2c(): YoutubeDLRequest =
     this.addOption("--downloader", "libaria2c.so")
+
+/** aria2c only takes plain files, so `-N` still applies to HLS/DASH with aria2c on. */
+internal fun YoutubeDLRequest.applyTransferOptions(
+    aria2c: Boolean,
+    concurrentFragments: Int,
+): YoutubeDLRequest =
+    apply {
+        if (aria2c) enableAria2c()
+        if (concurrentFragments > 1) addOption("--concurrent-fragments", concurrentFragments)
+    }
 
 internal fun audioFormatSorter(preferences: DownloadUtil.DownloadPreferences): String =
     preferences.run {

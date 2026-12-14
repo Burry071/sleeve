@@ -2,6 +2,7 @@ package com.sleeve.app.pythonbridge
 
 import android.content.Context
 import android.util.Log
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.ghostengine.GhostEngine
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -258,7 +259,7 @@ object GhostSegmentedBridge {
         runCatching {
                 call("progress", taskId) { obj ->
                     parseEngineProgress(taskId, obj) { raw ->
-                        Log.w(TAG, "unknown engine state '$raw' for task $taskId; treating as ERROR")
+                        Log.w(TAG, "unknown engine state '$raw' for ${taskIdForLog(taskId)}; treating as ERROR")
                     }
                 }
             }

@@ -117,12 +117,13 @@ internal object TaskTransitions {
      * song stopped while still queued would be indistinguishable from one a
      * process kill interrupted, and a relaunch would resume it.
      */
-    fun cancelTarget(from: DownloadState): DownloadState? =
+    fun cancelTarget(from: DownloadState, paused: Boolean = false): DownloadState? =
         when (from) {
-            Idle -> Canceled(action = FetchInfo, byUser = true)
-            ReadyWithInfo -> Canceled(action = Download, byUser = true)
-            is FetchingInfo -> Canceled(action = from.action, byUser = true)
-            is Running -> Canceled(action = from.action, progress = from.progress, byUser = true)
+            Idle -> Canceled(action = FetchInfo, byUser = true, paused = paused)
+            ReadyWithInfo -> Canceled(action = Download, byUser = true, paused = paused)
+            is FetchingInfo -> Canceled(action = from.action, byUser = true, paused = paused)
+            is Running ->
+                Canceled(action = from.action, progress = from.progress, byUser = true, paused = paused)
             else -> null
         }
 }

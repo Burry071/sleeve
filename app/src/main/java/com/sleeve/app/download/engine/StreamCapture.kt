@@ -8,6 +8,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 enum class StreamMediaKind {
+    /** Watch page (or embedded player page) downloaded through yt-dlp. */
+    PAGE,
     HLS,
     DASH,
     MP4,
@@ -24,6 +26,21 @@ data class StreamCapture(
     val estimatedSizeBytes: Long = -1L,
     val label: String = "",
     val detectedAtMs: Long = System.currentTimeMillis(),
+    /** A yt-dlp page found inside an iframe (often a trailer), not the page itself. */
+    val embedded: Boolean = false,
+    /** The page's document.title, used for the row and the file name. */
+    val pageTitle: String = "",
+    /** The manifest names a DRM key system. Listed so the user knows why, never downloaded. */
+    val drm: Boolean = false,
+    /** Normalized keys of the variant playlists this master lists; those rows fold into it. */
+    val variantKeys: Set<String> = emptySet(),
+    /**
+     * True only when the WebView request itself carried a Referer header. When
+     * it did not, [referer] holds the page address as a fallback for a download
+     * the user starts, and an automatic probe must not send it: the page may
+     * have asked for no Referer at all.
+     */
+    val refererFromWebView: Boolean = false,
 ) {
     /** Clean lowercase host stripped of `www.`, using `java.net.URI`, never throwing. */
     fun hostDisplay(): String =
@@ -64,6 +81,7 @@ data class StreamCapture(
 
     /** Clean human filename/label without query string, blank-safe. */
     fun suggestedTitle(): String {
+        if (pageTitle.isNotBlank() && !embedded) return pageTitle
         val cleanLabel =
             label
                 .replace("\r", "")
@@ -109,6 +127,45 @@ data class StreamCapture(
         return hostDisplay().ifBlank { "stream" }
     }
 }
+
+private const val MAX_PAGE_TITLE_CHARS = 120
+private val WHITESPACE = Regex("\\s+")
+
+private val TITLE_SEPARATOR = Regex("\\s+[-|\u2013\u2014]\\s+")
+private val SITE_NOISE_WORDS =
+    setOf("watch", "free", "online", "hd", "full", "movie", "movies", "stream", "streaming", "tv")
+
+/**
+ * document.title as one short line for the row and the file name. WebView
+ * reports the URL when a page has no title, and that is not worth showing, so
+ * it comes back blank. A trailing " - YouTube" or " | Watch Free" goes: the
+ * last part is dropped when it names the site or is two or more filler words.
+ */
+internal fun cleanPageTitle(raw: String?, pageUrl: String = ""): String {
+    var title = raw.orEmpty().replace(WHITESPACE, " ").trim()
+    if ("://" in title || (' ' !in title && '/' in title)) return ""
+    val site =
+        runCatching { URI(pageUrl.trim()).host }.getOrNull().orEmpty()
+            .lowercase().removePrefix("www.").removePrefix("m.").substringBefore('.')
+    repeat(2) {
+        val cut = TITLE_SEPARATOR.findAll(title).lastOrNull() ?: return@repeat
+        val head = title.substring(0, cut.range.first).trim()
+        val tail = title.substring(cut.range.last + 1).lowercase()
+        val words = tail.split(' ').filter { it.isNotBlank() }
+        val namesSite = site.length >= 3 && tail.filter { it.isLetterOrDigit() } == site
+        val filler = words.size >= 2 && words.all { it in SITE_NOISE_WORDS }
+        if (head.isNotEmpty() && (namesSite || filler)) title = head
+    }
+    return title.take(MAX_PAGE_TITLE_CHARS).trim()
+}
+
+/**
+ * A title from onReceivedTitle for the page on screen. An SPA can report the
+ * previous video's title again after pushState, so a title equal to the one
+ * the last page had is not trusted for the new page.
+ */
+internal fun freshPageTitle(raw: String?, pageUrl: String, previousPageTitle: String): String =
+    cleanPageTitle(raw, pageUrl).takeIf { it != previousPageTitle }.orEmpty()
 
 /**
  * Process-local, in-memory LRU vault for sensitive session headers (`Cookie`,
@@ -308,9 +365,12 @@ private val BLOCKED_NON_HTTP_SCHEMES =
 
 /**
  * Returns `true` ONLY for valid public `http://` or `https://` URLs with a
- * non-blank host, no control characters, and passing [isSafeRemoteUrl] (blocks
- * `file://`, `content://`, `intent://`, `javascript:`, `data:`, `blob:`,
- * `about:`, and private/loopback SSRF targets).
+ * non-blank host, no control characters, and passing the URL-text SSRF checks
+ * (blocks `file://`, `content://`, `intent://`, `javascript:`, `data:`, `blob:`,
+ * `about:`, and private/loopback IP literals and localhost-style names).
+ *
+ * These checks run on the main thread (WebViewClient callbacks, address bar), so they do not
+ * resolve DNS. Downloads use the DNS-resolving [isSafeRemoteUrl] and [SsrfFilteringDns].
  */
 fun isAllowedBrowserNavigationUrl(url: String?, resolveDns: Boolean = true): Boolean {
     if (url.isNullOrBlank()) return false
@@ -405,7 +465,7 @@ internal fun buildCapturePreferences(
             .replace("\r", "")
             .replace("\n", "")
             .trim()
-            .takeIf { isAllowedBrowserNavigationUrl(it) }
+            .takeIf { isAllowedBrowserNavigationUrl(it, resolveDns = false) }
             .orEmpty()
     val cleanUserAgent =
         capture.userAgent
@@ -424,6 +484,20 @@ internal fun buildCapturePreferences(
 }
 
 /**
+ * Referer and User-Agent the in-app browser used for a captured stream. Hotlink
+ * checks answer 403 without them. Empty for links that were not captured.
+ */
+internal fun captureRequestHeaders(
+    preferences: DownloadUtil.DownloadPreferences,
+): Map<String, String> {
+    if (preferences.referer.isBlank()) return emptyMap()
+    return buildMap {
+        put("Referer", preferences.referer)
+        if (preferences.userAgentString.isNotBlank()) put("User-Agent", preferences.userAgentString)
+    }
+}
+
+/**
  * Enqueues a captured stream onto [downloader], keeping any sensitive session
  * headers strictly in-memory in [SessionHeaderVault] and never writing them
  * into [Task] or [DownloadUtil.DownloadPreferences].
@@ -435,7 +509,19 @@ fun enqueueCapturedStream(
     basePreferences: DownloadUtil.DownloadPreferences =
         DownloadUtil.DownloadPreferences.createFromPreferences(),
 ): Task? {
-    if (!isSafeRemoteUrl(capture.url)) return null
+    if (!isSafeRemoteUrl(capture.url) || capture.drm) return null
+    if (capture.mediaKind == StreamMediaKind.PAGE) {
+        // Same task shape as pasting the URL. Known extractor pages run yt-dlp.
+        // galleryDirect stays off so this is never saved as a raw file.
+        if (!isExtractorPageUrl(capture.url)) return null
+        val task =
+            Task(
+                url = capture.url,
+                preferences = basePreferences.copy(galleryDirect = false),
+            )
+        downloader.enqueue(task)
+        return task
+    }
     val prefs = buildCapturePreferences(capture, basePreferences)
     val task = Task(url = capture.url, preferences = prefs)
     if (sessionHeaders.isNotEmpty()) {
@@ -454,3 +540,18 @@ fun enqueueCapturedStream(
     downloader.enqueue(task)
     return task
 }
+
+/** A header value with CR/LF removed, trimmed, printable ASCII only; null when nothing is left. */
+internal fun headerValueOrNull(raw: String?): String? =
+    raw?.replace("\r", "")?.replace("\n", "")?.trim()?.takeIf { value ->
+        value.isNotEmpty() && value.all { it == '\t' || it.code in 0x20..0x7E }
+    }
+
+/**
+ * A page or embedded player goes through the configure sheet, like a pasted link. A captured
+ * media file keeps the quick path: it needs the Referer and session headers the browser saw,
+ * and it has no type or quality to choose.
+ */
+internal fun opensConfigureSheet(capture: StreamCapture): Boolean =
+    capture.mediaKind == StreamMediaKind.PAGE && !capture.drm &&
+        isAllowedBrowserNavigationUrl(capture.url, resolveDns = false)

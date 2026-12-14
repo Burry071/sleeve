@@ -324,5 +324,25 @@ object OutputTemplate {
         return offsets
     }
 
+    private val PLAIN_FIELD = Regex("""%\(([a-z_]+)\)(?:\.(\d+)B|s)""")
+
+    /** Bytes one field may take in a file name: the id is short so the title keeps the room. */
+    internal const val FIELD_BYTES = 150
+    internal const val ID_BYTES = 40
+
+    /**
+     * The template with every plain text field capped in bytes, so a long title or a whole-URL
+     * id can never push a name past the 255-byte limit and the id at the end survives. Fields
+     * with their own format (dates, padded numbers) and the extension are left alone.
+     */
+    fun bounded(template: String): String =
+        PLAIN_FIELD.replace(template) { m ->
+            val name = m.groupValues[1]
+            if (name == "ext") return@replace m.value
+            val cap = if (name == "id") ID_BYTES else FIELD_BYTES
+            val own = m.groupValues[2].toIntOrNull()
+            "%(" + name + ")." + minOf(own ?: cap, cap) + "B"
+        }
+
     private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'
 }

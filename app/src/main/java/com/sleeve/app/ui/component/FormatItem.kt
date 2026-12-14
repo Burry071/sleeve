@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.ui.theme.SealTheme
 import com.sleeve.app.util.Format
+import com.sleeve.app.util.FormatLabels
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.connectWithBlank
 import com.sleeve.app.util.connectWithDelimiter
@@ -214,6 +215,7 @@ fun SuggestedFormatItem(
     videoInfo: VideoInfo,
     formats: List<Format>,
     selected: Boolean = false,
+    showDetails: Boolean = true,
     onClick: () -> Unit = {},
 ) {
     val duration = videoInfo.duration ?: 0.0
@@ -236,6 +238,21 @@ fun SuggestedFormatItem(
         }
 
     val tbrText = totalTbr.toBitrateText()
+
+    if (!showDetails) {
+        val sizeText = if (totalFileSize > 0) totalFileSize.toFileSizeText() else ""
+        FormatItem(
+            modifier = modifier,
+            title = FormatLabels.suggestedTitle(formats, sizeText),
+            containsAudio = containsAudio,
+            containsVideo = containsVideo,
+            firstLineText = stringResource(R.string.format_kind_best),
+            secondLineText = "",
+            selected = selected,
+            onClick = onClick,
+        )
+        return
+    }
 
     val firstLineText = connectWithDelimiter(fileSizeText, tbrText, delimiter = " ")
 
@@ -265,11 +282,37 @@ fun FormatItem(
     formatInfo: Format,
     duration: Double,
     selected: Boolean = false,
+    showDetails: Boolean = true,
     outlineColor: Color = MaterialTheme.colorScheme.primary,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit = {},
 ) {
+
+    if (!showDetails) {
+        val bytes = FormatLabels.sizeBytes(formatInfo, duration)
+        val kindText =
+            when (FormatLabels.kind(formatInfo)) {
+                FormatLabels.Kind.VideoWithSound -> stringResource(R.string.format_kind_video_sound)
+                FormatLabels.Kind.VideoOnly -> stringResource(R.string.format_kind_video_only)
+                FormatLabels.Kind.AudioOnly -> stringResource(R.string.format_kind_audio)
+                FormatLabels.Kind.Other -> ""
+            }
+        FormatItem(
+            modifier = modifier,
+            title = FormatLabels.title(formatInfo, bytes?.toFileSizeText().orEmpty()),
+            containsAudio = formatInfo.containsAudio(),
+            containsVideo = formatInfo.containsVideo(),
+            firstLineText = kindText,
+            secondLineText = "",
+            outlineColor = outlineColor,
+            containerColor = containerColor,
+            selected = selected,
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
+        return
+    }
 
     with(formatInfo) {
         val vcodecText = vcodec?.substringBefore(delimiter = ".") ?: ""

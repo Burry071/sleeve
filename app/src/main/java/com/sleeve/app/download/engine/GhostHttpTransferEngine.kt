@@ -1,7 +1,6 @@
 package com.sleeve.app.download.engine
 
 import android.annotation.SuppressLint
-import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -10,6 +9,8 @@ import com.sleeve.app.App
 import com.sleeve.app.App.Companion.audioDownloadDir
 import com.sleeve.app.App.Companion.context
 import com.sleeve.app.App.Companion.videoDownloadDir
+import com.sleeve.app.download.isLowRamProfile
+import com.sleeve.app.download.ramInfo
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ghostengine.GhostEngine.TaskState
 import com.sleeve.app.util.DownloadUtil
@@ -328,14 +329,14 @@ internal object GhostHttpTransferEngine : TransferEngine {
         val videoInfo = job.videoInfo
         val taskId = job.taskId
 
-        if (!job.settings.engineEnabled && !preferences.galleryDirect) {
+        if (!(job.settings.engineEnabled && job.settings.ghostEnabled) && !preferences.galleryDirect) {
             Log.d(TRANSFER_TAG, "Ghost handoff skipped: engine disabled")
             return null
         }
         if (preferences.galleryDirect) {
             Log.d(TRANSFER_TAG, "Ghost handoff: gallery direct item")
         }
-        Log.d(TRANSFER_TAG, "Ghost handoff check: taskId=$taskId formatIdString=${preferences.formatIdString}")
+        Log.d(TRANSFER_TAG, "Ghost handoff check: ${taskIdForLog(taskId)} formatIdString=${preferences.formatIdString}")
 
         val eligibleFormat =
             with(preferences) {
@@ -380,7 +381,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 // unknown codecs (generic extractor reports acodec=null) are fine.
 
                 unsafeUrlRefusal(candidate.url!!)?.let {
-                    Log.w(TRANSFER_TAG, "Ghost refused: ${it.message}")
+                    Log.w(TRANSFER_TAG, "Ghost refused: ${redactUrls(it.message)}")
                     return Result.failure(it)
                 }
                 if (isManifestCandidate(candidate, videoInfo.extractorKey)) {
@@ -462,13 +463,13 @@ internal object GhostHttpTransferEngine : TransferEngine {
             enqueued.getOrElse {
                 Log.w(
                     TRANSFER_TAG,
-                    "Ghost engine unavailable, falling back to yt-dlp: ${it.message}",
+                    "Ghost engine unavailable, falling back to yt-dlp: ${redactUrls(it.message)}",
                 )
                 return null
             }
         ghostTasks[taskId] = engineTaskId
         recordTaskArtifact(taskId, downloadDir, fileName)
-        Log.i(TRANSFER_TAG, "Ghost engine took over $taskId -> $engineTaskId ($fileName)")
+        Log.i(TRANSFER_TAG, "Ghost engine took over ${taskIdForLog(taskId)} -> $engineTaskId")
         val engineStartedAtMs = System.currentTimeMillis()
         val defaultEngineName = if (subworkerCount > 1) "Ghost ${subworkerCount}x" else "Ghost"
 
@@ -534,7 +535,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
             // exact output exists and is non-empty before history/UI claim it.
             val produced = File(downloadDir, fileName)
             if (!produced.isFile || produced.length() == 0L) {
-                Log.w(TRANSFER_TAG, "Ghost reported COMPLETED without output: ${produced.absolutePath}")
+                Log.w(TRANSFER_TAG, "Ghost reported COMPLETED without output")
                 return Result.failure(
                     YoutubeDLException("Ghost engine: no output file produced")
                 )
@@ -559,7 +560,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
             )
         }
 
-        Log.w(TRANSFER_TAG, "Ghost engine failed for $taskId: ${outcome?.error}")
+        Log.w(TRANSFER_TAG, "Ghost engine failed for ${taskIdForLog(taskId)}: ${redactUrls(outcome?.error)}")
         val failure = planGhostFailure(outcome)
         val downloadDirFile = File(downloadDir)
         if (failure.keepCheckpoint) {
@@ -610,11 +611,8 @@ internal object GhostHttpTransferEngine : TransferEngine {
     }
 
     private fun resolveSubworkerCount(appContext: Context): Int {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return 8
-        val memInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memInfo)
-        return subworkersForRam(memInfo.totalMem, am.isLowRamDevice)
+        val ram = appContext.ramInfo() ?: return 8
+        return subworkersForRam(ram.totalBytes, ram.isLowRamDevice)
     }
 }
 
@@ -622,7 +620,6 @@ internal const val GHOST_ORPHAN_MAX_AGE_MS: Long = 7L * 24L * 60L * 60L * 1000L
 private val GHOST_PARTS_DIR_REGEX = Regex("^.+\\.parts-[0-9a-fA-F]{4,}$")
 private const val MAX_TRACKED_TASK_ARTIFACTS = 64
 private const val MAX_SWEEP_RECURSION_DEPTH = 32
-private const val GHOST_LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 
 internal data class TaskArtifactTarget(val downloadDir: String, val fileName: String)
 
@@ -685,7 +682,7 @@ internal fun unsafeUrlRefusal(url: String): Exception? =
     }
 
 internal fun subworkersForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
-    if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= GHOST_LOW_RAM_THRESHOLD_BYTES)) {
+    if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
         4
     } else {
         8

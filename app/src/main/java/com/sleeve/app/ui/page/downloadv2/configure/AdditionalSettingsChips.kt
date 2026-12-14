@@ -136,6 +136,14 @@ internal fun AdditionalSettings(
                 },
                 label = stringResource(R.string.create_thumbnail),
             )
+            VideoFilterChip(
+                selected = embedThumbnail,
+                enabled = selectedType != Command,
+                onClick = {
+                    onPreferencesChange(preference.copy(embedThumbnail = !embedThumbnail))
+                },
+                label = stringResource(R.string.add_cover_art),
+            )
         }
 
         if (FormatSelectionPolicy.showsAudioConversion(selectedType)) {

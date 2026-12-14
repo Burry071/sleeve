@@ -7,9 +7,11 @@ import com.sleeve.app.download.Task.DownloadState.ReadyWithInfo
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.FormatSelectionPolicy
+import com.sleeve.app.util.PlaylistEntry
 import com.sleeve.app.util.PlaylistResult
 import com.sleeve.app.util.VideoClip
 import com.sleeve.app.util.VideoInfo
+import java.util.UUID
 import kotlin.math.roundToInt
 
 object TaskFactory {
@@ -126,7 +128,13 @@ object TaskFactory {
                         uploader = entry.uploader ?: entry.channel ?: playlistResult.channel ?: "",
                         thumbnailUrl = (entry.thumbnails?.lastOrNull()?.url) ?: "",
                     )
-                val task = Task(url = playlistUrl, preferences = preferences, type = Task.TypeInfo.Playlist(index))
+                val ownUrl = entryOwnUrl(playlistUrl, entry)
+                val task =
+                    Task(
+                        url = ownUrl ?: playlistUrl,
+                        preferences = preferences,
+                        type = Task.TypeInfo.Playlist(index, ownUrl = ownUrl != null),
+                    )
                 val state =
                     Task.State(
                         downloadState = Idle,
@@ -138,6 +146,57 @@ object TaskFactory {
             }
 
         return taskList
+    }
+
+    /**
+     * The entry's own page, when yt-dlp listed the entry as a link it would follow itself
+     * (_type url or url_transparent). Entries it resolved in place, such as an Instagram
+     * carousel's media files or an X post's clips, stay on the list url and are picked by index.
+     */
+    internal fun entryOwnUrl(listUrl: String, entry: PlaylistEntry): String? {
+        if (entry.type != "url" && entry.type != "url_transparent") return null
+        val url = entry.url?.trim().orEmpty()
+        val web = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+        return url.takeIf { web && it != listUrl.trim() }
+    }
+
+    /** The group a list is queued as, so its rows sit together like every other batch. */
+    fun listBatch(result: PlaylistResult): BatchInfo =
+        BatchInfo(
+            id = UUID.randomUUID().toString(),
+            title =
+                result.title?.takeIf { it.isNotBlank() }
+                    ?: result.originalUrl
+                    ?: result.webpageUrl
+                    ?: "Playlist",
+            provider = result.extractorKey ?: "Playlist",
+        )
+
+    /** One job per picked entry of a list, all in [preferences]' format, as one batch. */
+    @CheckResult
+    fun createListJobs(
+        listUrl: String,
+        indexList: List<Int>,
+        result: PlaylistResult,
+        preferences: DownloadPreferences,
+        numbering: Boolean,
+    ): List<TaskWithState> =
+        stampBatch(
+            tasks = createWithPlaylistResult(listUrl, indexList, result, preferences),
+            preferences = preferences,
+            batch = listBatch(result),
+            numbering = numbering,
+        )
+
+    /** Every entry of [result], which [task]'s plain link turned out to be, in its format. */
+    @CheckResult
+    internal fun splitIntoEntries(task: Task, result: PlaylistResult, numbering: Boolean): List<TaskWithState> {
+        val count = result.entries.orEmpty().size
+        if (count == 0) return emptyList()
+        val all = (1..count).toList()
+        // One entry is one job, not a batch of one.
+        if (count == 1) return createWithPlaylistResult(task.url, all, result, task.preferences)
+        return createListJobs(task.url, all, result, task.preferences, numbering)
     }
 
     /**
@@ -175,6 +234,7 @@ object TaskFactory {
                             title = metadata.title,
                             uploader = metadata.artist,
                             duration = (metadata.durationMs / 1000L).toInt(),
+                            thumbnailUrl = metadata.cover.ifBlank { null },
                         ),
                 )
             TaskWithState(task, state)

@@ -142,4 +142,28 @@ class RedditResolverTest {
             )
         assertEquals("test-What_the_ _wild_ filename_.png", RedditResolver.parsePostJson(weird, "u")[0].filename)
     }
+
+    @Test
+    fun `redirects stay on https reddit hosts so the cookie header never leaves reddit`() {
+        val from = "https://www.reddit.com/comments/abc.json"
+        assertEquals(
+            "https://old.reddit.com/comments/abc.json",
+            RedditResolver.redditRedirectTarget(from, "https://old.reddit.com/comments/abc.json"),
+        )
+        assertEquals(
+            "https://www.reddit.com/r/gifs/comments/abc.json",
+            RedditResolver.redditRedirectTarget(from, "/r/gifs/comments/abc.json"),
+        )
+        for (bad in
+            listOf(
+                "https://evil.example.com/steal",
+                "https://reddit.com.evil.example.com/x",
+                "https://notreddit.com/x",
+                "http://www.reddit.com/comments/abc.json",
+                "ftp://www.reddit.com/x",
+            )) {
+            assertEquals(bad, null, RedditResolver.redditRedirectTarget(from, bad))
+        }
+        assertEquals(null, RedditResolver.redditRedirectTarget(from, null))
+    }
 }

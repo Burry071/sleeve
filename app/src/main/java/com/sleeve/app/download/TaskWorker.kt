@@ -3,6 +3,8 @@ package com.sleeve.app.download
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.sleeve.app.util.SafDocumentPaths
+import java.util.concurrent.ConcurrentHashMap
 import android.util.Log
 import com.sleeve.app.App
 import com.sleeve.app.R
@@ -16,21 +18,31 @@ import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.RestartableAction.Download
 import com.sleeve.app.download.Task.RestartableAction.FetchInfo
 import com.sleeve.app.download.Task.TypeInfo
+import com.sleeve.app.download.engine.CatalogArt
+import com.sleeve.app.download.engine.CatalogTags
 import com.sleeve.app.download.engine.DRM_UNSUPPORTED_MESSAGE
 import com.sleeve.app.download.engine.DirectMedia
 import com.sleeve.app.download.engine.DrmProtectedStreamException
+import com.sleeve.app.download.engine.PlaylistUrlException
 import com.sleeve.app.download.engine.PreferredEngine
 import com.sleeve.app.download.engine.SessionHeaderVault
 import com.sleeve.app.download.engine.StreamClassifier
+import com.sleeve.app.download.engine.captureRequestHeaders
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.download.engine.routeForClassification
+import com.sleeve.app.download.engine.taskIdForLog
+import com.sleeve.app.pythonbridge.SpotifyBridge
 import com.sleeve.app.util.AudioVerify
 import com.sleeve.app.util.DownloadErrorMessages
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.LiveGate
 import com.sleeve.app.util.M4bTagOverrides
+import com.sleeve.app.util.PLAYLIST_NUMBERING
+import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.Truncation
 import com.sleeve.app.util.VerifyResult
+import com.sleeve.app.util.YoutubeDLInfo
 import com.sleeve.app.util.makeToast
 import com.sleeve.app.util.toDurationText
 import com.yausername.youtubedl_android.YoutubeDL
@@ -123,6 +135,13 @@ internal class TaskWorker(
     private val swapCoordinator: MatchSwapCoordinator,
     private val auditCookieState: (Task) -> Unit,
     private val searchOverrideFor: (String) -> String,
+    private val enqueueJob: (TaskFactory.TaskWithState) -> Unit = {},
+    private val removeTask: (Task) -> Boolean = { false },
+    private val listLink: (String, DownloadUtil.DownloadPreferences, String) -> Result<YoutubeDLInfo> =
+        { url, preferences, processId ->
+            DownloadUtil.getPlaylistOrVideoInfo(url, preferences, processId = processId, noPlaylist = true)
+        },
+    private val listNumbering: () -> Boolean = { PLAYLIST_NUMBERING.getBoolean() },
 ) {
     /** Suffix source for yt-dlp process ids; never reused within this process. */
     private val processSequence = AtomicLong()
@@ -174,11 +193,17 @@ internal class TaskWorker(
                             // Blank lets the builder derive a real name from the URL
                             // path instead of showing the whole URL as the title.
                             title = task.preferences.newTitle,
+                            contentLength = DownloadUtil.directLengthProbe(task.preferences),
                         )
                     val synth = (direct as? DirectMedia.DirectInfoResult.Ready)?.info
                     if (synth != null) {
                         store.setVideoInfo(task, synth)
-                        store.setViewState(task, Task.ViewState.fromVideoInfo(synth))
+                        // The row names the file ("AbC123.jpg"), not its bare id.
+                        store.setViewState(
+                            task,
+                            Task.ViewState.fromVideoInfo(synth)
+                                .let { it.copy(title = synth.filename?.ifBlank { null } ?: it.title) },
+                        )
                         // No explicit download() here: writing ReadyWithInfo
                         // wakes doYourWork, which starts the download. Calling
                         // it from inside the job raced the scheduler's pick of
@@ -231,7 +256,11 @@ internal class TaskWorker(
                     state is FetchingInfo && state.job === runJob
                 }
                 val classification =
-                    StreamClassifier.classify(task.url, enforceSsrfDnsOnConnect = true)
+                    StreamClassifier.classify(
+                        task.url,
+                        enforceSsrfDnsOnConnect = true,
+                        requestHeaders = captureRequestHeaders(task.preferences),
+                    )
                 if (!isThisAttempt(store.downloadStateOf(task))) return@launch
                 // Both stop here; neither is handed to another client.
                 if (classification.blockedBySsrf || classification.unresolvedHost != null) {
@@ -354,9 +383,29 @@ internal class TaskWorker(
         }
     }
 
+    private val splitter = ListSplitter(store, listLink, listNumbering, enqueueJob, removeTask)
+
+    private fun splitList(task: Task, isThisAttempt: (DownloadState) -> Boolean) {
+        splitter
+            .split(task, nextProcessId(task.id)) { isThisAttempt(store.downloadStateOf(task)) }
+            .onFailure { failure ->
+                val friendly = DownloadErrorMessages.asFriendly(failure)
+                store.applyTransition(
+                    task,
+                    Error(
+                        throwable = friendly,
+                        action = FetchInfo,
+                        message = errorText(appContext, failure, friendly),
+                        reason = DownloadErrorMessages.errorReasonOf(friendly),
+                    ),
+                    isThisAttempt,
+                )
+            }
+    }
+
     private suspend fun runFetchInfo(task: Task, runJob: Job?) {
         val taskInfo = task.type
-        val playlistIndex = if (taskInfo is TypeInfo.Playlist) taskInfo.index else null
+        val playlistIndex = task.listItem.takeIf { it != 0 }
         val isThisAttempt = { state: DownloadState ->
             state is FetchingInfo && state.job === runJob
         }
@@ -366,6 +415,9 @@ internal class TaskWorker(
                 playlistIndex = playlistIndex,
                 preferences = task.preferences,
                 taskKey = task.id,
+                // A plain link that is a list fails fast here and is split below, instead of
+                // extracting every entry into one row.
+                flatList = taskInfo == TypeInfo.URL,
             )
             // Ahead of onSuccess on purpose: a throw inside onSuccess
             // escapes the chain without reaching the chained onFailure.
@@ -388,6 +440,10 @@ internal class TaskWorker(
             }
             .onFailure { throwable ->
                 if (throwable is YoutubeDL.CanceledException) {
+                    return@onFailure
+                }
+                if (throwable is PlaylistUrlException && taskInfo == TypeInfo.URL) {
+                    splitList(task, isThisAttempt)
                     return@onFailure
                 }
                 if (task.preferences.galleryDirect) {
@@ -452,7 +508,13 @@ internal class TaskWorker(
                     )
                     .onSuccess { resolved ->
                         store.setVideoInfo(task, resolved.videoInfo)
-                        store.setViewState(task, Task.ViewState.fromVideoInfo(resolved.videoInfo))
+                        // The row shows the song's album art, not the video's thumbnail.
+                        val cover =
+                            if (track.provider.equals("Spotify", ignoreCase = true)) catalogCover(task, track) else ""
+                        store.setViewState(
+                            task,
+                            Task.ViewState.fromVideoInfo(resolved.videoInfo).withCatalogCover(cover),
+                        )
                         store.setMatch(task, resolved.match)
                         setLiveNotice(appContext, store, task, resolved.videoInfo.liveStatus)
                         // A held book finishes without ReadyWithInfo, so the
@@ -511,10 +573,13 @@ internal class TaskWorker(
                 var localDurationMs = 0L
                 val completedNotes = mutableListOf<CompletedNote>()
                 val m4bTagOverrides = (task.type as? TypeInfo.MetadataTrack)?.toM4bTagOverrides()
+                val throttle = ProgressThrottle()
                 App.enginesReady.await()
                 DownloadUtil.downloadVideo(
                         videoInfo = store.stateOf(task).videoInfo,
                         taskId = task.id,
+                        playlistUrl = if (task.listItem != 0) task.url else "",
+                        playlistItem = task.listItem,
                         downloadPreferences = task.preferences,
                         processIdFactory = { nextProcessId(task.id) },
                         onProcessStarted = { processId ->
@@ -532,7 +597,7 @@ internal class TaskWorker(
                         progressCallback = { progressPercentage, _, text ->
                             val progress = progressPercentage / 100f
                             val preState = store.downloadStateOf(task)
-                            if (preState is Running) {
+                            if (preState is Running && throttle.shouldEmit(progress)) {
                                 store.applyTransition(
                                     task,
                                     preState.copy(progress = progress, progressText = text),
@@ -551,11 +616,13 @@ internal class TaskWorker(
                         if (!retryable) throw throwable
                         Log.w(
                             TAG,
-                            "aria2c failed, retrying with the built-in downloader: ${throwable.message?.take(120)}",
+                            "aria2c failed, retrying with the built-in downloader: ${redactUrls(throwable.message?.take(120))}",
                         )
                         DownloadUtil.downloadVideo(
                                 videoInfo = store.stateOf(task).videoInfo,
                                 taskId = task.id,
+                                playlistUrl = if (task.listItem != 0) task.url else "",
+                                playlistItem = task.listItem,
                                 downloadPreferences = task.preferences.copy(aria2c = false),
                                 processIdFactory = { nextProcessId(task.id) },
                                 onProcessStarted = { processId ->
@@ -574,7 +641,7 @@ internal class TaskWorker(
                                 progressCallback = { progressPercentage, _, text ->
                                     val progress = progressPercentage / 100f
                                     val preState = store.downloadStateOf(task)
-                                    if (preState is Running) {
+                                    if (preState is Running && throttle.shouldEmit(progress)) {
                                         store.applyTransition(
                                             task,
                                             preState.copy(
@@ -596,6 +663,7 @@ internal class TaskWorker(
                         val expectedMs =
                             currentState.videoInfo?.duration?.toLong()?.times(1000L) ?: 0L
                         val live = currentState.notice != null
+                        newPath?.let { embedCatalogArt(task, it) }
                         val probed = newPath?.let { enrichWithCompletedFile(task, it) } ?: 0
                         val truncation =
                             Truncation.warningRes(
@@ -814,9 +882,9 @@ internal class TaskWorker(
         }
     }
 
-    fun cancel(task: Task): Boolean {
+    fun cancel(task: Task, paused: Boolean = false): Boolean {
         val preState = store.downloadStateOf(task)
-        val next = TaskTransitions.cancelTarget(preState) ?: return false
+        val next = TaskTransitions.cancelTarget(preState, paused) ?: return false
         // Any of the three workers may own this task: a yt-dlp process, a
         // Ghost engine transfer, or an N_m3u8DL-RE run. yt-dlp is keyed by the
         // current attempt id; the embedded engines are keyed by the stable
@@ -909,7 +977,7 @@ internal class TaskWorker(
         val verdict = if (result.ok) "ok" else "mismatch"
         val measured = "${result.actualMs / 1000L}s of ${result.expectedMs / 1000L}s"
         val line = "verify: $verdict: ${result.reason.ifBlank { "within tolerance" }} ($measured)"
-        Log.i(TAG, "${task.id} $line")
+        Log.i(TAG, "${taskIdForLog(task.id)} ${redactUrls(line)}")
         TaskAuditLog.append(task.id, line)
         val currentMatch = store.stateOf(task).match
         store.setMatch(
@@ -987,6 +1055,97 @@ internal class TaskWorker(
             }
             .getOrNull() ?: 0
 
+    /** Album art found for a catalogue song this run, by task id; looked up once. */
+    private val catalogCovers = ConcurrentHashMap<String, String>()
+
+    /** The song's album art: the listing's, else one lookup by song id. */
+    private fun catalogCover(task: Task, track: TypeInfo.MetadataTrack): String =
+        track.cover.ifBlank {
+            catalogCovers.getOrPut(task.id) {
+                track.trackId.takeIf { it.isNotBlank() }?.let(SpotifyBridge::coverFor).orEmpty()
+            }
+        }
+
+    /**
+     * A matched Spotify song gets Spotify's own title, artists, album, track number and
+     * album art instead of the video's. Art the listing lacked (playlist rows) is looked
+     * up by song id. Best effort: any failure keeps the file as downloaded.
+     */
+    private suspend fun embedCatalogArt(task: Task, path: String) {
+        val track = task.type as? TypeInfo.MetadataTrack ?: return
+        if (!track.provider.equals("Spotify", ignoreCase = true)) return
+        withContext(Dispatchers.IO) {
+            // A file published to an SD-card folder is a document, not a path: tag a private
+            // copy and write it back, instead of skipping the song without a word.
+            val document = path.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            val extension =
+                (if (document != null) SafDocumentPaths.externalStoragePath(path) ?: Uri.decode(path) else path)
+                    .substringAfterLast('/')
+                    .substringAfterLast('.', "")
+            if (!CatalogArt.supports(extension)) return@withContext
+            val workDir = File(appContext.cacheDir, "catalog_art").apply { mkdirs() }
+            val file =
+                if (document == null) File(path)
+                else
+                    File(workDir, "song." + extension).also { copy ->
+                        val copied =
+                            runCatching {
+                                    appContext.contentResolver.openInputStream(document)?.use { input ->
+                                        copy.outputStream().use { input.copyTo(it) }
+                                    }
+                                }
+                                .getOrNull()
+                        if (copied == null) copy.delete()
+                    }
+            if (!file.isFile) {
+                TaskAuditLog.append(task.id, "tags: file not readable, catalogue tags skipped")
+                return@withContext
+            }
+            val coverUrl = catalogCover(task, track)
+            val image = coverUrl.takeIf { it.isNotBlank() }?.let(CatalogArt::fetchCover)
+            val libDir = appContext.applicationInfo.nativeLibraryDir ?: return@withContext
+            val ffmpeg = File(libDir, "libffmpeg.so")
+            if (!ffmpeg.exists()) return@withContext
+            val libs =
+                File(appContext.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
+                    .absolutePath
+            val tags =
+                CatalogTags(
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    track = track.trackNumber,
+                    coverUrl = coverUrl,
+                )
+            var done =
+                CatalogArt.embed(
+                    ffmpeg.absolutePath,
+                    mapOf("LD_LIBRARY_PATH" to libs),
+                    file,
+                    tags,
+                    image,
+                    workDir = workDir,
+                )
+            if (document != null) {
+                if (done) {
+                    done =
+                        runCatching {
+                                appContext.contentResolver.openOutputStream(document, "wt")?.use { out ->
+                                    file.inputStream().use { it.copyTo(out) }
+                                } != null
+                            }
+                            .getOrDefault(false)
+                }
+                file.delete()
+            }
+            val note =
+                if (!done) "tags: catalogue tags not written"
+                else if (image != null) "tags: catalogue tags written with album art"
+                else "tags: catalogue tags written, no album art"
+            TaskAuditLog.append(task.id, note)
+        }
+    }
+
     /**
      * Catalogue tags for the export, when the file came from a matched metadata
      * track. A blank field stays blank: an absent album is never filled with the
@@ -1002,3 +1161,7 @@ internal class TaskWorker(
             track = if (index > 0) index + 1 else null,
         )
 }
+
+/** For an item read from its list by index, its position; 0 for everything else. */
+internal val Task.listItem: Int
+    get() = (type as? TypeInfo.Playlist)?.takeUnless { it.ownUrl }?.index ?: 0

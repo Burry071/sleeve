@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.SignalCellular4Bar
 import androidx.compose.material.icons.rounded.SignalWifi4Bar
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VideoFile
-import androidx.compose.material.icons.rounded.ViewComfy
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +29,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,15 +41,14 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.ui.common.Route
-import com.sleeve.app.ui.common.intState
 import com.sleeve.app.ui.common.rememberBatterySettings
 import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.ui.component.PreferencesHintCard
 import com.sleeve.app.ui.component.SettingItem
 import com.sleeve.app.util.EXTRACT_AUDIO
+import com.sleeve.app.util.NetworkPolicy
 import com.sleeve.app.util.PreferenceUtil.getBoolean
-import com.sleeve.app.util.PreferenceUtil.updateInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,7 +139,7 @@ fun SettingsPage(onNavigateBack: () -> Unit, onNavigateTo: (String) -> Unit) {
                         title = stringResource(id = R.string.network),
                         description = stringResource(id = R.string.network_settings_desc),
                         icon =
-                            if (App.connectivityManager.isActiveNetworkMetered)
+                            if (NetworkPolicy.isMetered(App.connectivityManager))
                                 Icons.Rounded.SignalCellular4Bar
                             else Icons.Rounded.SignalWifi4Bar,
                     ) {
@@ -165,13 +162,6 @@ fun SettingsPage(onNavigateBack: () -> Unit, onNavigateTo: (String) -> Unit) {
                         icon = Icons.Rounded.Palette,
                     ) {
                         onNavigateTo(Route.APPEARANCE)
-                    }
-                    SettingItem(
-                        title = stringResource(id = R.string.interface_and_interaction),
-                        description = stringResource(id = R.string.settings_before_download),
-                        icon = Icons.Rounded.ViewComfy,
-                    ) {
-                        onNavigateTo(Route.INTERACTION)
                     }
                 }
             }

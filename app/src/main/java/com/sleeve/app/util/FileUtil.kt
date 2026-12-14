@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Log
@@ -95,13 +96,61 @@ object FileUtil {
         }
     }
 
+    /**
+     * Shows [dir] in the system file manager. The folder opens as a document on shared storage;
+     * a file manager that can't view it gets the system folder picker started at [dir] instead.
+     * Folders outside shared storage get a toast.
+     */
+    fun openFolder(dir: String) {
+        val uri =
+            folderDocumentId(dir)?.let {
+                DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, it)
+            }
+        val opened =
+            uri != null &&
+                (startFolderIntent(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                ) ||
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        startFolderIntent(
+                            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                                .putExtra(DocumentsContract.EXTRA_INITIAL_URI, uri)
+                        ))
+        if (!opened) ToastUtil.makeToast(context.getString(R.string.file_unavailable))
+    }
+
+    private fun startFolderIntent(intent: Intent): Boolean =
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .isSuccess
+
+    /**
+     * "primary:Download/Sleeve" for a path under the phone's shared storage [root], else null.
+     */
+    internal fun folderDocumentId(dir: String, root: String = sharedStorageRoot()): String? {
+        val base = root.trimEnd('/')
+        val trimmed = dir.trimEnd('/')
+        return when {
+            trimmed == base -> "primary:"
+            trimmed.startsWith("$base/") -> "primary:" + trimmed.removePrefix("$base/")
+            else -> null
+        }
+    }
+
+    /** The current user's shared storage; differs from /storage/emulated/0 in other profiles. */
+    private fun sharedStorageRoot(): String =
+        runCatching { Environment.getExternalStorageDirectory()?.path }.getOrNull()
+            ?: "/storage/emulated/0"
+
+    private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+
     suspend fun openFile(path: String, onFailureCallback: (Throwable) -> Unit) {
         runCatching {
                 createIntentForOpeningFile(path)?.run { context.startActivity(this) }
                     ?: throw IOException("no activity can open $path")
             }
             .onFailure {
-                Log.w(TAG, "open failed for $path: ${it.message}")
+                Log.w(TAG, "open failed: ${it.javaClass.simpleName}")
                 onFailureCallback(it)
             }
     }
@@ -137,7 +186,7 @@ object FileUtil {
                 return it
             }
             .onFailure {
-                Log.d(TAG, "not under a provider root, staging for sharing: ${file.absolutePath}")
+                Log.d(TAG, "not under a provider root, staging for sharing")
             }
 
         return withContext(Dispatchers.IO) {
@@ -146,7 +195,7 @@ object FileUtil {
                     FileProvider.getUriForFile(context, context.getFileProvider(), staged)
                 }
                 .onFailure {
-                    Log.e(TAG, "share staging failed for ${file.absolutePath}: ${it.message}")
+                    Log.e(TAG, "share staging failed: ${it.javaClass.simpleName}")
                 }
                 .getOrNull()
         }
@@ -208,7 +257,7 @@ object FileUtil {
         source.copyTo(target, overwrite = true)
         // Housekeeping never blocks the share that is already in flight.
         runCatching { purgeStagedShareFiles() }
-            .onFailure { Log.w(TAG, "staged share purge failed: ${it.message}") }
+            .onFailure { Log.w(TAG, "staged share purge failed: ${it.javaClass.simpleName}") }
         return target
     }
 
@@ -592,7 +641,7 @@ object FileUtil {
                 mkdirs()
                 resolve(fileName).apply { this@apply.createNewFile() }
             }
-            .onFailure { it.printStackTrace() }
+            .onFailure { Log.w(TAG, "could not create a file: ${it.javaClass.simpleName}") }
 
     fun writeContentToFile(content: String, file: File): File = file.apply { writeText(content) }
 

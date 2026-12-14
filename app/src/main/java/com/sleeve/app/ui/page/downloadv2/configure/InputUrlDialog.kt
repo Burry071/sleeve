@@ -1,5 +1,6 @@
 package com.sleeve.app.ui.page.downloadv2.configure
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.LocalIndication
@@ -75,12 +76,14 @@ import com.sleeve.app.ui.component.OutlinedDismissButton
 import com.sleeve.app.ui.component.SealDialog
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import com.sleeve.app.ui.theme.ErrorTonalPalettes
+import com.sleeve.app.util.DownloadType
 import com.sleeve.app.util.findURLsFromString
 
 @Composable
 fun InputUrlPage(
     modifier: Modifier = Modifier,
     config: Config,
+    selectedType: DownloadType? = null,
     onConfigUpdate: (Config) -> Unit,
     onActionPost: (Action) -> Unit,
 ) {
@@ -100,6 +103,7 @@ fun InputUrlPage(
     InputUrlPageImpl(
         modifier = modifier,
         urlListFromClipboard = urlList,
+        linkLabel = inputLinkLabel(selectedType),
         savedLinks = savedLinks,
         onSaveLink = { savedLinks.add(it) },
         onRemoveSavedLink = { savedLinks.remove(it) },
@@ -129,6 +133,7 @@ private fun InputUrlPreview() {
 private fun InputUrlPageImpl(
     modifier: Modifier = Modifier,
     urlListFromClipboard: List<String>,
+    @StringRes linkLabel: Int = R.string.video_url,
     savedLinks: List<String> = emptyList(),
     onSaveLink: (String) -> Unit = {},
     onRemoveSavedLink: (String) -> Unit = {},
@@ -149,7 +154,7 @@ private fun InputUrlPageImpl(
             value = url,
             onValueChange = { url = it },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).padding(horizontal = 32.dp),
-            label = { Text(stringResource(R.string.video_url)) },
+            label = { Text(stringResource(linkLabel)) },
             maxLines = 3,
             trailingIcon = {
                 if (url.isNotEmpty()) {
@@ -546,3 +551,12 @@ private fun SavedUrlDialogImpl(
         },
     )
 }
+
+/** The address field asks for the kind of link the current section downloads. */
+@StringRes
+internal fun inputLinkLabel(type: DownloadType?): Int =
+    when (type) {
+        DownloadType.Playlist -> R.string.playlist_link
+        DownloadType.Audio -> R.string.audio_link
+        else -> R.string.video_url
+    }

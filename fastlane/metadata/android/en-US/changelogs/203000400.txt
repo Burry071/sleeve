@@ -1,0 +1,9 @@
+2.3.0
+Playlists, browser and matching fixes
+• Playlists work the same on every site: pick Audio or Video and every song or video in the list downloads in that format.
+• The in-app browser blocks ads with EasyList and EasyPrivacy, and lists each video once in Detected streams.
+• Better Spotify matching, including titles like "Song - Remastered".
+• Dailymotion works again (yt-dlp 2026.12.12).
+• Long titles keep the video id in the file name, so two videos never overwrite each other.
+• A video post opened from the Pictures tab goes to the normal download sheet.
+• Removed two settings that did nothing.

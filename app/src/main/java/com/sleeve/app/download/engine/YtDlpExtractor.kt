@@ -2,14 +2,12 @@ package com.sleeve.app.download.engine
 
 import android.util.Log
 import androidx.annotation.CheckResult
-import com.sleeve.app.App.Companion.context
 import com.sleeve.app.R
 import com.sleeve.app.download.model.DownloadPreferences
 import com.sleeve.app.download.model.DownloadPreferencesFactory
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.PlaylistResult
 import com.sleeve.app.util.PreferenceUtil.getBoolean
-import com.sleeve.app.util.ToastUtil
 import com.sleeve.app.util.USER_AGENT
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.YoutubeDLInfo
@@ -19,6 +17,13 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.YoutubeDLResponse
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * yt-dlp info extraction and custom-command request helpers extracted from [DownloadUtil].
@@ -56,6 +61,8 @@ internal object YtDlpExtractor {
         customUserAgentEnabled: Boolean = USER_AGENT.getBoolean(),
         applyCookies: YoutubeDLRequest.(String) -> YoutubeDLRequest = { enableCookies(it) },
         playlistEnd: Int? = null,
+        streamRows: Boolean = false,
+        noPlaylist: Boolean = false,
     ): YoutubeDLRequest =
         YoutubeDLRequest(playlistURL)
             .maybeRedditUserAgent(playlistURL, customUserAgentEnabled)
@@ -64,10 +71,14 @@ internal object YtDlpExtractor {
                 // yt-dlp's own client selection like every other rung.
                 // addOption("--compat-options", "no-youtube-unavailable-videos")
                 addOption("--flat-playlist")
+                // A watch?v=X&list=Y link is video X unless the user asked for the list.
+                if (noPlaylist) addOption("--no-playlist")
                 if (playlistEnd != null) {
                     addOption("--playlist-end", playlistEnd)
                 }
-                addOption("--dump-single-json")
+                // -j prints one row per entry as yt-dlp lists them, so the
+                // selection page can fill in while a long playlist loads.
+                addOption(if (streamRows) "-j" else "--dump-single-json")
                 addOption("-o", DownloadUtil.BASENAME)
                 addOption("-R", "1")
                 addOption("--socket-timeout", "5")
@@ -93,12 +104,16 @@ internal object YtDlpExtractor {
         silent: Boolean = false,
         processId: String? = null,
         playlistEnd: Int? = null,
+        noPlaylist: Boolean = false,
     ): Result<YoutubeDLInfo> =
         YoutubeDL.runCatching {
-            if (!silent) {
-                ToastUtil.makeToastSuspend(context.getString(R.string.fetching_playlist_info))
-            }
-            val request = buildPlaylistOrVideoInfoRequest(playlistURL, downloadPreferences, playlistEnd = playlistEnd)
+            val request =
+                buildPlaylistOrVideoInfoRequest(
+                    playlistURL,
+                    downloadPreferences,
+                    playlistEnd = playlistEnd,
+                    noPlaylist = noPlaylist,
+                )
             // The task id lets a canceled match kill its yt-dlp search through
             // destroyProcessById; playlist browsing keeps the URL key.
             // Receiver-style call: there is no getInstance() to grep for, so wrap it explicitly.
@@ -111,6 +126,55 @@ internal object YtDlpExtractor {
         }
             .let { GuardProxy.redactResult(it) }
 
+    /**
+     * Lists [playlistURL] row by row. [onRows] gets a growing snapshot at most every
+     * [ROW_EMIT_MS]. A list that fails partway fails with [ListingStoppedException], which
+     * carries the rows it got so the picker can offer them with a retry.
+     */
+    @CheckResult
+    fun streamPlaylistOrVideoInfo(
+        playlistURL: String,
+        downloadPreferences: DownloadPreferences,
+        processId: String,
+        onRows: (PlaylistResult) -> Unit,
+        noPlaylist: Boolean = false,
+    ): Result<YoutubeDLInfo> {
+        val stream = PlaylistStream(playlistURL)
+        var lastEmit = 0L
+        val run =
+            YoutubeDL.runCatching {
+                val request =
+                    buildPlaylistOrVideoInfoRequest(
+                        playlistURL,
+                        downloadPreferences,
+                        streamRows = true,
+                        noPlaylist = noPlaylist,
+                    )
+                ytdlpEngineGate.use {
+                    execute(request, processId) { _, _, line ->
+                        if (stream.accept(line)) {
+                            val now = System.currentTimeMillis()
+                            if (stream.size == 1 || now - lastEmit >= ROW_EMIT_MS) {
+                                lastEmit = now
+                                onRows(stream.snapshot())
+                            }
+                        }
+                    }
+                }
+            }
+        listingResult(if (stream.size > 0) stream.snapshot() else null, run.exceptionOrNull())?.let {
+            return it
+        }
+        return GuardProxy.redactResult(
+            run.mapCatching { response ->
+                stream.video
+                    ?: DownloadUtil.jsonFormat.decodeFromString<VideoInfo>(response.out)
+            }
+        )
+    }
+
+    private const val ROW_EMIT_MS = 250L
+
     internal fun buildVideoInfoRequest(
         url: String,
         clients: String?,
@@ -118,6 +182,8 @@ internal object YtDlpExtractor {
         preferences: DownloadPreferences,
         customUserAgentEnabled: Boolean = USER_AGENT.getBoolean(),
         applyCookies: YoutubeDLRequest.(String) -> YoutubeDLRequest = { enableCookies(it) },
+        sessionCookie: String = "",
+        flatList: Boolean = false,
     ): YoutubeDLRequest =
         with(preferences) {
             val youtubeArgs =
@@ -143,6 +209,11 @@ internal object YtDlpExtractor {
                     if (cookies) {
                         applyCookies(userAgentString)
                     }
+                    addCaptureHeaders(
+                        referer = referer,
+                        userAgent = if (referer.isNotBlank() && !cookies) userAgentString else "",
+                        cookie = sessionCookie,
+                    )
                     applyNetworkRouting(url, this@with)
                     if (autoSubtitle) {
                         addOption("--write-auto-subs")
@@ -154,7 +225,12 @@ internal object YtDlpExtractor {
                         addOption("--dump-single-json")
                     }
                     addOption("-R", "1")
-                    addOption("--no-playlist")
+                    // An item picked by index is read from its list. --no-playlist would turn a
+                    // watch?v=X&list=Y link into video X for every index.
+                    if (playlistIndex == null) addOption("--no-playlist")
+                    // A pure list URL ignores --no-playlist. Listing it flat
+                    // takes seconds; extracting every entry takes minutes.
+                    if (flatList && playlistIndex == null) addOption("--flat-playlist")
                     addOption("--socket-timeout", "5")
                 }
         }
@@ -163,12 +239,13 @@ internal object YtDlpExtractor {
     internal fun getVideoInfo(
         request: YoutubeDLRequest,
         taskKey: String? = null,
+        rejectPlaylist: Boolean = false,
     ): Result<VideoInfo> =
         request
             .runCatching {
                 val response: YoutubeDLResponse =
                     ytdlpEngineGate.use { YoutubeDL.getInstance().execute(request, taskKey, null) }
-                DownloadUtil.jsonFormat.decodeFromString<VideoInfo>(response.out)
+                decodeVideoInfo(response.out, rejectPlaylist)
             }
             // Debug (-v) stderr lands in the exception message and echoes the
             // --proxy URL; mask the guard secret before anything stores it.
@@ -180,6 +257,7 @@ internal object YtDlpExtractor {
         playlistIndex: Int? = null,
         taskKey: String? = null,
         preferences: DownloadPreferences = DownloadPreferencesFactory.createFromPreferences(),
+        flatList: Boolean = false,
     ): Result<VideoInfo> {
         // Extraction clients rotate on failure: YouTube's bot checks and
         // rate limits are client-specific, so a request yt-dlp's default
@@ -197,10 +275,13 @@ internal object YtDlpExtractor {
                             clients = clients,
                             playlistIndex = playlistIndex,
                             preferences = preferences,
+                            sessionCookie =
+                                taskKey?.let { SessionHeaderVault.headersForTarget(it, url)["Cookie"] }.orEmpty(),
+                            flatList = flatList,
                         )
                     }
                     .getOrElse { return Result.failure(it) }
-            val result = getVideoInfo(request, taskKey)
+            val result = getVideoInfo(request, taskKey, rejectPlaylist = flatList)
             if (result.isSuccess) {
                 // Only a rung that worked is worth replaying at download
                 // time; a null win must be replayable too, so it is
@@ -210,6 +291,8 @@ internal object YtDlpExtractor {
             }
             lastFailure = result.exceptionOrNull()
             if (lastFailure is YoutubeDL.CanceledException) return Result.failure(lastFailure!!)
+            // Every rung would list the same playlist again.
+            if (lastFailure is PlaylistUrlException) return Result.failure(lastFailure!!)
             // A guard-proxy block is terminal: every rung would hit the
             // same 403. An origin 403 is client-specific and keeps the
             // ladder moving, which is the whole point of the ladder.
@@ -219,7 +302,7 @@ internal object YtDlpExtractor {
             Log.w(
                 TRANSFER_TAG,
                 "extraction failed${clients?.let { " (client $it)" } ?: ""}, " +
-                    "ladder continues: ${GuardProxy.redact(lastFailure?.message.orEmpty()).take(160)}",
+                    "ladder continues: ${redactUrls(GuardProxy.redact(lastFailure?.message.orEmpty()).take(160))}",
             )
         }
         return Result.failure(
@@ -373,3 +456,43 @@ internal object YtDlpExtractor {
             }
         }
 }
+
+/** The URL is a playlist, not one item. The caller opens playlist selection. */
+class PlaylistUrlException : Exception("playlist url")
+
+/** The listing failed after [rows] came in. */
+class ListingStoppedException(val rows: PlaylistResult, cause: Throwable) :
+    Exception(cause.message, cause)
+
+/**
+ * How a streamed listing ends once rows came in: complete, or stopped partway. A cancel is the
+ * user closing the sheet, not a failure. Null when no row arrived.
+ */
+internal fun listingResult(rows: PlaylistResult?, failure: Throwable?): Result<PlaylistResult>? =
+    when {
+        rows == null -> null
+        failure == null || failure is YoutubeDL.CanceledException -> Result.success(rows)
+        else -> Result.failure(ListingStoppedException(rows, GuardProxy.redactFailure(failure)))
+    }
+
+/**
+ * Only the configure sheet asks to reject a playlist, so it can open the picker. Share, quick
+ * download and the task worker decode it as one item, and yt-dlp downloads every entry, which
+ * is how multi-item posts, galleries and multi-part videos work.
+ */
+internal fun decodeVideoInfo(out: String, rejectPlaylist: Boolean): VideoInfo {
+    // Parsed once: the playlist check and the decode share the tree.
+    val json = DownloadUtil.jsonFormat.parseToJsonElement(out)
+    if (rejectPlaylist && json.isPlaylist()) throw PlaylistUrlException()
+    return DownloadUtil.jsonFormat.decodeFromJsonElement<VideoInfo>(json)
+}
+
+private fun JsonElement.isPlaylist(): Boolean =
+    (this as? JsonObject)?.get("_type")?.let { (it as? JsonPrimitive)?.content } == "playlist"
+
+/** True when yt-dlp printed a playlist object instead of a single item. */
+internal fun isPlaylistJson(out: String): Boolean =
+    runCatching {
+            Json.parseToJsonElement(out).jsonObject["_type"]?.jsonPrimitive?.content == "playlist"
+        }
+        .getOrDefault(false)

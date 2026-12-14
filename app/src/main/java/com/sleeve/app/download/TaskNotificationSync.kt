@@ -47,6 +47,8 @@ internal class TaskNotificationSync(
      * Notifications are a projection of the state, not a side effect each
      * writer must remember. One notification per task, one per batch.
      */
+    private val postedBatchNotifications = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun syncNotifications(task: Task, next: DownloadState) {
         if (task.usesOwnNotification) {
             when (next) {
@@ -162,6 +164,10 @@ internal class TaskNotificationSync(
     fun updateBatchNotification(batch: BatchInfo) {
         val notificationId = batch.id.hashCode()
         val entries = BatchOps.entries(store.taskStateMap, batch.id)
+        // Progress writes do not change "N of M"; reposting it for each one flooded the
+        // notification service during a long playlist.
+        val shown = batchNotificationKey(entries)
+        if (postedBatchNotifications.put(batch.id, shown) == shown) return
         // Once the batch is done, a flagged pick replaces the progress
         // notification with the single review entry.
         if (MatchOps.reviewVisible(entries)) {
@@ -194,4 +200,10 @@ internal class TaskNotificationSync(
             notificationId = notificationId,
         )
     }
+}
+
+/** What a batch notification shows; equal keys mean an identical notification. */
+internal fun batchNotificationKey(entries: List<Pair<Task, Task.State>>): String {
+    if (MatchOps.reviewVisible(entries)) return "review:" + MatchOps.reviewCount(entries)
+    return "progress:" + BatchOps.notificationState(BatchOps.summary(entries))
 }

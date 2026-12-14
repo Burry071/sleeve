@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.ImeAction
@@ -277,7 +278,12 @@ fun CookieProfilePage(
                 val cookiesCount = cookieList.size
                 val siteCount = cookieList.distinctBy { it.domain }.size
                 Text(
-                    text = stringResource(R.string.cookies_in_database, cookiesCount, siteCount),
+                    text =
+                        stringResource(
+                            R.string.cookies_from_websites,
+                            pluralStringResource(R.plurals.cookie_count, cookiesCount, cookiesCount),
+                            pluralStringResource(R.plurals.website_count, siteCount, siteCount),
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

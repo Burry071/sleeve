@@ -1,11 +1,12 @@
 package com.sleeve.app.util
 
 import android.os.Build
+import android.util.Log
 import androidx.annotation.DeprecatedSinceApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
-import com.google.android.material.color.DynamicColors
+import com.kyant.monet.PaletteStyle
 import com.sleeve.app.App
 import com.sleeve.app.App.Companion.applicationScope
 import com.sleeve.app.App.Companion.context
@@ -16,7 +17,6 @@ import com.sleeve.app.database.objects.CommandTemplate
 import com.sleeve.app.download.Task
 import com.sleeve.app.ui.theme.DEFAULT_SEED_COLOR
 import com.sleeve.app.util.PreferenceUtil.getInt
-import com.kyant.monet.PaletteStyle
 import com.tencent.mmkv.MMKV
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -34,13 +34,14 @@ import kotlinx.serialization.json.Json
 
 const val CUSTOM_COMMAND = "custom_command"
 const val CONCURRENT = "concurrent_fragments"
+/** Saved only once the user picks: true for Auto, false for their own part count. */
+const val PARTS_AUTO = "parts_auto"
 const val EXTRACT_AUDIO = "extract_audio"
 const val EXPORT_M4B = "export_m4b"
 const val THUMBNAIL = "create_thumbnail"
 const val YT_DLP_VERSION = "yt-dlp_init"
 const val YT_DLP_AUTO_UPDATE = "yt-dlp_update"
 const val DEBUG = "debug"
-const val CONFIGURE = "configure"
 const val DARK_THEME_VALUE = "dark_theme_value"
 const val AUDIO_CONVERT = "audio_convert"
 const val AUDIO_CONVERSION_FORMAT = "audio_convert_format"
@@ -82,6 +83,9 @@ const val SPONSORBLOCK = "sponsorblock"
 const val SPONSORBLOCK_CATEGORIES = "sponsorblock_categories"
 const val ARIA2C = "aria2c"
 const val GHOST_ENGINE = "ghost_engine"
+const val DOWNLOAD_SPEED = "download_speed"
+const val GHOST_HTTP = "ghost_http"
+const val NM3U8_ENGINE = "nm3u8_engine"
 const val RANKING_STRICTNESS = "ranking_strictness"
 const val SPOTIFY_CLIENT_ID = "spotify_client_id"
 const val SPOTIFY_CLIENT_SECRET = "spotify_client_secret"
@@ -96,7 +100,6 @@ const val CELLULAR_DOWNLOAD = "cellular_download"
 const val RATE_LIMIT = "rate_limit"
 const val MAX_RATE = "max_rate"
 private const val HIGH_CONTRAST = "high_contrast"
-const val DISABLE_PREVIEW = "disable_preview"
 const val PRIVATE_DIRECTORY = "private_directory"
 const val CROP_ARTWORK = "crop_artwork"
 const val EMBED_THUMBNAIL = "embed_thumbnail"
@@ -224,16 +227,11 @@ private val StringPreferenceDefaults =
         SUBTITLE_LANGUAGE to "en.*,.*-orig",
         OUTPUT_TEMPLATE to DownloadUtil.OUTPUT_TEMPLATE_ID,
         CUSTOM_OUTPUT_TEMPLATE to DownloadUtil.OUTPUT_TEMPLATE_ID,
-        // Public bundled defaults from spotDL (GPL-3.0,
-        // github.com/spotDL/spotify-downloader) — metadata access only.
-        SPOTIFY_CLIENT_ID to "5f573c9620494bae87890c0f08a60293",
-        SPOTIFY_CLIENT_SECRET to "212476d9b0f3472eaa762d90b19b0ba8",
     )
 
 internal val BooleanPreferenceDefaults =
     mapOf(
         FORMAT_SELECTION to false,
-        CONFIGURE to true,
         CELLULAR_DOWNLOAD to false,
         GUARD_KNOWN_EXTRACTOR_HOSTS to true,
         // Without an entry here the in-app updater's switch reads false, so a
@@ -244,10 +242,12 @@ internal val BooleanPreferenceDefaults =
         NOTIFICATION to true,
         EMBED_METADATA to true,
         USE_CUSTOM_AUDIO_PRESET to false,
-        PLAYLIST_NUMBERING to false,
+        PLAYLIST_NUMBERING to true,
         PREFER_MP4 to false,
         EXPORT_M4B to false,
         SPLIT_BY_CHAPTER to false,
+        GHOST_HTTP to true,
+        NM3U8_ENGINE to true,
     )
 
 private val IntPreferenceDefaults =
@@ -261,7 +261,7 @@ private val IntPreferenceDefaults =
         AUDIO_CONVERSION_FORMAT to NOT_SPECIFIED,
         VIDEO_QUALITY to NOT_SPECIFIED,
         VIDEO_FORMAT to FORMAT_COMPATIBILITY,
-        RANKING_STRICTNESS to 1,
+        RANKING_STRICTNESS to 2,
         UPDATE_CHANNEL to STABLE,
         CONVERT_SUBTITLE to NOT_SPECIFIED,
         DOWNLOAD_TYPE_INITIALIZATION to USE_PREVIOUS_SELECTION,
@@ -330,6 +330,10 @@ object PreferenceUtil {
 
     fun encodeString(key: String, string: String) = key.updateString(string)
 
+    fun encodeStringSet(key: String, set: Set<String>) = kv.encode(key, set)
+
+    fun decodeStringSet(key: String): Set<String> = kv.decodeStringSet(key) ?: emptySet()
+
     fun containsKey(key: String) = kv.containsKey(key)
 
     /** MMKV has no null write; a cleared key is removed outright. */
@@ -359,7 +363,7 @@ object PreferenceUtil {
     fun updateDownloadType(type: DownloadType) = DOWNLOAD_TYPE.updateInt(type.ordinal)
 
     fun isNetworkAvailableForDownload() =
-        CELLULAR_DOWNLOAD.getBoolean() || !App.connectivityManager.isActiveNetworkMetered
+        CELLULAR_DOWNLOAD.getBoolean() || !NetworkPolicy.isMetered(App.connectivityManager)
 
     fun isAutoUpdateEnabled(): Boolean {
         return when {
@@ -496,13 +500,13 @@ object PreferenceUtil {
     fun encodeTaskListBackup(map: Map<Task, Task.State>) =
         runCatching { json.encodeToString<Map<Task, Task.State>>(map) }
             .onSuccess { kv.encode(TASK_LIST, it) }
-            .onFailure { it.printStackTrace() }
+            .onFailure { Log.w(TAG, "task list backup failed: ${it.javaClass.simpleName}") }
 
     fun decodeTaskListBackup(): Map<Task, Task.State> =
         runCatching {
                 kv.decodeString(TASK_LIST)?.let { decodeTaskListBackupJson(it) }
             }
-            .onFailure { it.printStackTrace() }
+            .onFailure { Log.w(TAG, "task list backup unreadable: ${it.javaClass.simpleName}") }
             .getOrNull() ?: emptyMap()
 
     fun getSavedLinks(): Set<String> = kv.decodeStringSet(SAVED_LINKS) ?: emptySet()

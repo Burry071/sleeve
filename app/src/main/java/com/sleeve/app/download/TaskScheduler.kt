@@ -22,20 +22,30 @@ internal const val MAX_CONCURRENCY = 3
 private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 private const val METERED_LOG_THROTTLE_MS = 30_000L
 
+/** 4 GB or less, or a device Android itself flags as low-RAM. */
+internal fun isLowRamProfile(totalRamBytes: Long, isLowRamDevice: Boolean): Boolean =
+    isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)
+
 internal fun maxConcurrencyForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
-    if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+    if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
         2
     } else {
         MAX_CONCURRENCY
     }
 
+/** Total RAM and Android's low-RAM flag. */
+internal class RamInfo(val totalBytes: Long, val isLowRamDevice: Boolean)
+
+/** Null when the activity service is unavailable. */
+internal fun Context.ramInfo(): RamInfo? {
+    val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+    val memInfo = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    return RamInfo(memInfo.totalMem, am.isLowRamDevice)
+}
+
 internal fun resolveMaxConcurrency(context: Context): Int {
-    val am =
-        context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return MAX_CONCURRENCY
-    val memInfo = ActivityManager.MemoryInfo()
-    am.getMemoryInfo(memInfo)
-    return maxConcurrencyForRam(memInfo.totalMem, am.isLowRamDevice)
+    val ram = context.ramInfo() ?: return MAX_CONCURRENCY
+    return maxConcurrencyForRam(ram.totalBytes, ram.isLowRamDevice)
 }
 
 /**
@@ -177,7 +187,12 @@ internal class TaskScheduler(
                 synchronized(store.stateLock) {
                     if (store.taskStateMap.countRunning() >= maxConcurrency) return false
                     store.taskStateMap.entries
-                        .sortedBy { (_, state) -> state.downloadState.schedulerRank }
+                        .sortedWith(
+                            compareBy<Map.Entry<Task, Task.State>> {
+                                    it.value.downloadState.schedulerRank
+                                }
+                                .thenComparing({ it.key }, TASK_QUEUE_ORDER)
+                        )
                         .firstOrNull { (task, state) ->
                             (state.downloadState == ReadyWithInfo || state.downloadState == Idle) &&
                                 // A permit granted from one card names its tasks: another

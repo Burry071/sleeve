@@ -43,7 +43,7 @@
     <string name="confirm">Confirm</string>
     <string name="dismiss">Cancel</string>
     <string name="downloads_history">Downloads</string>
-    <string name="nav_active_downloads">Active downloads</string>
+    <string name="nav_active_downloads">Downloads</string>
     <string name="nav_library">Library</string>
     <string name="audio">Audio</string>
     <string name="link_copied">Link copied to clipboard</string>
@@ -127,6 +127,8 @@
     <string name="channel_name">Download</string>
     <string name="channel_description">Notify of downloaded files and progress</string>
     <string name="video_url">Video link</string>
+    <string name="playlist_link">Playlist link</string>
+    <string name="audio_link">Song or video link</string>
     <string name="download_finish_notification">Download finished. Tap to open.</string>
     <string name="execute_command_notification">Running custom commands…</string>
     <string name="battery_settings_desc">"Please set battery usage of this app to \"Unrestricted\" in the system settings to download in the background."
@@ -195,6 +197,7 @@
     <string name="ytdlp_update_could_not_start">Couldn\'t start the updater — use Settings → Troubleshooting</string>
     <string name="status_downloading">Downloading</string>
     <string name="status_canceled">Canceled</string>
+    <string name="status_paused">Paused</string>
     <string name="status_fetching_video_info">Fetching info</string>
     <string name="open_file">Open file</string>
     <string name="restart">Restart</string>
@@ -311,6 +314,13 @@
     <string name="select_all">Select all</string>
     <string name="selected_item_count">%1$d selected</string>
     <string name="video_only">Video (no audio)</string>
+    <string name="video_best_audio">Video (best audio added)</string>
+    <string name="format_kind_video_sound">With sound</string>
+    <string name="format_kind_video_only">Best audio added for you</string>
+    <string name="format_kind_audio">Audio only</string>
+    <string name="format_kind_best">Best video and audio</string>
+    <string name="format_details">Details</string>
+    <string name="format_simple_view">Simple view</string>
     <string name="suggested">Suggested</string>
     <string name="format_selection">Format selection</string>
     <string name="format_selection_desc">Select the format to download before starting the download</string>
@@ -492,6 +502,15 @@
     <string name="remux_container_mkv">Remux video container</string>
     <string name="remux_container_mkv_desc">Remux videos into MKV container for better compatibility</string>
     <string name="cookies_in_database">%1$d cookies from %2$d websites in total</string>
+    <plurals name="cookie_count">
+        <item quantity="one">%d cookie</item>
+        <item quantity="other">%d cookies</item>
+    </plurals>
+    <plurals name="website_count">
+        <item quantity="one">%d website</item>
+        <item quantity="other">%d websites</item>
+    </plurals>
+    <string name="cookies_from_websites">%1$s from %2$s</string>
     <string name="every_day">Every day</string>
     <string name="every_week">Every week</string>
     <string name="every_month">Every month</string>
@@ -512,6 +531,30 @@
     <string name="match_badge">%1$d%% match · needs review</string>
     <string name="match_badge_short">Low match</string>
     <string name="match_held_badge">Unmatched</string>
+    <string name="ytdlp_update_lives_in_general">In General settings</string>
+    <string name="add_cover_art">Add cover art</string>
+    <string name="download_speed">Download speed</string>
+    <string name="speed_fast">Fast (recommended)</string>
+    <string name="speed_compatible">Compatible</string>
+    <string name="speed_fast_desc">Picks the best settings for your phone and network. Switches to yt-dlp automatically if something fails.</string>
+    <string name="speed_compatible_desc">yt-dlp only. Slower, but works on every supported site.</string>
+    <string name="concurrent_download_auto">Auto</string>
+    <string name="earlier_downloads">Earlier downloads</string>
+    <string name="see_all">See all</string>
+    <string name="pause">Pause</string>
+    <string name="open_folder">Open folder</string>
+    <string name="retry_failed_count">Retry failed (%d)</string>
+    <string name="ad_lists_update">Update ad blocker lists</string>
+    <string name="ad_lists_updating">Updating…</string>
+    <string name="ad_lists_never">Using the lists built into this version</string>
+    <string name="ad_lists_updated_at">Updated %1$s</string>
+    <string name="ad_lists_done">Ad blocker lists updated (%1$d rules)</string>
+    <string name="ad_lists_failed">Couldn\'t update the ad blocker lists. Check your connection.</string>
+    <string name="open_playlist">Open playlist</string>
+    <string name="speed_advanced">Advanced</string>
+    <string name="nm3u8_engine" translatable="false">N_m3u8DL-RE</string>
+    <string name="nm3u8_engine_desc">Faster HLS and DASH downloads. Falls back to yt-dlp if it fails.</string>
+    <string name="match_skipped_badge">Skipped · no exact match</string>
     <string name="match_paste_link_hint">Found a full-book upload the search missed? Paste its YouTube link.</string>
     <string name="match_use_link">Use link</string>
     <string name="match_split_title">Complete set — %1$d parts</string>
@@ -557,6 +600,7 @@
     <string name="paste_link">Paste link</string>
     <string name="download_waiting_wifi">Waiting for Wi-Fi</string>
     <string name="download_anyway">Download anyway</string>
+    <string name="download_waiting_wifi_count">Waiting for Wi-Fi · %1$d</string>
     <string name="status_downloaded">Downloaded</string>
     <string name="all">All</string>
     <string name="select_multiple_link">Select from %1$d links</string>
@@ -578,6 +622,10 @@
     <plurals name="video_count">
         <item quantity="one">%d video</item>
         <item quantity="other">%d videos</item>
+    </plurals>
+    <plurals name="image_count">
+        <item quantity="one">%d image</item>
+        <item quantity="other">%d images</item>
     </plurals>
     <plurals name="audio_count">
         <item quantity="one">%d audio</item>
@@ -625,6 +673,7 @@
     <string name="empty_canceled_title">No canceled downloads</string>
     <string name="empty_finished_title">No finished downloads yet</string>
     <string name="paste_playlist_link">Paste playlist link</string>
+    <string name="browser_drm_protected">DRM-protected</string>
     <string name="card_error_drm_unsupported">DRM-protected stream (not supported)</string>
     <string name="card_error_auth_required">Login required — add cookies in Settings</string>
     <string name="card_error_network">Connection lost — check network and retry</string>
@@ -639,17 +688,29 @@
     <string name="browser_refresh">Refresh</string>
     <string name="browser_stop">Stop loading</string>
     <string name="browser_empty_title">Browse &amp; grab public streams</string>
-    <string name="browser_empty_hint">Open a website above and start playback. Sleeve detects public, unencrypted video and audio streams automatically.</string>
+    <string name="browser_empty_hint">Open a site above. Videos you can download show up as you browse.</string>
+    <string name="browser_download_this_page">Download this page</string>
     <string name="browser_streams_found_one">1 stream found</string>
     <string name="browser_streams_found_many">%1$d streams found</string>
     <string name="browser_detected_streams">Detected streams</string>
-    <string name="browser_non_drm_note">Public, unencrypted streams only</string>
+    <string name="browser_non_drm_note">Videos protected by DRM can\'t be downloaded</string>
     <string name="browser_other_detected_files">Other detected files (%1$d)</string>
+    <string name="browser_embedded_videos">Embedded videos</string>
+    <string name="browser_press_play_hint">Press play to find the video</string>
+    <string name="browser_no_video_yet">No downloadable video found yet. Press play.</string>
+    <string name="browser_best">Best</string>
     <string name="browser_added_to_downloads">Added to Active downloads</string>
     <string name="browser_view_downloads">View</string>
     <string name="browser_stream_blocked">Stream URL is not supported</string>
+    <string name="browser_badge_page">Page</string>
     <string name="browser_badge_stream">Stream</string>
     <string name="browser_badge_hls" translatable="false">HLS</string>
     <string name="browser_badge_dash" translatable="false">DASH</string>
     <string name="browser_badge_mp4" translatable="false">MP4</string>
+    <string name="pictures">Pictures</string>
+    <string name="pictures_empty_title">No pictures yet</string>
+    <string name="pictures_empty_hint">Paste a link to an image, post or gallery. The pictures show up here.</string>
+    <string name="paste_image_link">Paste image link</string>
+    <string name="playlist_loading_count">Loading %d…</string>
+    <string name="playlist_listing_stopped">Listing stopped at %d. You can download these or retry.</string>
 </resources>

@@ -247,6 +247,7 @@ private fun DownloadDialogContent(
             InputUrl -> {
                 InputUrlPage(
                     config = config,
+                    selectedType = configureSession?.selectedType,
                     onConfigUpdate = { Config.updatePreferences(newValue = it, oldValue = config) },
                     onActionPost = onActionPost,
                 )

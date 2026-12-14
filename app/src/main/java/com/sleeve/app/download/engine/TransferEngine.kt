@@ -1,10 +1,12 @@
 package com.sleeve.app.download.engine
 
 import com.sleeve.app.util.DownloadUtil
-import com.sleeve.app.util.GHOST_ENGINE
+import com.sleeve.app.util.GHOST_HTTP
 import com.sleeve.app.util.MERGE_OUTPUT_MKV
+import com.sleeve.app.util.NM3U8_ENGINE
 import com.sleeve.app.util.PREFER_MP4
 import com.sleeve.app.util.PreferenceUtil.getBoolean
+import com.sleeve.app.util.SpeedMode
 import com.sleeve.app.util.USER_AGENT
 import com.yausername.youtubedl_android.YoutubeDLRequest
 
@@ -21,15 +23,20 @@ internal class DownloadSettingsSnapshot internal constructor(
     val mergeOutputMkv: Boolean,
     /** Whether a custom user agent is configured (Reddit and cookie headers). */
     val customUserAgentEnabled: Boolean,
+    /** Per-engine switches under Advanced; only read while [engineEnabled] (Fast) is on. */
+    val ghostEnabled: Boolean = true,
+    val nm3u8Enabled: Boolean = true,
 ) {
     companion object {
         fun capture(preferences: DownloadUtil.DownloadPreferences) =
             DownloadSettingsSnapshot(
                 preferences = preferences,
-                engineEnabled = GHOST_ENGINE.getBoolean(),
+                engineEnabled = SpeedMode.current() == SpeedMode.Fast,
                 preferMp4 = PREFER_MP4.getBoolean(),
                 mergeOutputMkv = MERGE_OUTPUT_MKV.getBoolean(),
                 customUserAgentEnabled = USER_AGENT.getBoolean(),
+                ghostEnabled = GHOST_HTTP.getBoolean(),
+                nm3u8Enabled = NM3U8_ENGINE.getBoolean(),
             )
     }
 }
@@ -56,10 +63,8 @@ internal data class TransferJob(
 }
 
 /**
- * One transfer strategy. `null` means the lane declined this job and the
- * caller falls through to the next one; a failure means the lane claimed the
- * job and its verdict stands (the Ghost rung is the exception the ladder
- * documents: it logs and still falls through).
+ * One transfer strategy. `null` means the lane declined this job. A [Result]
+ * means it claimed the job; [TransferLadder] applies the rung's policy.
  */
 internal fun interface TransferEngine {
     suspend fun transfer(job: TransferJob): Result<List<String>>?

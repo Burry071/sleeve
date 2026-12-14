@@ -193,6 +193,89 @@ class MusicRankingTest(unittest.TestCase):
         )
 
 
+class StrictMusicMatchTest(unittest.TestCase):
+    TRACK = {"title": "Song Name", "artist": "The Artist", "album": "", "durationMs": 200_000}
+
+    def strict(self, candidates, track=None):
+        return rank(track or self.TRACK, candidates, strictness=2)
+
+    def test_exact_length_studio_upload_wins(self):
+        result = self.strict([candidate("Song Name", 202.0, uploader="The Artist", id="ok")])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["id"], "ok")
+
+    def test_variants_are_refused_unless_the_title_says_so(self):
+        for title, label in (
+            ("Song Name (Live at Wembley)", "live"),
+            ("Song Name - Cover", "cover"),
+            ("Song Name (Remix)", "remix"),
+            ("Song Name slowed + reverb", "slowed"),
+            ("Song Name (Sped Up)", "sped up"),
+            ("Song Name 8D Audio", "8D"),
+        ):
+            with self.subTest(title=title):
+                result = self.strict([candidate(title, 200.0, uploader="The Artist")])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error"], "no exact match")
+                self.assertEqual(veto_reasons(result), ["%s version" % label])
+        live_track = dict(self.TRACK, title="Song Name - Live")
+        result = self.strict([candidate("Song Name (Live)", 200.0, uploader="The Artist")], live_track)
+        self.assertTrue(result["ok"])
+
+    def test_length_more_than_seven_seconds_off_is_refused(self):
+        result = self.strict([candidate("Song Name", 208.0, uploader="The Artist")])
+        self.assertFalse(result["ok"])
+        self.assertEqual(veto_reasons(result), ["duration off by 8s"])
+        self.assertTrue(self.strict([candidate("Song Name", 197.0, uploader="The Artist")])["ok"])
+
+    def test_a_few_seconds_off_needs_a_strong_title_and_artist(self):
+        exact = self.strict([candidate("Song Name", 200.0, uploader="The Artist")])
+        stretched = self.strict([candidate("Song Name", 204.0, uploader="The Artist")])
+        self.assertTrue(stretched["ok"])
+        self.assertLess(stretched["score"], exact["score"])
+        weak_artist = self.strict([candidate("Song Name", 204.0, uploader="Someone Else")])
+        self.assertFalse(weak_artist["ok"])
+        # A partial artist match passes the artist floor but not the stretch.
+        partial = self.strict([candidate("Song Name", 204.0, uploader="The Artsy")])
+        self.assertFalse(partial["ok"])
+        self.assertEqual(veto_reasons(partial), ["duration off by 4s"])
+
+    def test_the_pakistani_songs_that_were_skipped_now_match(self):
+        # Rows as the YouTube Music Songs search returns them (artist and length known).
+        cases = (
+            ({"title": "Lamhay", "artist": "Jal -The Band", "durationMs": 325_000},
+             [candidate("Lamhay", 325, uploader="Jal", id="jal")]),
+            ({"title": "Mera Bichraa Yaar", "artist": "Strings", "durationMs": 292_000},
+             [candidate("Mera Bichraa Yaar - Red Bull Soundclash (Live)", 492, uploader="Strings", id="live"),
+              candidate("Mera Bichraa Yaar", 292, uploader="Strings", id="studio")]),
+            ({"title": "Gulon Main Rang", "artist": "Ali Sethi", "durationMs": 379_000},
+             [candidate("Gulon Mein Rang Bhare", 573, uploader="Mehdi Hassan", id="other"),
+              candidate("Gulon Main Rang", 380, uploader="Ali Sethi & Rohail Hyatt", id="sethi")]),
+            ({"title": "Paheliyon Main", "artist": "Zain Blouch", "durationMs": 194_000},
+             [candidate("Paheliyon Main", 195, uploader="Zain Blouch", id="zain")]),
+        )
+        for track, pool in cases:
+            with self.subTest(track=track["title"]):
+                result = self.strict(pool, dict(track, album=""))
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["id"], pool[-1]["id"])
+
+    def test_a_same_name_song_by_another_artist_is_still_skipped(self):
+        track = {"title": "Gulon Main Rang", "artist": "Ali Sethi", "album": "", "durationMs": 379_000}
+        result = self.strict([candidate("Gulon Main Rang", 379, uploader="Mehdi Hassan")], track)
+        self.assertFalse(result["ok"])
+
+    def test_words_inside_other_words_are_not_variants(self):
+        result = self.strict([candidate("Alive", 200.0, uploader="The Artist")], dict(self.TRACK, title="Alive"))
+        self.assertTrue(result["ok"])
+        result = self.strict([candidate("Discover", 200.0, uploader="The Artist")], dict(self.TRACK, title="Discover"))
+        self.assertTrue(result["ok"])
+
+    def test_audiobooks_are_not_held_to_the_song_rules(self):
+        result = rank(DUNE, [candidate("Dune - Book One | Full Audiobook", 75_000.0, uploader="Full Books")], strictness=2)
+        self.assertNotIn("version", " ".join(veto_reasons(result)))
+
+
 class CandidateMetadataEchoTest(unittest.TestCase):
     def test_every_kept_candidate_and_best_echo_uploader_channel_duration(self):
         result = rank(
@@ -282,6 +365,93 @@ class RankThenGateIntegrationTest(unittest.TestCase):
             ["p1", "p2", "p3", "p4", "p5"],
             [c["id"] for c in ranked["candidates"]],
         )
+
+
+
+class ShowSuffixTitleTest(unittest.TestCase):
+    """Catalogue titles that carry the show or series name still find the plain upload."""
+
+    def strict(self, title, candidates, artist="Rizwan Anwar", duration_ms=355_000):
+        track = {"title": title, "artist": artist, "album": "", "durationMs": duration_ms}
+        return rank(track, candidates, strictness=2)
+
+    def test_nescafe_basement_suffix_matches_the_core_title(self):
+        result = self.strict(
+            "Tu Mera Nahi Nescafe Basement",
+            [
+                candidate("Tu Mera Nahi", 230.0, uploader="Saad Sultan & Rizwan Anwar", id="short"),
+                candidate("Tu Mera Nahi", 355.0, uploader="Rizwan Anwar", id="studio"),
+                candidate("Tu Mera Nahi (Acoustic)", 233.0, uploader="Rizwan Anwar", id="acoustic"),
+            ],
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("studio", result["id"])
+
+    def test_coke_studio_and_pipe_and_from_suffixes(self):
+        for title, plain in (
+            ("Afreen Afreen Coke Studio Season 9", "Afreen Afreen"),
+            ("Tajdar e Haram | Coke Studio", "Tajdar e Haram"),
+            ("Kesariya (From Brahmastra)", "Kesariya"),
+            ("Pasoori Velo Sound Station", "Pasoori"),
+        ):
+            result = self.strict(title, [candidate(plain, 355.0, uploader="Rizwan Anwar", id="ok")])
+            self.assertTrue(result["ok"], (title, result))
+
+    def test_a_different_song_sharing_the_first_words_is_not_a_suffix_match(self):
+        result = self.strict(
+            "Tum Hi Ho",
+            [candidate("Tum Hi Ho Bandhu", 355.0, uploader="Rizwan Anwar", id="other")],
+        )
+        self.assertFalse(result["ok"], result)
+
+    def test_a_live_upload_of_the_core_title_is_still_refused(self):
+        result = self.strict(
+            "Tu Mera Nahi Nescafe Basement",
+            [candidate("Tu Mera Nahi (Live)", 355.0, uploader="Rizwan Anwar", id="live")],
+        )
+        self.assertFalse(result["ok"], result)
+
+    def test_length_still_decides_between_same_name_recordings(self):
+        result = self.strict(
+            "Tu Mera Nahi Nescafe Basement",
+            [candidate("Tu Mera Nahi", 256.0, uploader="Rizwan Anwar", id="otherlength")],
+        )
+        self.assertFalse(result["ok"], result)
+
+
+
+class CatalogueDashNoteTest(unittest.TestCase):
+    """Spotify's " - note" titles find the upload that brackets the same note."""
+
+    def test_dash_note_matches_the_bracketed_upload(self):
+        track = {"title": 'Back in Time - featured in "Men In Black 3"', "artist": "Pitbull", "album": "", "durationMs": 207_000}
+        result = rank(
+            track,
+            [
+                candidate('Back in Time (featured in "Men In Black 3")', 208.0, uploader="Pitbull", id="real"),
+                candidate("Timber", 205.0, uploader="Pitbull & Kesha", id="other"),
+                candidate("Back in Time (Mib III Soundtrack) [Karaoke Version]", 205.0, uploader="Ameritz Digital Karaoke", id="karaoke"),
+            ],
+            strictness=2,
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("real", result["id"])
+
+    def test_remaster_note_still_finds_the_song_and_live_is_still_penalised(self):
+        track = {"title": "Yesterday - Remastered 2009", "artist": "The Beatles", "album": "", "durationMs": 125_000}
+        result = rank(
+            track,
+            [
+                candidate("Yesterday (Live At Shea Stadium)", 126.0, uploader="The Beatles", id="live"),
+                candidate("Yesterday (Remastered 2009)", 125.0, uploader="The Beatles", id="studio"),
+            ],
+            strictness=2,
+        )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("studio", result["id"])
+
+    def test_an_upload_titled_artist_dash_song_keeps_its_dash(self):
+        self.assertEqual("Pitbull - Back in Time", sleeve_spotify._core_title("Pitbull - Back in Time"))
 
 
 if __name__ == "__main__":

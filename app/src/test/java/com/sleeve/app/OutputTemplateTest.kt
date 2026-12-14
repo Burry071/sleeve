@@ -119,4 +119,18 @@ class OutputTemplateTest {
             OutputTemplate.sanitize("%(uploader)s/%(title).200B.%(ext)s"),
         )
     }
+
+    @Test
+    fun boundedCapsTextFieldsSoTheIdSurvives() {
+        assertEquals(
+            "%(title).150B [%(id).40B].%(ext)s",
+            OutputTemplate.bounded(DownloadUtil.OUTPUT_TEMPLATE_ID),
+        )
+        assertEquals(
+            "/sd/Sleeve/%(playlist).150B/%(playlist_index)02d - %(title).150B.%(ext)s",
+            OutputTemplate.bounded("/sd/Sleeve/%(playlist)s/%(playlist_index)02d - %(title).200B.%(ext)s"),
+        )
+        assertEquals("%(upload_date>%Y)s %(title).90B", OutputTemplate.bounded("%(upload_date>%Y)s %(title).90B"))
+    }
 }
+
