@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.sleeve.app.App.Companion.context
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.AppUpdateManager
 import com.sleeve.app.util.NotificationUtil
 import com.sleeve.app.util.ToastUtil
@@ -103,7 +104,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
         NotificationUtil.cancelNotification(notificationId)
         val res = downloader.cancel(taskId)
         if (res) {
-            Log.d(TAG, "Task (id:$taskId) was killed.")
+            Log.d(TAG, "${taskIdForLog(taskId)} was killed")
         } else {
             // The card outlived its queue entry (removed or already finished);
             // kill whatever process still carries the id.

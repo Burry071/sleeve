@@ -54,7 +54,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.sleeve.app.R
 import com.sleeve.app.download.FakeDownloaderV2
+import com.sleeve.app.download.MatchPhase
+import com.sleeve.app.download.MatchResult
 import com.sleeve.app.download.Task
+import com.sleeve.app.download.phase
 import com.sleeve.app.download.Task.*
 import com.sleeve.app.download.Task.DownloadState.Canceled
 import com.sleeve.app.download.Task.DownloadState.Completed
@@ -231,7 +234,13 @@ private fun OpenThumbnailURLButton(modifier: Modifier = Modifier, onClick: () ->
 }
 
 @Composable
-fun Title(imageModel: Any?, title: String, author: String, downloadState: DownloadState) {
+fun Title(
+    imageModel: Any?,
+    title: String,
+    author: String,
+    downloadState: DownloadState,
+    match: MatchResult? = null,
+) {
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -259,7 +268,7 @@ fun Title(imageModel: Any?, title: String, author: String, downloadState: Downlo
             Spacer(modifier = Modifier.weight(1f))
             Spacer(Modifier.height(8.dp))
 
-            ListItemStateText(downloadState = downloadState)
+            ListItemStateText(downloadState = downloadState, match = match)
         }
     }
 }
@@ -270,6 +279,7 @@ fun SheetContent(
     viewState: ViewState,
     downloadState: DownloadState,
     onDismissRequest: () -> Unit,
+    match: MatchResult? = null,
     onActionPost: (Task, UiAction) -> Unit,
 ) {
 
@@ -294,6 +304,7 @@ fun SheetContent(
                 title = viewState.title,
                 author = viewState.uploader,
                 downloadState = downloadState,
+                match = match,
             )
         }
 
@@ -307,6 +318,7 @@ fun SheetContent(
                     downloadState = downloadState,
                     viewState = viewState,
                     cookieStatus = cookieStatus,
+                    match = match,
                     onDismissRequest = onDismissRequest,
                     onActionPost = onActionPost,
                 )
@@ -357,10 +369,14 @@ fun LazyListScope.ActionButtons(
     onDismissRequest: () -> Unit,
     onActionPost: (Task, UiAction) -> Unit,
     cookieStatus: CookieFileStatus? = null,
+    match: MatchResult? = null,
 ) {
+    // A song skipped for lack of an exact match is stored as Canceled, but resuming it would
+    // only skip it again. It is dealt with from the playlist's Review entry.
+    val held = downloadState is Canceled && match.phase == MatchPhase.Held
     when (downloadState) {
         is Canceled -> {
-            item(key = "ResumeButton") {
+            if (!held) item(key = "ResumeButton") {
                 ResumeButton(modifier = Modifier.animateItem()) {
                     onActionPost(task, UiAction.Resume)
                     onDismissRequest()

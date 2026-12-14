@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,28 +91,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.AdBlockSites
+import com.sleeve.app.download.engine.AdFilterLists
+import com.sleeve.app.download.engine.BrowserPageChange
 import com.sleeve.app.download.engine.SniffAdBlocker
-import com.sleeve.app.download.engine.StreamCapture
 import com.sleeve.app.download.engine.StreamCaptureRanker
+import com.sleeve.app.download.engine.StreamMediaKind
+import com.sleeve.app.download.engine.capturesForBrowserRequest
+import com.sleeve.app.download.engine.classifyBrowserPageChange
 import com.sleeve.app.download.engine.enqueueCapturedStream
+import com.sleeve.app.download.engine.opensConfigureSheet
 import com.sleeve.app.download.engine.formatBrowserDisplayHost
+import com.sleeve.app.download.engine.freshPageTitle
+import com.sleeve.app.download.engine.hostOf
 import com.sleeve.app.download.engine.isAllowedBrowserNavigationUrl
 import com.sleeve.app.download.engine.isAllowedBrowserSubresourceUrl
 import com.sleeve.app.download.engine.normalizeUserAddressInput
+import com.sleeve.app.download.engine.pageDrmSignal
+import com.sleeve.app.download.engine.pageSignalOf
+import com.sleeve.app.download.engine.shouldShowNoVideoHint
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
+import com.sleeve.app.ui.component.EmptyState
 import java.io.ByteArrayInputStream
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
-private const val MAX_CAPTURED_STREAMS_PER_PAGE = 60
-private const val MAX_AUTH_HEADER_ENTRIES = 64
 
 /**
  * Only collapse the editable URL field back to the compact domain host after
@@ -126,6 +140,7 @@ internal fun shouldCollapseUrlBarOnBlur(
 @Composable
 fun SniffBrowserPage(
     onNavigateBack: () -> Unit,
+    onConfigureDownload: (String) -> Unit,
     initialUrl: String = "",
     downloader: DownloaderV2 = koinInject(),
 ) {
@@ -149,40 +164,100 @@ fun SniffBrowserPage(
     val currentPageUrlRef = remember {
         AtomicReference(currentPageUrl.ifBlank { initialTarget.orEmpty() })
     }
-    val pageGeneration = remember { AtomicLong(0L) }
 
     var adBlockEnabled by rememberSaveable { mutableStateOf(true) }
     val adBlockEnabledRef = remember { AtomicBoolean(true) }
     SideEffect { adBlockEnabledRef.set(adBlockEnabled) }
+    // Requests blocked on the current page. WebView threads count into the atomic; the badge
+    // reads it a few times a second on the main thread.
+    val blockedCounter = remember { AtomicInteger(0) }
+    var blockedCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(blockedCounter) {
+        while (true) {
+            blockedCount = blockedCounter.get()
+            delay(250)
+        }
+    }
+    // Set by a tapped navigation and kept through its redirects until the page finishes.
+    val userNavigation = remember { AtomicBoolean(false) }
+    fun toggleAdBlock() {
+        adBlockEnabled = !adBlockEnabled
+        AdBlockSites.setOff(browserHostOf(currentPageUrlRef.get()), off = !adBlockEnabled)
+    }
 
     var canGoBack by remember { mutableStateOf(false) }
     var loadingProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
-    var capturedStreams by remember { mutableStateOf<List<StreamCapture>>(emptyList()) }
     var showStreamSheet by remember { mutableStateOf(false) }
 
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val webViewUaRef = remember { AtomicReference("") }
-    // Ephemeral in-memory storage for per-request Authorization headers only; never logged or persisted.
-    val capturedAuthHeaders = remember { ConcurrentHashMap<String, Map<String, String>>() }
+    val offers = remember {
+        BrowserOfferState(scope, manifestProbeCapFor(context), webViewRef, currentPageUrlRef, webViewUaRef)
+    }
 
     val rankedBuckets =
-        remember(capturedStreams) { StreamCaptureRanker.rankAndPartition(capturedStreams) }
-    val totalStreams = rankedBuckets.primary.size + rankedBuckets.other.size
+        remember(offers.capturedStreams, offers.pageTitle) {
+            val ranked = StreamCaptureRanker.rankAndPartition(offers.capturedStreams)
+            if (offers.pageTitle.isBlank()) ranked
+            else ranked.copy(primary = ranked.primary.map { it.copy(pageTitle = offers.pageTitle) })
+        }
+    val pageDrm = pageDrmSignal(offers.drmDetected, offers.pagePlaybackStarted, rankedBuckets)
+    val offerCount = rankedBuckets.offerCount
+    val pageDownloadOnly =
+        offerCount == 1 && rankedBuckets.primary.singleOrNull()?.mediaKind == StreamMediaKind.PAGE
     val displayHost = remember(currentPageUrl) { formatBrowserDisplayHost(currentPageUrl) }
     var previousStreamCount by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(totalStreams, reducedMotion) {
-        if (!reducedMotion && previousStreamCount == 0 && totalStreams >= 1) {
+    LaunchedEffect(offerCount, reducedMotion) {
+        if (!reducedMotion && previousStreamCount == 0 && offerCount >= 1) {
             view.slightHapticFeedback()
         }
-        previousStreamCount = totalStreams
+        previousStreamCount = offerCount
     }
 
     LaunchedEffect(urlFieldFocused) {
         if (urlFieldFocused) {
             runCatching { urlFocusRequester.requestFocus() }
         }
+    }
+
+    fun showPageUrl(url: String) {
+        val host = browserHostOf(url)
+        if (host != browserHostOf(currentPageUrlRef.get())) {
+            blockedCounter.set(0)
+            blockedCount = 0
+            adBlockEnabled = !AdBlockSites.isOff(host)
+        }
+        currentPageUrlRef.set(url)
+        currentPageUrl = url
+        // Never replace what the user is typing.
+        if (!urlFieldFocused) addressText = url
+    }
+
+    fun beginPage(url: String) {
+        showPageUrl(url)
+        offers.beginPage(url)
+    }
+
+    // Shared by onPageStarted and doUpdateVisitedHistory. YouTube mobile moves
+    // between videos with history.pushState, which only the second one sees.
+    // A normal load reports the same URL to both, so only the first one counts.
+    fun onBrowserPageUrl(reportedUrl: String?, isReload: Boolean = false): BrowserPageChange {
+        val change = classifyBrowserPageChange(currentPageUrlRef.get(), reportedUrl)
+        val url = reportedUrl.orEmpty()
+        when (change) {
+            BrowserPageChange.IGNORED -> Unit
+            BrowserPageChange.NEW_PAGE -> beginPage(url)
+            BrowserPageChange.SAME_PAGE -> {
+                // An anchor or a replaceState rewrite: keep everything found so far.
+                if (url != currentPageUrlRef.get()) showPageUrl(url)
+                val hasPageOffer =
+                    offers.capturedStreams.any { it.mediaKind == StreamMediaKind.PAGE && !it.embedded }
+                if (isReload && !hasPageOffer) offers.resolveOffer(url)
+            }
+        }
+        return change
     }
 
     val navigationJob = remember { AtomicReference<Job?>(null) }
@@ -203,12 +278,7 @@ fun SniffBrowserPage(
                 focusManager.clearFocus()
                 urlFieldFocused = false
                 keyboardController?.hide()
-                addressText = target
-                currentPageUrl = target
-                currentPageUrlRef.set(target)
-                pageGeneration.incrementAndGet()
-                capturedStreams = emptyList()
-                capturedAuthHeaders.clear()
+                beginPage(target)
                 webViewRef.value?.loadUrl(target)
             }
         )
@@ -218,8 +288,8 @@ fun SniffBrowserPage(
 
     DisposableEffect(Unit) {
         onDispose {
-            pageGeneration.incrementAndGet()
-            capturedAuthHeaders.clear()
+            offers.pageGeneration.incrementAndGet()
+            offers.capturedAuthHeaders.clear()
             val wv = webViewRef.value
             webViewRef.value = null
             if (wv != null) {
@@ -311,6 +381,7 @@ fun SniffBrowserPage(
                                                         )
                                                     ) {
                                                         urlFieldFocused = false
+                                                        addressText = currentPageUrl
                                                     }
                                                 },
                                         decorationBox = { innerTextField ->
@@ -369,9 +440,16 @@ fun SniffBrowserPage(
                         IconButton(
                             onClick = {
                                 view.slightHapticFeedback()
-                                adBlockEnabled = !adBlockEnabled
+                                toggleAdBlock()
                             }
                         ) {
+                            BadgedBox(
+                                badge = {
+                                    if (adBlockEnabled && blockedCount > 0) {
+                                        Badge { Text(if (blockedCount > 99) "99+" else "$blockedCount") }
+                                    }
+                                }
+                            ) {
                             Icon(
                                 imageVector =
                                     if (adBlockEnabled) Icons.Rounded.Shield
@@ -385,6 +463,7 @@ fun SniffBrowserPage(
                                     if (adBlockEnabled) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            }
                         }
                     }
 
@@ -431,8 +510,28 @@ fun SniffBrowserPage(
                                     view: WebView?,
                                     request: WebResourceRequest?,
                                 ): Boolean {
-                                    // UI thread: no DNS here. shouldInterceptRequest re-checks with DNS.
                                     val target = request?.url?.toString()
+                                    if (request?.hasGesture() == true) userNavigation.set(true)
+                                    // A navigation nobody tapped that lands on an ad host is a
+                                    // pop-under; tabs and windows are already off.
+                                    if (
+                                        target != null &&
+                                            adBlockEnabledRef.get() &&
+                                            isPopUnder(
+                                                hasGesture = request.hasGesture(),
+                                                isRedirect = request.isRedirect,
+                                                userStarted = userNavigation.get(),
+                                            ) &&
+                                            isBlockedByAdLists(
+                                                url = target,
+                                                host = request.url.host.orEmpty(),
+                                                pageHost = browserHostOf(currentPageUrlRef.get()),
+                                                isMainFrame = false,
+                                            )
+                                    ) {
+                                        blockedCounter.incrementAndGet()
+                                        return true
+                                    }
                                     return !isAllowedBrowserNavigationUrl(target, resolveDns = false)
                                 }
 
@@ -444,23 +543,29 @@ fun SniffBrowserPage(
                                     if (webViewRef.value !== view) return
                                     isLoading = true
                                     canGoBack = view?.canGoBack() == true
-                                    if (isAllowedBrowserNavigationUrl(url, resolveDns = false)) {
-                                        val safeUrl = url.orEmpty()
-                                        val previousUrl = currentPageUrlRef.getAndSet(safeUrl)
-                                        currentPageUrl = safeUrl
-                                        addressText = safeUrl
-                                        if (previousUrl != safeUrl) {
-                                            pageGeneration.incrementAndGet()
-                                            capturedStreams = emptyList()
-                                            capturedAuthHeaders.clear()
-                                        }
+                                    onBrowserPageUrl(url)
+                                }
+
+                                override fun doUpdateVisitedHistory(
+                                    view: WebView?,
+                                    url: String?,
+                                    isReload: Boolean,
+                                ) {
+                                    if (webViewRef.value !== view || view == null) return
+                                    canGoBack = view.canGoBack()
+                                    val change = onBrowserPageUrl(url, isReload)
+                                    if (change == BrowserPageChange.NEW_PAGE) {
+                                        offers.schedulePlayerProbe(view)
                                     }
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
-                                    if (webViewRef.value !== view) return
+                                    userNavigation.set(false)
+                                    if (webViewRef.value !== view || view == null) return
                                     isLoading = false
-                                    canGoBack = view?.canGoBack() == true
+                                    canGoBack = view.canGoBack()
+                                    if (!isAllowedBrowserNavigationUrl(url, resolveDns = false)) return
+                                    offers.schedulePlayerProbe(view)
                                 }
 
                                 override fun shouldInterceptRequest(
@@ -480,48 +585,65 @@ fun SniffBrowserPage(
                                     }
                                     if (
                                         adBlockEnabledRef.get() &&
-                                            SniffAdBlocker.isBlockedAdOrTrackerUrl(reqUrl)
+                                            isBlockedByAdLists(
+                                                url = reqUrl,
+                                                host = request.url.host.orEmpty(),
+                                                pageHost = browserHostOf(currentPageUrlRef.get()),
+                                                isMainFrame = request.isForMainFrame,
+                                            )
                                     ) {
+                                        blockedCounter.incrementAndGet()
                                         return WebResourceResponse(
                                             "text/plain",
                                             "utf-8",
                                             ByteArrayInputStream(ByteArray(0)),
                                         )
                                     }
-                                    val gen = pageGeneration.get()
+                                    val gen = offers.pageGeneration.get()
                                     val reqHeaders = request.requestHeaders ?: emptyMap()
-                                    val capture =
-                                        StreamCaptureRanker.classifyInterceptedStream(
+                                    val pageUrl = currentPageUrlRef.get()
+                                    val captures =
+                                        capturesForBrowserRequest(
                                             url = reqUrl,
                                             requestHeaders = reqHeaders,
-                                            pageUrl = currentPageUrlRef.get(),
+                                            pageUrl = pageUrl,
                                             userAgent = webViewUaRef.get(),
                                         )
-                                    if (capture != null && pageGeneration.get() == gen) {
+                                    // Listed only once the probe confirms it is a manifest.
+                                    val candidate =
+                                        if (captures.isEmpty() && !request.isForMainFrame) {
+                                            StreamCaptureRanker.manifestCandidate(
+                                                url = reqUrl,
+                                                requestHeaders = reqHeaders,
+                                                pageUrl = pageUrl,
+                                                userAgent = webViewUaRef.get(),
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    val found = captures + listOfNotNull(candidate)
+                                    if (found.isNotEmpty() && offers.pageGeneration.get() == gen) {
                                         val authHeaders = extractAuthHeaders(reqHeaders)
                                         if (authHeaders.isNotEmpty()) {
-                                            val authKey =
-                                                StreamCaptureRanker.normalizeUrlKey(capture.url)
-                                            if (
-                                                capturedAuthHeaders.size >=
-                                                    MAX_AUTH_HEADER_ENTRIES &&
-                                                    !capturedAuthHeaders.containsKey(authKey)
-                                            ) {
-                                                capturedAuthHeaders.keys.firstOrNull()?.let {
-                                                    capturedAuthHeaders.remove(it)
+                                            for (capture in found) {
+                                                if (capture.mediaKind == StreamMediaKind.PAGE) {
+                                                    continue
                                                 }
+                                                offers.capturedAuthHeaders.putCapped(
+                                                    StreamCaptureRanker.normalizeUrlKey(capture.url),
+                                                    authHeaders,
+                                                )
                                             }
-                                            capturedAuthHeaders[authKey] = authHeaders
                                         }
                                         view?.post {
                                             if (
                                                 webViewRef.value !== view ||
-                                                    pageGeneration.get() != gen
+                                                    offers.pageGeneration.get() != gen
                                             ) {
                                                 return@post
                                             }
-                                            capturedStreams =
-                                                mergeCapturedStream(capturedStreams, capture)
+                                            offers.merge(captures)
+                                            offers.probeManifests(found, gen)
                                         }
                                     }
                                     return null
@@ -535,12 +657,36 @@ fun SniffBrowserPage(
                                     loadingProgress = newProgress.coerceIn(0, 100)
                                     canGoBack = view?.canGoBack() == true
                                 }
+
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    if (webViewRef.value !== view || view == null) return
+                                    pageSignalOf(title)?.let { signal ->
+                                        offers.onPageSignal(view, signal)
+                                        return
+                                    }
+                                    offers.pageTitle =
+                                        freshPageTitle(title, currentPageUrlRef.get(), offers.previousPageTitle)
+                                }
+
+                                // Nothing is ever granted: no camera, mic, location or
+                                // protected media. A protected media request means the
+                                // player wants DRM, which Sleeve can't download.
+                                override fun onPermissionRequest(request: PermissionRequest?) {
+                                    if (request == null) return
+                                    if (
+                                        PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID in
+                                            request.resources.orEmpty()
+                                    ) {
+                                        offers.drmDetected = true
+                                    }
+                                    request.deny()
+                                }
                             }
 
                         webViewRef.value = this
                         val resumeTarget = currentPageUrl.ifBlank { initialTarget.orEmpty() }
                         if (isAllowedBrowserNavigationUrl(resumeTarget, resolveDns = false)) {
-                            currentPageUrlRef.set(resumeTarget)
+                            beginPage(resumeTarget)
                             loadUrl(resumeTarget)
                         }
                     }
@@ -552,13 +698,13 @@ fun SniffBrowserPage(
                     adBlockEnabled = adBlockEnabled,
                     onToggleAdBlock = {
                         view.slightHapticFeedback()
-                        adBlockEnabled = !adBlockEnabled
+                        toggleAdBlock()
                     },
                 )
             }
 
             AnimatedVisibility(
-                visible = totalStreams >= 1,
+                visible = offerCount >= 1,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp),
                 enter =
                     if (reducedMotion) {
@@ -603,10 +749,12 @@ fun SniffBrowserPage(
                         )
                         Text(
                             text =
-                                if (totalStreams == 1) {
+                                if (pageDownloadOnly) {
+                                    stringResource(R.string.browser_download_this_page)
+                                } else if (offerCount == 1) {
                                     stringResource(R.string.browser_streams_found_one)
                                 } else {
-                                    stringResource(R.string.browser_streams_found_many, totalStreams)
+                                    stringResource(R.string.browser_streams_found_many, offerCount)
                                 },
                             style =
                                 MaterialTheme.typography.labelLarge.copy(
@@ -616,33 +764,78 @@ fun SniffBrowserPage(
                     }
                 }
             }
+
+            // Says why there is no download button on a page that has a player.
+            AnimatedVisibility(
+                visible =
+                    shouldShowNoVideoHint(
+                        pageUrl = currentPageUrl,
+                        offerCount = offerCount,
+                        isLoading = isLoading,
+                        hasPlayer = offers.pageHasPlayer,
+                        drmDetected = pageDrm,
+                    ),
+                modifier =
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    shadowElevation = 2.dp,
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (pageDrm) R.string.card_error_drm_unsupported
+                                else R.string.browser_no_video_yet
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    )
+                }
+            }
         }
     }
 
     if (showStreamSheet) {
         SniffStreamSheet(
             buckets = rankedBuckets,
+            drmDetected = pageDrm,
             onGrabStream = { capture ->
                 view.slightHapticFeedback()
                 showStreamSheet = false
-                val sessionHeaders = buildMap {
-                    if (isAllowedBrowserNavigationUrl(capture.url)) {
-                        runCatching { CookieManager.getInstance().getCookie(capture.url) }
-                            .getOrNull()
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { put("Cookie", it) }
-                        capturedAuthHeaders[StreamCaptureRanker.normalizeUrlKey(capture.url)]?.let {
-                            putAll(it)
+                if (opensConfigureSheet(capture)) {
+                    // Same sheet as pasting the link: type, quality and speed are the user's call.
+                    onConfigureDownload(capture.url)
+                    return@SniffStreamSheet
+                }
+                scope.launch {
+                    // CookieManager wants the UI thread, and this check is text-only.
+                    val sessionHeaders = buildMap {
+                        if (isAllowedBrowserNavigationUrl(capture.url, resolveDns = false)) {
+                            runCatching { CookieManager.getInstance().getCookie(capture.url) }
+                                .getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { put("Cookie", it) }
+                            offers.capturedAuthHeaders[StreamCaptureRanker.normalizeUrlKey(capture.url)]?.let {
+                                putAll(it)
+                            }
                         }
                     }
-                }
-                val task =
-                    enqueueCapturedStream(
-                        downloader = downloader,
-                        capture = capture,
-                        sessionHeaders = sessionHeaders,
-                    )
-                scope.launch {
+                    // Finish the enqueue even if the browser closes meanwhile.
+                    val task =
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            enqueueCapturedStream(
+                                downloader = downloader,
+                                capture = capture,
+                                sessionHeaders = sessionHeaders,
+                            )
+                        }
                     snackbarHostState.currentSnackbarData?.dismiss()
                     if (task != null) {
                         val result =
@@ -677,43 +870,11 @@ private fun BrowserEmptyOverlay(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(64.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Language,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(30.dp),
-                        )
-                    }
-                }
-
-                Text(
-                    text = stringResource(R.string.browser_empty_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                )
-
-                Text(
-                    text = stringResource(R.string.browser_empty_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-
+        EmptyState(
+            icon = Icons.Outlined.Language,
+            title = stringResource(R.string.browser_empty_title),
+            body = stringResource(R.string.browser_empty_hint),
+            extra = {
                 FlowRow(
                     horizontalArrangement =
                         Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -770,8 +931,8 @@ private fun BrowserEmptyOverlay(
                         )
                     }
                 }
-            }
-        }
+            },
+        )
     }
 }
 
@@ -788,29 +949,6 @@ private fun extractAuthHeaders(requestHeaders: Map<String, String>?): Map<String
         }
     }
     return result
-}
-
-private fun mergeCapturedStream(
-    existing: List<StreamCapture>,
-    incoming: StreamCapture,
-): List<StreamCapture> {
-    val incomingKey = StreamCaptureRanker.normalizeUrlKey(incoming.url)
-    val existingIndex =
-        existing.indexOfFirst { StreamCaptureRanker.normalizeUrlKey(it.url) == incomingKey }
-    if (existingIndex >= 0) {
-        val current = existing[existingIndex]
-        val updated =
-            if (incoming.estimatedSizeBytes > current.estimatedSizeBytes) incoming else current
-        if (updated === current) return existing
-        return existing.toMutableList().apply { set(existingIndex, updated) }
-    }
-    val next =
-        if (existing.size >= MAX_CAPTURED_STREAMS_PER_PAGE) {
-            existing.drop(existing.size - MAX_CAPTURED_STREAMS_PER_PAGE + 1) + incoming
-        } else {
-            existing + incoming
-        }
-    return next
 }
 
 @Composable
@@ -834,4 +972,34 @@ private fun rememberBrowserReducedMotion(): Boolean {
                 .getOrDefault(false)
         scale <= 0f || lowRam
     }
+}
+
+/** Built-in hosts and paths first, then EasyList/EasyPrivacy once they are parsed. */
+/** The page the user opened always loads; only what it pulls in can be blocked. */
+internal fun isBlockedByAdLists(
+    url: String,
+    host: String,
+    pageHost: String,
+    isMainFrame: Boolean,
+    rules: () -> AdFilterLists.Rules? = AdFilterLists::rulesOrNull,
+): Boolean {
+    if (isMainFrame) return false
+    return SniffAdBlocker.isBlockedAdOrTrackerUrl(url) || rules()?.blocks(host, pageHost) == true
+}
+
+/**
+ * A navigation counts as a pop-under only when nobody tapped it. Server redirects never carry
+ * a gesture, so a redirect inside a navigation the user started is theirs too.
+ */
+internal fun isPopUnder(hasGesture: Boolean, isRedirect: Boolean, userStarted: Boolean): Boolean =
+    !hasGesture && !(isRedirect && userStarted)
+
+internal fun browserHostOf(url: String?): String = hostOf(url).orEmpty()
+
+private const val MAX_AUTH_HEADER_ENTRIES = 64
+
+/** Keeps at most [MAX_AUTH_HEADER_ENTRIES], dropping the oldest key to make room. */
+private fun MutableMap<String, Map<String, String>>.putCapped(key: String, value: Map<String, String>) {
+    if (size >= MAX_AUTH_HEADER_ENTRIES && key !in this) keys.firstOrNull()?.let { remove(it) }
+    put(key, value)
 }

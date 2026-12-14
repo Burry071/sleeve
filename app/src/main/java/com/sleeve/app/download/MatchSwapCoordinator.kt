@@ -12,6 +12,8 @@ import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.ReadyWithInfo
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.TypeInfo
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.DatabaseUtil
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FileUtil
@@ -117,7 +119,7 @@ internal class MatchSwapCoordinator(
                 deleteHistoryByPath(orphaned)
                 deleteFile(orphaned).onFailure {
                     runCatching {
-                        Log.w(TAG, "could not delete orphaned swapped file: ${it.message}")
+                        Log.w(TAG, "could not delete orphaned swapped file: ${redactUrls(it.message)}")
                     }
                 }
             }
@@ -151,8 +153,8 @@ internal class MatchSwapCoordinator(
                                 runCatching {
                                     Log.w(
                                         TAG,
-                                        "${task.id} swap failed unexpectedly: ${failure.message}",
-                                        failure,
+                                        "${taskIdForLog(task.id)} swap failed unexpectedly: " +
+                                            redactUrls(failure.stackTraceToString()),
                                     )
                                 }
                                 swapResult(
@@ -183,7 +185,7 @@ internal class MatchSwapCoordinator(
         val fetched = fetchVideoInfo(candidate.url, task.preferences, task.id)
         val failure = fetched.exceptionOrNull()
         if (failure != null) {
-            runCatching { Log.w(TAG, "${task.id} swap fetch failed: ${failure.message}") }
+            runCatching { Log.w(TAG, "${taskIdForLog(task.id)} swap fetch failed: ${redactUrls(failure.message)}") }
             // The old pick and its file were never touched; make sure a
             // half-applied pending flag cannot survive.
             if (match.pending) store.setMatch(task, match.cancelPending())
@@ -235,7 +237,7 @@ internal class MatchSwapCoordinator(
         val oldPath = pendingSwapCleanup.remove(taskId)
         val task = store.findById(taskId)
         if (!isValidOutput(newPath)) {
-            runCatching { Log.w(TAG, "swap for $taskId produced no file; keeping the old pick") }
+            runCatching { Log.w(TAG, "swap for ${taskIdForLog(taskId)} produced no file; keeping the old pick") }
             task?.let { t ->
                 store.stateOf(t).match?.takeIf { it.pending }?.let {
                     store.setMatch(t, it.cancelPending())
@@ -248,7 +250,7 @@ internal class MatchSwapCoordinator(
             // instead of a history row pointing at a deleted file.
             deleteHistoryByPath(oldPath)
             deleteFile(oldPath).onFailure {
-                runCatching { Log.w(TAG, "could not delete replaced file: ${it.message}") }
+                runCatching { Log.w(TAG, "could not delete replaced file: ${redactUrls(it.message)}") }
             }
         }
         task?.let { t ->

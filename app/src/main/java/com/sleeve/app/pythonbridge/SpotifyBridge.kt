@@ -8,11 +8,32 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
 /** Catalogue metadata and candidate ranking through `sleeve_spotify.py`. */
 object SpotifyBridge {
     private const val TAG = "GhostEngine"
+
+    /** Largest album art of one song, for playlists whose listing carries none. */
+    /** YouTube Music Songs search as candidate JSON ("[]" on any failure). */
+    fun musicSongs(query: String, limit: Int): String =
+        runCatching {
+                ChaquopyGateway.ensureStarted()
+                ChaquopyGateway.module(ChaquopyGateway.SPOTIFY_MODULE)
+                    .callAttr("music_songs", query, limit)
+                    .toString()
+            }
+            .getOrDefault("[]")
+
+    fun coverFor(trackId: String): String =
+        runCatching {
+                ChaquopyGateway.ensureStarted()
+                ChaquopyGateway.module(ChaquopyGateway.SPOTIFY_MODULE)
+                    .callAttr("cover_for_track", trackId)
+                    .toString()
+            }
+            .getOrDefault("")
 
     /**
      * Quality-ranked candidate picking (spotDL-adapted scoring): name/artist
@@ -108,6 +129,9 @@ object SpotifyBridge {
                             artist = t["artist"]?.jsonPrimitive?.content ?: "",
                             album = t["album"]?.jsonPrimitive?.content ?: "",
                             durationMs = t["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            cover = t["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                            trackNumber = t["trackNumber"]?.jsonPrimitive?.intOrNull ?: 0,
+                            trackId = t["trackId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         )
                     }.getOrNull()
                 }

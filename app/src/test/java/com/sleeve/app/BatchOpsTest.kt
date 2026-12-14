@@ -12,6 +12,7 @@ import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.ReadyWithInfo
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.RestartableAction
+import com.sleeve.app.download.TASK_QUEUE_ORDER
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
 import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
@@ -158,5 +159,32 @@ class BatchOpsTest {
         val summary = BatchOps.summary(emptyList())
         assertEquals(0, summary.total)
         assertEquals(0, summary.active)
+    }
+
+    @Test
+    fun `songs list in playlist order however the map iterates`() {
+        val songs = (0 until 12).map { task(batch, it) }
+        // A hash map gives no order at all; feed it every song in a scrambled order.
+        val scrambled = HashMap<Task, Task.State>()
+        songs.shuffled(java.util.Random(7)).forEach { scrambled[it] = state(Idle) }
+        val listed = BatchOps.entries(scrambled, batch.id).map { (it.first.type as Task.TypeInfo.MetadataTrack).index }
+        assertEquals((0 until 12).toList(), listed)
+    }
+
+    @Test
+    fun `playlists list in the order they were queued`() {
+        val first = task(batch, 0)
+        Thread.sleep(3)
+        val second = task(otherBatch, 0)
+        val scrambled = HashMap<Task, Task.State>()
+        listOf(second, first).forEach { scrambled[it] = state(Idle) }
+        assertEquals(listOf(batch.id, otherBatch.id), BatchOps.groups(scrambled).map { it.batch.id })
+    }
+
+    @Test
+    fun `the queue order puts earlier work first and breaks ties by position`() {
+        val songs = (0 until 5).map { task(batch, it) }
+        val sorted = songs.shuffled(java.util.Random(3)).sortedWith(TASK_QUEUE_ORDER)
+        assertEquals(songs.map { it.id }, sorted.map { it.id })
     }
 }

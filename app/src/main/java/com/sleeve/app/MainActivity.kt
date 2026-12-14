@@ -4,12 +4,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.sleeve.app.ui.common.LocalDarkTheme
 import com.sleeve.app.ui.common.Route
 import com.sleeve.app.ui.common.SettingsProvider
@@ -136,7 +136,6 @@ class MainActivity : AppCompatActivity() {
                 Route.DOWNLOAD_DIRECTORY,
                 Route.DOWNLOAD_FORMAT,
                 Route.GENERAL_DOWNLOAD_PREFERENCES,
-                Route.INTERACTION,
                 Route.LANGUAGES,
                 Route.NETWORK_PREFERENCES,
                 Route.SUBTITLE_PREFERENCES,

@@ -23,9 +23,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
@@ -54,7 +56,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sleeve.app.R
-import com.sleeve.app.download.BatchInfo
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.TaskFactory
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
@@ -80,7 +81,6 @@ import com.sleeve.app.util.PreferenceUtil.updateInt
 import com.sleeve.app.util.USE_CUSTOM_AUDIO_PRESET
 import com.sleeve.app.util.VIDEO_FORMAT
 import com.sleeve.app.util.VIDEO_QUALITY
-import java.util.UUID
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -89,9 +89,13 @@ import org.koin.compose.koinInject
 fun PlaylistSelectionPage(
     state: SelectionState.PlaylistSelection,
     downloader: DownloaderV2 = koinInject(),
+    onRetry: (DownloadDialogViewModel.Action.FetchPlaylist) -> Unit = {},
     onDismissRequest: () -> Unit = {},
 ) {
-    var preferences by remember(state) {
+    // Keyed on the listing, not the state: a new snapshot arrives every 250 ms while rows
+    // stream in, and the user's choices must survive it.
+    val listingKey = listingKey(state.result)
+    var preferences by remember(listingKey) {
         mutableStateOf(
             if (state.preferences == DownloadUtil.DownloadPreferences.EMPTY) {
                 DownloadUtil.DownloadPreferences.createFromPreferences()
@@ -112,7 +116,7 @@ fun PlaylistSelectionPage(
             skipHalfExpanded = true,
         )
 
-    LaunchedEffect(state) { sheetState.show() }
+    LaunchedEffect(listingKey) { sheetState.show() }
     val scope = rememberCoroutineScope()
     val onBack: () -> Unit = {
         scope.launch { sheetState.hide() }.invokeOnCompletion { onDismissRequest() }
@@ -125,9 +129,29 @@ fun PlaylistSelectionPage(
     val configureSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     SealModalBottomSheetM2Variant(sheetState = sheetState, sheetGesturesEnabled = false) {
-        PlaylistSelectionPageImpl(result = state.result, onDismissRequest = onBack) {
-            taskList = it
-            showConfigurationSheet = true
+        PlaylistSelectionPageImpl(
+            result = state.result,
+            loading = state.loading,
+            stopped = state.stopped,
+            onRetry = state.retry?.let { retry -> { onRetry(retry) } },
+            onDismissRequest = onBack,
+        ) { picked ->
+            if (state.formatChosen) {
+                // Audio or Video was picked before the list loaded; every entry takes it.
+                metered.postDownload {
+                    TaskFactory.stampBatch(
+                            tasks = picked,
+                            preferences = preferences,
+                            batch = TaskFactory.listBatch(state.result),
+                            numbering = PLAYLIST_NUMBERING.getBoolean(),
+                        )
+                        .forEach(downloader::enqueue)
+                    onBack()
+                }
+            } else {
+                taskList = picked
+                showConfigurationSheet = true
+            }
         }
     }
 
@@ -161,21 +185,11 @@ fun PlaylistSelectionPage(
                 onDismissRequest = onDismissConfigurationSheet,
                 onDownload = { downloadPreferences ->
                     metered.postDownload {
-                        val batch =
-                            BatchInfo(
-                                id = UUID.randomUUID().toString(),
-                                title =
-                                    state.result.title?.takeIf { title -> title.isNotBlank() }
-                                        ?: state.result.originalUrl
-                                        ?: state.result.webpageUrl
-                                        ?: "Playlist",
-                                provider = state.result.extractorKey ?: "Playlist",
-                            )
                         TaskFactory
                             .stampBatch(
                                 tasks = taskList,
                                 preferences = downloadPreferences,
-                                batch = batch,
+                                batch = TaskFactory.listBatch(state.result),
                                 numbering = PLAYLIST_NUMBERING.getBoolean(),
                             )
                             .forEach(downloader::enqueue)
@@ -254,6 +268,9 @@ fun PlaylistSelectionPage(
 @Composable
 fun PlaylistSelectionPageImpl(
     result: PlaylistResult,
+    loading: Boolean = false,
+    stopped: Boolean = false,
+    onRetry: (() -> Unit)? = null,
     onDismissRequest: () -> Unit = {},
     onConfirmSelection: (List<TaskFactory.TaskWithState>) -> Unit,
 ) {
@@ -278,6 +295,17 @@ fun PlaylistSelectionPageImpl(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var showDialog by remember { mutableStateOf(false) }
     val playlistCount = result.entries?.size ?: 0
+    // Every song arrives ticked until the user clears the list with Select all.
+    var allCleared by rememberSaveable { mutableStateOf(false) }
+    var countSeen by rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(playlistCount) {
+        val ticked = ticksForNewRows(selectedItems.toList(), countSeen, playlistCount, allCleared)
+        if (ticked.size != selectedItems.size) {
+            selectedItems.clear()
+            selectedItems.addAll(ticked)
+        }
+        countSeen = playlistCount
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -314,9 +342,14 @@ fun PlaylistSelectionPageImpl(
                                 )
                             )
                         },
-                        enabled = selectedItems.isNotEmpty(),
+                        // Downloading mid-listing would take only the rows seen so far.
+                        enabled = !loading && selectedItems.isNotEmpty(),
                     ) {
-                        Text(text = stringResource(R.string.start_download))
+                        Text(
+                            text =
+                                if (loading) stringResource(R.string.playlist_loading_count, playlistCount)
+                                else stringResource(R.string.start_download)
+                        )
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -338,10 +371,13 @@ fun PlaylistSelectionPageImpl(
                                 interactionSource = remember { MutableInteractionSource() },
                                 onClick = {
                                     view.slightHapticFeedback()
-                                    if (selectedItems.size == playlistCount) selectedItems.clear()
-                                    else {
+                                    if (selectedItems.size == playlistCount) {
+                                        selectedItems.clear()
+                                        allCleared = true
+                                    } else {
                                         selectedItems.clear()
                                         selectedItems.addAll(1..playlistCount)
+                                        allCleared = false
                                     }
                                 },
                             ),
@@ -377,6 +413,30 @@ fun PlaylistSelectionPageImpl(
         },
     ) { paddings ->
         Column(modifier = Modifier.padding(paddings)) {
+            if (loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (stopped) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.playlist_listing_stopped, playlistCount),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                        )
+                        if (onRetry != null) {
+                            TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                        }
+                    }
+                }
+            }
             LazyColumn {
                 item {
                     Text(
@@ -425,3 +485,13 @@ fun PlaylistSelectionPageImpl(
         )
     }
 }
+
+/**
+ * Selection after the listing grows from [oldCount] to [newCount] rows: new rows arrive ticked,
+ * unless the user cleared the list with Select all.
+ */
+internal fun ticksForNewRows(selected: List<Int>, oldCount: Int, newCount: Int, allCleared: Boolean): List<Int> =
+    if (allCleared || newCount <= oldCount) selected else selected + ((oldCount + 1)..newCount)
+
+/** Stays the same for every snapshot of one listing. */
+internal fun listingKey(result: PlaylistResult): String? = result.originalUrl ?: result.webpageUrl

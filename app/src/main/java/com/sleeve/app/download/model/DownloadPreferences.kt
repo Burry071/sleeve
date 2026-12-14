@@ -46,6 +46,7 @@ import com.sleeve.app.util.SUBDIRECTORY_EXTRACTOR
 import com.sleeve.app.util.SUBDIRECTORY_PLAYLIST_TITLE
 import com.sleeve.app.util.SUBTITLE
 import com.sleeve.app.util.SUBTITLE_LANGUAGE
+import com.sleeve.app.util.SpeedMode
 import com.sleeve.app.util.THUMBNAIL
 import com.sleeve.app.util.USER_AGENT
 import com.sleeve.app.util.USER_AGENT_STRING
@@ -151,11 +152,11 @@ object DownloadPreferencesFactory {
             autoSubtitle = AUTO_SUBTITLE.getBoolean(),
             autoTranslatedSubtitles = AUTO_TRANSLATED_SUBTITLES.getBoolean(),
             convertSubtitle = CONVERT_SUBTITLE.getInt(),
-            concurrentFragments = CONCURRENT.getInt(),
+            concurrentFragments = SpeedMode.concurrentFragments(CONCURRENT.getInt()),
             sponsorBlock = SPONSORBLOCK.getBoolean(),
             sponsorBlockCategory = PreferenceUtil.getSponsorBlockCategories(),
             cookies = COOKIES.getBoolean(),
-            aria2c = ARIA2C.getBoolean(),
+            aria2c = SpeedMode.aria2Allowed(SpeedMode.current(), ARIA2C.getBoolean()),
             useCustomAudioPreset = USE_CUSTOM_AUDIO_PRESET.getBoolean(),
             audioFormat = AUDIO_FORMAT.getInt(),
             audioQuality = AUDIO_QUALITY.getInt(),

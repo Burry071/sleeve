@@ -17,7 +17,8 @@ enum class Filter {
     Playlist,
     Downloading,
     Canceled,
-    Finished;
+    Finished,
+    Pictures;
 
     @Composable
     @ReadOnlyComposable
@@ -28,6 +29,7 @@ enum class Filter {
             Downloading -> stringResource(R.string.status_downloading)
             Canceled -> stringResource(R.string.status_canceled)
             Finished -> stringResource(R.string.status_completed)
+            Pictures -> stringResource(R.string.pictures)
         }
 
     /** Playlists and books live in one place; All is the single-download inbox. */
@@ -57,6 +59,8 @@ enum class Filter {
             Canceled -> {
                 state.downloadState is Error || state.downloadState is Task.DownloadState.Canceled
             }
+            // A flag already on the task; nothing is probed to sort it here.
+            Pictures -> task.preferences.galleryDirect
             Finished -> {
                 state.downloadState is Completed
             }

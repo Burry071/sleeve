@@ -1,14 +1,13 @@
 package com.sleeve.app.ui.page
 
+import com.sleeve.app.download.engine.browserSheetType
 import android.os.SystemClock
 import android.webkit.CookieManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,8 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,9 +32,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navigation
-import com.sleeve.app.App
 import com.sleeve.app.BuildConfig
-import com.sleeve.app.R
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
 import com.sleeve.app.ui.common.LocalWindowWidthState
 import com.sleeve.app.ui.common.Route
@@ -49,8 +44,8 @@ import com.sleeve.app.ui.common.slideInVerticallyComposable
 import com.sleeve.app.ui.page.browser.SniffBrowserPage
 import com.sleeve.app.ui.page.command.TaskListPage
 import com.sleeve.app.ui.page.command.TaskLogPage
-import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.sleeve.app.ui.page.downloadv2.DownloadPageV2
+import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.sleeve.app.ui.page.settings.SettingsPage
 import com.sleeve.app.ui.page.settings.about.AboutPage
 import com.sleeve.app.ui.page.settings.about.CreditsPage
@@ -64,7 +59,6 @@ import com.sleeve.app.ui.page.settings.directory.DownloadDirectoryPreferences
 import com.sleeve.app.ui.page.settings.format.DownloadFormatPreferences
 import com.sleeve.app.ui.page.settings.format.SubtitlePreference
 import com.sleeve.app.ui.page.settings.general.GeneralDownloadPreferences
-import com.sleeve.app.ui.page.settings.interaction.InteractionPreferencePage
 import com.sleeve.app.ui.page.settings.network.CookieProfilePage
 import com.sleeve.app.ui.page.settings.network.CookiesViewModel
 import com.sleeve.app.ui.page.settings.network.NetworkPreferences
@@ -140,7 +134,6 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
             drawerState = drawerState,
             currentRoute = currentRoute,
             currentTopDestination = currentTopDestination,
-            showQuickSettings = true,
             gesturesEnabled = currentRoute == Route.HOME,
             onDismissRequest = { drawerState.close() },
             onNavigateToRoute = { route ->
@@ -169,10 +162,24 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
                         onOpenBrowser = {
                             navController.navigate(Route.SNIFF_BROWSER) { launchSingleTop = true }
                         },
+                        onOpenLibrary = {
+                            navController.navigate(Route.DOWNLOADS) { launchSingleTop = true }
+                        },
                     )
                 }
                 animatedComposable(Route.SNIFF_BROWSER) {
-                    SniffBrowserPage(onNavigateBack = onNavigateBack)
+                    SniffBrowserPage(
+                        onNavigateBack = onNavigateBack,
+                        onConfigureDownload = { url ->
+                            dialogViewModel.postAction(
+                                DownloadDialogViewModel.Action.ShowSheet(
+                                    urlList = listOf(url),
+                                    preferredType = browserSheetType(url),
+                                )
+                            )
+                            onNavigateBack()
+                        },
+                    )
                 }
                 animatedComposable(Route.DOWNLOADS) { VideoListPage { onNavigateBack() } }
                 animatedComposableVariant(Route.TASK_LIST) {
@@ -252,7 +259,6 @@ fun NavGraphBuilder.settingsGraph(
         animatedComposable(Route.APPEARANCE) {
             AppearancePreferences(onNavigateBack = onNavigateBack, onNavigateTo = onNavigateTo)
         }
-        animatedComposable(Route.INTERACTION) { InteractionPreferencePage(onBack = onNavigateBack) }
         animatedComposable(Route.LANGUAGES) { LanguagePage { onNavigateBack() } }
         animatedComposable(Route.DOWNLOAD_DIRECTORY) {
             DownloadDirectoryPreferences { onNavigateBack() }

@@ -87,13 +87,21 @@
             android:name=".DownloadService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Downloads the user started, kept running in the background" />
+        </service>
 
         <service
             android:name=".UpdateDownloadService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="App and yt-dlp updates the user started" />
+        </service>
 
         <activity
             android:name=".MainActivity"
@@ -142,6 +150,9 @@
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
     </application>
 
 </manifest>

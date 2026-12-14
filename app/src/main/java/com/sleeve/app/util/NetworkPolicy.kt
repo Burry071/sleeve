@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.util.Log
 import com.sleeve.app.download.Task
+import com.sleeve.app.download.engine.redactUrls
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,7 +113,7 @@ object NetworkPolicy {
             .onFailure {
                 // No callback on this device/build: the active-network read
                 // still answers, so only live switching is lost.
-                Log.w(TAG, "network callback unavailable: ${it.message}")
+                Log.w(TAG, "network callback unavailable: ${redactUrls(it.message)}")
             }
     }
 
@@ -255,7 +256,59 @@ object NetworkPolicy {
 
     private fun refresh(manager: ConnectivityManager) {
         // Fail open: an unreadable network is treated as unmetered.
-        metered = runCatching { manager.isActiveNetworkMetered }.getOrDefault(false)
+        metered = runCatching { readMetered(manager) }.getOrDefault(false)
         refreshCanStart()
+    }
+
+    /** What the gate needs to know about one network. */
+    internal data class NetworkFacts(
+        val vpn: Boolean,
+        val notMetered: Boolean,
+        val wifiOrEthernet: Boolean,
+        val internet: Boolean,
+        val validated: Boolean,
+    )
+
+    /**
+     * Metered, as the user's data plan sees it. A VPN network is flagged metered unless its app
+     * says otherwise (Android's default), so on Wi-Fi with a VPN up the active network reads
+     * "metered" while the data is really riding Wi-Fi. With a VPN active this reads the
+     * network under it instead: Wi-Fi or Ethernet first, then anything else that is online.
+     */
+    internal fun resolveMetered(active: NetworkFacts?, all: List<NetworkFacts>): Boolean {
+        if (active == null) return false
+        if (!active.vpn) return !active.notMetered
+        val under =
+            all.filter { !it.vpn && it.internet }
+                .sortedWith(
+                    compareByDescending<NetworkFacts> { it.validated }
+                        .thenByDescending { it.wifiOrEthernet }
+                )
+                .firstOrNull() ?: return !active.notMetered
+        return !under.notMetered
+    }
+
+    private fun factsOf(capabilities: NetworkCapabilities): NetworkFacts =
+        NetworkFacts(
+            vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+            notMetered = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            wifiOrEthernet =
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+            internet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        )
+
+    /** The one place that answers "is this connection metered", VPN-aware. */
+    fun isMetered(manager: ConnectivityManager): Boolean =
+        runCatching { readMetered(manager) }.getOrDefault(false)
+
+    private fun readMetered(manager: ConnectivityManager): Boolean {
+        val active =
+            manager.activeNetwork?.let(manager::getNetworkCapabilities)?.let(::factsOf)
+                ?: return manager.isActiveNetworkMetered
+        if (!active.vpn) return resolveMetered(active, emptyList())
+        val all = manager.allNetworks.mapNotNull { manager.getNetworkCapabilities(it) }.map(::factsOf)
+        return resolveMetered(active, all)
     }
 }

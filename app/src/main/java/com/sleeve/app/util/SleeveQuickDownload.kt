@@ -3,10 +3,14 @@ package com.sleeve.app.util
 import android.content.Context
 import android.util.Log
 import com.sleeve.app.App
+import com.sleeve.app.download.BatchInfo
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskOrigin
+import com.sleeve.app.download.engine.hostForLog
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ghostengine.GhostEngine
+import com.sleeve.app.ui.page.downloadv2.GALLERY_BATCH_PROVIDER
 import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,6 +32,17 @@ object SleeveQuickDownload {
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
 
     data class Outcome(val queued: Int, val source: String)
+
+    /**
+     * An album of several pictures is one group in the queue, like a playlist, instead of a row
+     * per file. A lone picture and anything that is not a gallery-dl album stays a plain task.
+     */
+    internal fun albumBatch(source: String, count: Int, id: String): BatchInfo? {
+        if (count < 2 || !source.startsWith("gallery:")) return null
+        val site = source.removePrefix("gallery:").trim()
+        val name = site.replaceFirstChar { it.uppercase() }.ifBlank { "Picture" }
+        return BatchInfo(id = id, title = name + " album", provider = GALLERY_BATCH_PROVIDER)
+    }
 
     private fun cookiesFile(): String =
         runCatching {
@@ -153,6 +168,7 @@ object SleeveQuickDownload {
                 }
 
                 var queued = 0
+                val album = albumBatch(source, items.size, java.util.UUID.randomUUID().toString())
                 items.forEach { item ->
                     runCatching {
                         downloader.enqueue(
@@ -160,10 +176,13 @@ object SleeveQuickDownload {
                                 url = item.url,
                                 preferences = directPreferences(item, anonymous),
                                 origin = origin(anonymous),
+                                batch = album,
                             )
                         )
                         queued++
-                    }.onFailure { Log.e(TAG, "enqueue failed for ${item.url}: ${it.message}") }
+                    }.onFailure {
+                        Log.e(TAG, "enqueue failed for ${hostForLog(item.url)}: ${redactUrls(it.message)}")
+                    }
                 }
                 if (queued == 0) error("could not queue any of the resolved items")
                 Outcome(queued, source)

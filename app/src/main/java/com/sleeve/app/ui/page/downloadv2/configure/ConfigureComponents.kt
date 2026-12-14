@@ -1,6 +1,7 @@
 package com.sleeve.app.ui.page.downloadv2.configure
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -10,6 +11,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,27 +25,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.SettingsSuggest
 import androidx.compose.material.icons.filled.VideoFile
-import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SettingsSuggest
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
@@ -69,7 +73,6 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.ui.common.HapticFeedback.longPressHapticFeedback
-import com.sleeve.app.ui.component.OutlinedButtonWithIcon
 import com.sleeve.app.ui.component.SealModalBottomSheet
 import com.sleeve.app.ui.component.SingleChoiceChip
 import com.sleeve.app.ui.component.SingleChoiceSegmentedButton
@@ -230,22 +233,37 @@ internal fun SingleChoiceItem(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Column(
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    icon?.invoke()
-                    Spacer(modifier = Modifier.width(12.dp))
+                    if (icon != null) {
+                        icon()
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
                     Text(text = title, style = MaterialTheme.typography.titleMedium)
                 }
-                Text(
-                    text = desc,
-                    style = MaterialTheme.typography.bodySmall,
-                    minLines = 2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 32.dp),
-                )
+                if (desc.isNotBlank()) {
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = if (icon != null) 32.dp else 0.dp, top = 2.dp),
+                    )
+                }
             }
             action?.invoke()
+            AnimatedVisibility(visible = selected, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp).size(22.dp),
+                )
+            }
         }
     }
 }
@@ -350,23 +368,17 @@ internal fun Preset(
         },
         selected = selected,
         action = {
-            Crossfade(showEditIcon, animationSpec = spring(stiffness = Spring.StiffnessMedium)) {
-                if (it) {
+            AnimatedVisibility(visible = showEditIcon, enter = fadeIn(), exit = fadeOut()) {
+                IconButton(onClick = onEdit) {
                     Icon(
-                        imageVector = Icons.Outlined.MoreVert,
+                        imageVector = Icons.Outlined.Tune,
                         contentDescription = stringResource(R.string.edit),
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
         },
-        onClick = {
-            if (showEditIcon) {
-                onEdit()
-            } else {
-                onClick()
-            }
-        },
+        onClick = onClick,
     )
 }
 
@@ -458,47 +470,38 @@ internal fun ActionButtons(
             Download
         }
 
-    val state = rememberLazyListState()
-    LazyRow(
-        modifier = modifier.fillMaxWidth().padding(top = 12.dp),
-        horizontalArrangement = Arrangement.End,
-        state = state,
+    Row(
+        modifier = modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        item {
-            OutlinedButtonWithIcon(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                onClick = onCancel,
-                icon = Icons.Outlined.Cancel,
-                text = stringResource(R.string.cancel),
-            )
+        OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
+            Text(stringResource(R.string.cancel))
         }
-        item {
-            Button(
-                modifier = Modifier,
-                onClick = {
-                    when (action) {
-                        FetchInfo -> onFetchInfo()
-                        Download -> onDownload()
-                        StartTask -> onTaskStart()
-                    }
+        Button(
+            modifier = Modifier.weight(1.6f).heightIn(min = 52.dp),
+            onClick = {
+                when (action) {
+                    FetchInfo -> onFetchInfo()
+                    Download -> onDownload()
+                    StartTask -> onTaskStart()
+                }
+            },
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            enabled = canProceed,
+        ) {
+            AnimatedContent(
+                targetState = action,
+                label = "",
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(220, delayMillis = 90))).togetherWith(
+                        fadeOut(animationSpec = tween(90))
+                    )
                 },
-                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                enabled = canProceed,
-            ) {
-                AnimatedContent(
-                    targetState = action,
-                    label = "",
-                    transitionSpec = {
-                        (fadeIn(animationSpec = tween(220, delayMillis = 90))).togetherWith(
-                            fadeOut(animationSpec = tween(90))
-                        )
-                    },
-                ) { action ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        action.Icon()
-                        action.Label()
-                    }
+            ) { action ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    action.Icon()
+                    action.Label()
                 }
             }
         }

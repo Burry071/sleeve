@@ -25,6 +25,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.Task
 import com.sleeve.app.ui.common.LocalDarkTheme
 import com.sleeve.app.ui.common.SettingsProvider
 import com.sleeve.app.ui.page.downloadv2.configure.Config
@@ -43,22 +46,19 @@ import com.sleeve.app.util.ACTION_QUICK_CLIPBOARD
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.EXTRA_QUICK_NONCE
 import com.sleeve.app.util.INTERNAL_PREFS
-import com.sleeve.app.util.NetworkPolicy
 import com.sleeve.app.util.NOTIFICATION
+import com.sleeve.app.util.NetworkPolicy
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.QUICK_NONCE_KEY
+import com.sleeve.app.util.SleeveQuickDownload
+import com.sleeve.app.util.ToastUtil
 import com.sleeve.app.util.isHttpEntryUrl
 import com.sleeve.app.util.isTrustedQuickIntent
 import com.sleeve.app.util.matchUrlFromSharedText
 import com.sleeve.app.util.setLanguage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import androidx.lifecycle.lifecycleScope
-import com.sleeve.app.download.DownloaderV2
-import com.sleeve.app.download.Task
-import com.sleeve.app.util.SleeveQuickDownload
-import com.sleeve.app.util.ToastUtil
 import org.koin.android.ext.android.get
 import org.koin.androidx.viewmodel.ext.android.getViewModel
 
@@ -432,6 +432,7 @@ class QuickDownloadActivity : ComponentActivity() {
                         is DialogScreen.Playlist ->
                             PlaylistSelectionPage(
                                 state = screen.state,
+                                onRetry = { viewModel.postAction(it) },
                                 onDismissRequest = {
                                     viewModel.postAction(Action.Reset)
                                     this.finish()

@@ -107,6 +107,11 @@ data class MatchResult(
     /** Why the gate held; empty for a pass or a non-Audible task. */
     val gateReason: String = "",
     /**
+     * Nothing matched exactly, so the song was skipped instead of failing the
+     * playlist. Always comes with [held], so no bytes are spent on it.
+     */
+    val skipped: Boolean = false,
+    /**
      * Duration the downloaded file actually measured, in ms. `0` when the
      * post-download check never ran or could not measure the file. Defaulted
      * so match JSON saved without this field still decodes.

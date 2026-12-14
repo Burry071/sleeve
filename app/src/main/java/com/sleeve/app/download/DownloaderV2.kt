@@ -12,6 +12,8 @@ import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.TypeInfo
 import com.sleeve.app.download.engine.SessionHeaderVault
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.ArchiveIndex
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.NetworkPolicy
@@ -100,9 +102,12 @@ interface DownloaderV2 {
      */
     fun enqueueParts(task: Task, parts: List<MatchCandidate>): Int = 0
 
-    /** Stop every unfinished song in the batch. */
-    fun cancelBatch(batchId: String) {
-        BatchOps.stopTargets(getTaskStateMap(), batchId).forEach { cancel(it) }
+    /** Stops a task so it can resume where it was; the row reads "Paused". */
+    fun pause(task: Task): Boolean = cancel(task)
+
+    /** Pause every unfinished song in the batch; Resume picks them all up again. */
+    fun pauseBatch(batchId: String) {
+        BatchOps.stopTargets(getTaskStateMap(), batchId).forEach { pause(it) }
     }
 
     /** Retry every canceled or failed song in the batch. */
@@ -206,6 +211,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     private val searchOverrides = ConcurrentHashMap<String, String>()
 
     private val store = TaskStore()
+    private val coverFill = CatalogCoverFill(store = store, scope = scope)
     private val notificationSync =
         TaskNotificationSync(appContext = appContext, store = store, scope = scope)
     private val swapCoordinator =
@@ -227,6 +233,8 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             swapCoordinator = swapCoordinator,
             auditCookieState = ::auditCookieState,
             searchOverrideFor = { searchOverrides[it].orEmpty() },
+            enqueueJob = { enqueue(it) },
+            removeTask = ::remove,
         )
     private val scheduler =
         TaskScheduler(
@@ -254,6 +262,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
         scope.launch(Dispatchers.IO) {
             // don't write before we read
             val interruptedIds = store.restoreFromBackup(onTaskRestored = ::auditCookieState)
+            coverFill.fillAll(store.taskStateMap.keys.toList())
             scheduler.recordPendingResume(interruptedIds)
             notificationSync.refreshAllBatchNotifications()
             store.persistBackupChanges()
@@ -265,11 +274,13 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     override fun enqueue(task: Task) {
         if (!store.putIfEnqueueAllowed(task)) return
         auditCookieState(task)
+        coverFill.fill(task)
     }
 
     override fun enqueue(task: Task, state: Task.State) {
         store.put(task, state)
         auditCookieState(task)
+        coverFill.fill(task)
     }
 
     /**
@@ -311,7 +322,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             // starts, so the entry must be gone before the task leaves Idle.
             runCatching { with(FileUtil) { appContext.getArchiveFile() } }
                 .onSuccess { ArchiveIndex.forget(it, info.extractorKey, info.id) }
-                .onFailure { Log.w(TAG, "could not open download archive: ${it.message}") }
+                .onFailure { Log.w(TAG, "could not open download archive: ${redactUrls(it.message)}") }
         }
         enqueue(task)
         return true
@@ -320,8 +331,26 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     override fun enqueueParts(task: Task, parts: List<MatchCandidate>): Int =
         swapCoordinator.enqueueParts(task, parts)
 
-    override fun cancel(task: Task): Boolean =
-        worker.cancel(task).also { canceled ->
+    // A playlist action touches every song: each stop kills a process and writes state.
+    // Done on the tap's thread, 100 of them froze the screen.
+    override fun pauseBatch(batchId: String) {
+        scope.launch { super.pauseBatch(batchId) }
+    }
+
+    override fun resumeBatch(batchId: String) {
+        scope.launch { super.resumeBatch(batchId) }
+    }
+
+    override fun dismissBatch(batchId: String) {
+        scope.launch { super.dismissBatch(batchId) }
+    }
+
+    override fun cancel(task: Task): Boolean = stop(task, paused = false)
+
+    override fun pause(task: Task): Boolean = stop(task, paused = true)
+
+    private fun stop(task: Task, paused: Boolean): Boolean =
+        worker.cancel(task, paused).also { canceled ->
             // A stopped task must not keep the metered permit it was approved
             // under; the rest of a card-scoped batch keeps its own.
             if (canceled) NetworkPolicy.revokeMetered(setOf(task.id))
@@ -366,7 +395,7 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     /** Runtime evidence that the quick fence held (or that a user task uses cookies). */
     private fun auditCookieState(task: Task) {
         val line = task.cookieAudit
-        Log.i(TAG, "${task.id} $line")
+        Log.i(TAG, "${taskIdForLog(task.id)} ${redactUrls(line)}")
         if (TaskAuditLog.read(task.id).none { it.startsWith("cookies:") }) {
             TaskAuditLog.append(task.id, line)
         }

@@ -34,6 +34,8 @@ internal data class StreamClassification(
      */
     val unresolvedHost: String? = null,
     val drmMessage: String? = null,
+    /** The manifest text that was read, for HLS, DASH and DRM results. */
+    val manifestText: String = "",
 )
 
 /**
@@ -175,7 +177,7 @@ internal object StreamClassifier {
             "audible.com.br",
         )
 
-    private fun isKnownExtractorHost(host: String): Boolean =
+    internal fun isKnownExtractorHost(host: String): Boolean =
         (AUDIBLE_DOMAINS + SKIP_PREFLIGHT_DOMAINS).any { domain ->
             host == domain || host.endsWith(".$domain")
         }
@@ -220,8 +222,7 @@ internal object StreamClassifier {
         if (shouldPreflightUrl(trimmed)) return true
         // Known extractor host with the flag off: unguarded, as before.
         // Anything else here failed to parse to a host: fail closed.
-        val host =
-            runCatching { URI(trimmed).host }.getOrNull()?.lowercase()?.trimEnd('.')
+        val host = hostOf(trimmed)
         return host.isNullOrEmpty() || !isKnownExtractorHost(host)
     }
 
@@ -287,6 +288,8 @@ internal object StreamClassifier {
         maxRedirects: Int = 5,
         isAllowedRedirectUrl: ((String) -> Boolean)? = null,
         enforceSsrfDnsOnConnect: Boolean = true,
+        requestHeaders: Map<String, String> = emptyMap(),
+        maxBodyBytes: Int = MAX_PROBE_BYTES,
     ): StreamClassification {
         when (verdictOf(url, isAllowedInitialUrl)) {
             RemoteUrlVerdict.UNSAFE -> return blocked(url)
@@ -300,6 +303,15 @@ internal object StreamClassifier {
                 .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .callTimeout((connectTimeoutMs + readTimeoutMs).toLong(), TimeUnit.MILLISECONDS)
                 .build()
+        // Referer and User-Agent only, never session headers. A value OkHttp
+        // would refuse is dropped so it cannot turn the probe into a fallback.
+        fun probeHeader(name: String): String? =
+            requestHeaders.entries
+                .firstOrNull { it.key.trim().equals(name, ignoreCase = true) }
+                ?.value
+                .let(::headerValueOrNull)
+        val referer = probeHeader("Referer")
+        val userAgent = probeHeader("User-Agent") ?: PROBE_USER_AGENT
         var currentUrl = url
         var hops = 0
         while (hops <= maxRedirects) {
@@ -308,8 +320,9 @@ internal object StreamClassifier {
                     Request.Builder()
                         .url(currentUrl)
                         .get()
-                        .header("User-Agent", PROBE_USER_AGENT)
-                        .header("Range", "bytes=0-${MAX_PROBE_BYTES - 1}")
+                        .apply { if (referer != null) header("Referer", referer) }
+                        .header("User-Agent", userAgent)
+                        .header("Range", "bytes=0-${maxBodyBytes - 1}")
                         .header("Accept-Encoding", "identity")
                         .header("Connection", "close")
                         .build()
@@ -345,7 +358,7 @@ internal object StreamClassifier {
                         response.header("Content-Length")?.toLongOrNull() ?: -1L
                     val bodyPrefixBytes =
                         response.body?.byteStream()?.use { stream ->
-                            readAtMost(stream, MAX_PROBE_BYTES)
+                            readAtMost(stream, maxBodyBytes)
                         } ?: ByteArray(0)
 
                     return classifyResponse(
@@ -430,6 +443,7 @@ internal object StreamClassifier {
                     finalUrl = finalUrl,
                     contentType = rawContentType,
                     drmMessage = DRM_UNSUPPORTED_MESSAGE,
+                    manifestText = trimmedText,
                 )
             }
             val hasMediaSegments = trimmedText.contains("#EXTINF", ignoreCase = true)
@@ -441,6 +455,7 @@ internal object StreamClassifier {
                 finalUrl = finalUrl,
                 contentType = rawContentType,
                 isLive = isLive,
+                manifestText = trimmedText,
             )
         }
 
@@ -455,6 +470,7 @@ internal object StreamClassifier {
                     finalUrl = finalUrl,
                     contentType = rawContentType,
                     drmMessage = DRM_UNSUPPORTED_MESSAGE,
+                    manifestText = trimmedText,
                 )
             }
             val isLive = DASH_DYNAMIC_REGEX.containsMatchIn(trimmedText)
@@ -463,6 +479,7 @@ internal object StreamClassifier {
                 finalUrl = finalUrl,
                 contentType = rawContentType,
                 isLive = isLive,
+                manifestText = trimmedText,
             )
         }
 

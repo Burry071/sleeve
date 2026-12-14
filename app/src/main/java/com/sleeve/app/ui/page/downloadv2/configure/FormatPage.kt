@@ -77,6 +77,7 @@ import com.sleeve.app.util.FormatSelectionPolicy
 import com.sleeve.app.util.MERGE_MULTI_AUDIO_STREAM
 import com.sleeve.app.util.MERGE_OUTPUT_MKV
 import com.sleeve.app.util.PREFER_MP4
+import com.sleeve.app.util.SpeedMode
 import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.PreferenceUtil.getString
 import com.sleeve.app.util.PreferenceUtil.updateString
@@ -136,6 +137,7 @@ fun FormatPage(
                     mergeAudioStream = mergeAudioStream,
                     subtitleLanguagePatterns = subtitleLanguageRegex,
                     downloadSubtitle = basePreferences.downloadSubtitle,
+                    mp4Output = PREFER_MP4.getBoolean() || SpeedMode.current() == SpeedMode.Compatible,
                 )
             )
         }
@@ -320,6 +322,8 @@ private fun FormatPageImpl(
     var showVideoClipDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showSubtitleSelectionDialog by remember { mutableStateOf(false) }
+    // Plain labels by default; ids, codecs and bitrates only on request.
+    var showDetails by remember { mutableStateOf(false) }
 
     val lazyGridState = rememberLazyGridState()
 
@@ -523,7 +527,20 @@ private fun FormatPageImpl(
                         modifier =
                             Modifier.padding(top = 12.dp, bottom = 4.dp).padding(horizontal = 12.dp),
                     ) {
-                        FormatSubtitle(text = stringResource(R.string.suggested))
+                        FormatSubtitle(
+                            text = stringResource(R.string.suggested),
+                            modifier = Modifier.weight(1f),
+                        )
+                        ClickableTextAction(
+                            visible = true,
+                            text =
+                                stringResource(
+                                    if (showDetails) R.string.format_simple_view
+                                    else R.string.format_details
+                                ),
+                        ) {
+                            showDetails = !showDetails
+                        }
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -535,6 +552,7 @@ private fun FormatPageImpl(
                             modifier = Modifier.weight(1f),
                             videoInfo = videoInfo,
                             formats = pickerState.suggestedFormats,
+                            showDetails = showDetails,
                             selected = pickerState.isSuggestedFormatSelected,
                             onClick = { onStateChange(pickerState.selectSuggested()) },
                         )
@@ -607,6 +625,7 @@ private fun FormatPageImpl(
                     FormatItem(
                         formatInfo = formatInfo,
                         duration = duration,
+                        showDetails = showDetails,
                         selected = index in pickerState.selectedAudioOnlyFormats,
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         outlineColor = MaterialTheme.colorScheme.secondary,
@@ -625,7 +644,7 @@ private fun FormatPageImpl(
                         modifier = Modifier.padding(top = 16.dp).padding(horizontal = 12.dp),
                     ) {
                         FormatSubtitle(
-                            text = stringResource(R.string.video_only),
+                            text = stringResource(R.string.video_best_audio),
                             color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                         )
@@ -645,6 +664,7 @@ private fun FormatPageImpl(
                     FormatItem(
                         formatInfo = formatInfo,
                         duration = duration,
+                        showDetails = showDetails,
                         selected = pickerState.selectedVideoOnlyFormat == index,
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         outlineColor = MaterialTheme.colorScheme.tertiary,
@@ -684,6 +704,7 @@ private fun FormatPageImpl(
                     FormatItem(
                         formatInfo = formatInfo,
                         duration = duration,
+                        showDetails = showDetails,
                         selected = pickerState.selectedVideoAudioFormat == index,
                         onLongClick = { formatInfo.url.share() },
                     ) {

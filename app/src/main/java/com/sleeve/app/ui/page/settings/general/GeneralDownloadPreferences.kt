@@ -2,6 +2,7 @@ package com.sleeve.app.ui.page.settings.general
 
 import android.Manifest
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,6 +75,7 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ui.common.booleanState
 import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.ConfirmButton
@@ -86,6 +88,7 @@ import com.sleeve.app.ui.component.PreferenceSwitchWithDivider
 import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.ui.component.SealDialog
 import com.sleeve.app.ui.page.download.NotificationPermissionDialog
+import com.sleeve.app.ui.page.settings.interaction.DownloadTypePreference
 import com.sleeve.app.util.CLIPBOARD_QUICK_DOWNLOAD
 import com.sleeve.app.util.CONFIGURE
 import com.sleeve.app.util.CUSTOM_COMMAND
@@ -239,7 +242,7 @@ fun GeneralDownloadPreferences(
                                                         (outcome.version?.let { " ($it)" } ?: "")
                                                 )
                                             is UpdateOutcome.Failed -> {
-                                                outcome.cause.printStackTrace()
+                                                Log.w("GeneralDownload", "yt-dlp update failed: ${redactUrls(outcome.cause.message)}")
                                                 ToastUtil.makeToastSuspend(
                                                     context.getString(R.string.yt_dlp_update_fail)
                                                 )
@@ -331,6 +334,8 @@ fun GeneralDownloadPreferences(
                     )
                     }
                 }
+
+                item { PreferencesGroupCard { DownloadTypePreference() } }
 
                 item { PreferenceSubtitle(text = stringResource(id = R.string.privacy)) }
 

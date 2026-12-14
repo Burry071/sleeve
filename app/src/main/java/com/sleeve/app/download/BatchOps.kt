@@ -57,7 +57,10 @@ object BatchOps {
         map: Map<Task, Task.State>,
         batchId: String,
     ): List<Pair<Task, Task.State>> =
-        map.entries.filter { it.key.batch?.id == batchId }.map { it.toPair() }
+        map.entries
+            .filter { it.key.batch?.id == batchId }
+            .sortedWith(compareBy(TASK_QUEUE_ORDER) { it.key })
+            .map { it.toPair() }
 
     fun stopTargets(map: Map<Task, Task.State>, batchId: String): List<Task> =
         entries(map, batchId).filter { isUnfinished(it.second.downloadState) }.map { it.first }
@@ -104,12 +107,13 @@ object BatchOps {
             )
         }
 
-    /** One group per batch, in task-map insertion order; dismissed batches are hidden. */
+    /** One group per batch, in the order they were queued; dismissed batches are hidden. */
     fun groups(
         map: Map<Task, Task.State>,
         dismissed: Set<String> = emptySet(),
     ): List<BatchGroup> =
         map.keys
+            .sortedWith(TASK_QUEUE_ORDER)
             .mapNotNull { it.batch }
             .distinctBy { it.id }
             .filter { it.id !in dismissed }

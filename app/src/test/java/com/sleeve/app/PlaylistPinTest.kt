@@ -139,8 +139,14 @@ class PlaylistPinTest {
                 .single()
         assertEquals(first.task.id, second.task.id)
         assertTrue(first.task.isSameWork(second.task))
+        // An entry with its own page is queued by that page, not by the list url.
         assertEquals(
-            Task(url = playlistUrl, type = Task.TypeInfo.Playlist(1), preferences = DownloadPreferences.EMPTY).id,
+            Task(
+                    url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    type = Task.TypeInfo.Playlist(1, ownUrl = true),
+                    preferences = DownloadPreferences.EMPTY,
+                )
+                .id,
             first.task.id,
         )
     }

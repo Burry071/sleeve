@@ -146,6 +146,11 @@ object GhostEngine {
         val durationMs: Long,
         val authors: String = "",
         val language: String = "",
+        val isrc: String = "",
+        /** Largest album art the catalogue gave; blank when it gave none. */
+        val cover: String = "",
+        val trackNumber: Int = 0,
+        val trackId: String = "",
     )
 
     @Serializable

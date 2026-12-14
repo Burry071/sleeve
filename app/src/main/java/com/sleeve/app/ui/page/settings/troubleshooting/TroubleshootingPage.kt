@@ -3,24 +3,15 @@ package com.sleeve.app.ui.page.settings.troubleshooting
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Cookie
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material.icons.outlined.Update
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,19 +29,8 @@ import com.sleeve.app.ui.component.PreferenceSubtitle
 import com.sleeve.app.ui.component.PreferenceSwitch
 import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.ui.page.settings.BasePreferencePage
-import com.sleeve.app.ui.page.settings.general.YtdlpUpdateChannelDialog
-import com.sleeve.app.util.PreferenceUtil.getInt
-import com.sleeve.app.util.PreferenceUtil.getString
 import com.sleeve.app.util.PreferenceUtil.updateBoolean
 import com.sleeve.app.util.RESTRICT_FILENAMES
-import com.sleeve.app.util.UpdateOutcome
-import com.sleeve.app.util.UpdateUtil
-import com.sleeve.app.util.UpdaterPolicy
-import com.sleeve.app.util.YT_DLP_LAST_FAILURE_REASON
-import com.sleeve.app.util.YT_DLP_UPDATE_FAILURES
-import com.sleeve.app.util.makeToast
-import com.yausername.youtubedl_android.YoutubeDL
-import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 @Composable
@@ -103,100 +83,13 @@ fun TroubleShootingPage(
             item { PreferenceSubtitle(text = stringResource(R.string.update)) }
             item {
                 PreferencesGroupCard {
-                var isUpdating by remember { mutableStateOf(false) }
-                var showYtdlpDialog by remember { mutableStateOf(false) }
-
-                // Bumped after every attempt so the engine version and the
-                // failure suffix are re-read once the outcome is known.
-                var versionTick by remember { mutableIntStateOf(0) }
-                val engineVersion =
-                    remember(versionTick) {
-                        YoutubeDL.getInstance().version(context.applicationContext)
-                    }
-                val versionLine = engineVersion ?: context.getString(R.string.ytdlp_update)
-                val failureCount = remember(versionTick) { YT_DLP_UPDATE_FAILURES.getInt() }
-                val failureReason = remember(versionTick) {
-                    YT_DLP_LAST_FAILURE_REASON.getString()
-                }
-                // The suffix only ever sits next to a real version string, and
-                // only from the second consecutive failure.
-                val description =
-                    if (engineVersion != null && failureCount >= 2 && failureReason.isNotBlank()) {
-                        stringResource(
-                            R.string.ytdlp_update_failed_suffix,
-                            engineVersion,
-                            failureReason,
-                        )
-                    } else {
-                        versionLine
-                    }
-                PreferenceItem(
-                    title = stringResource(id = R.string.ytdlp_update_action),
-                    description = description,
-                    leadingIcon = {
-                        if (isUpdating) {
-                            CircularProgressIndicator(
-                                modifier =
-                                    Modifier.padding(start = 8.dp, end = 16.dp)
-                                        .size(24.dp)
-                                        .padding(2.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Update,
-                                contentDescription = null,
-                                modifier = Modifier.padding(start = 8.dp, end = 16.dp).size(24.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    onClick = {
-                        when {
-                            isUpdating -> Unit
-                            !UpdaterPolicy.canAttempt(downloader.activeTransfers()) ->
-                                context.makeToast(R.string.ytdlp_update_finish_downloads)
-                            else -> {
-                                UpdateUtil.beginManualAttempt()
-                                isUpdating = true
-                                versionTick++
-                                scope.launch {
-                                    val outcome = UpdateUtil.updateYtDlp()
-                                    isUpdating = false
-                                    versionTick++
-                                    when (outcome) {
-                                        is UpdateOutcome.Succeeded ->
-                                            context.makeToast(
-                                                context.getString(R.string.yt_dlp_up_to_date) +
-                                                    (outcome.version?.let { " ($it)" } ?: "")
-                                            )
-                                        is UpdateOutcome.Failed -> {
-                                            outcome.cause.printStackTrace()
-                                            context.makeToast(
-                                                context.getString(R.string.yt_dlp_update_fail)
-                                            )
-                                        }
-                                        UpdateOutcome.Busy ->
-                                            context.makeToast(
-                                                context.getString(R.string.ytdlp_update_busy)
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onClickLabel = stringResource(id = R.string.update),
-                    trailingIcon = {
-                        IconButton(onClick = { showYtdlpDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = stringResource(id = R.string.open_settings),
-                            )
-                        }
-                    },
-                )
-                if (showYtdlpDialog) {
-                    YtdlpUpdateChannelDialog(onDismissRequest = { showYtdlpDialog = false })
-                }
+                    // Updating lives in one place; this row only points there.
+                    PreferenceItem(
+                        title = stringResource(id = R.string.ytdlp_update_action),
+                        description = stringResource(id = R.string.ytdlp_update_lives_in_general),
+                        icon = Icons.Outlined.Update,
+                        onClick = { onNavigateTo(Route.GENERAL_DOWNLOAD_PREFERENCES) },
+                    )
                 }
             }
 

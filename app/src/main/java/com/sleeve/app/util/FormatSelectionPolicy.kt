@@ -61,8 +61,31 @@ object FormatSelectionPolicy {
         }
 
     /** The audio track that pairs with a silent video selection: the user's choice first. */
-    fun audioPairIndex(selected: List<Int>, audioOnlyFormats: List<Format>): Int =
-        selected.firstOrNull { it in audioOnlyFormats.indices } ?: bestAudioIndex(audioOnlyFormats)
+    fun audioPairIndex(
+        selected: List<Int>,
+        audioOnlyFormats: List<Format>,
+        video: Format? = null,
+        mp4Output: Boolean = false,
+    ): Int =
+        selected.firstOrNull { it in audioOnlyFormats.indices }
+            ?: bestAudioIndex(audioOnlyFormats, mp4Output || video?.ext.equals("mp4", true))
+
+    /**
+     * The highest-bitrate audio track. When the result is an MP4 (an MP4 video, or the
+     * Compatible speed and Prefer MP4 settings), AAC-family tracks win if there are any, so
+     * the merge copies instead of failing or re-encoding Opus into an MP4.
+     */
+    fun bestAudioIndex(audioOnlyFormats: List<Format>, mp4Output: Boolean): Int {
+        if (mp4Output) {
+            val friendly = audioOnlyFormats.filter(FormatLabels::isMp4Friendly)
+            if (friendly.isNotEmpty()) {
+                return audioOnlyFormats.indexOf(
+                    friendly.maxWithOrNull(compareBy { bitrateOf(it) })
+                )
+            }
+        }
+        return bestAudioIndex(audioOnlyFormats)
+    }
 
     fun bestAudioIndex(audioOnlyFormats: List<Format>): Int {
         var bestIndex = NOT_SELECTED

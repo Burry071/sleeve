@@ -4,6 +4,9 @@ import com.sleeve.app.download.MatchPhase
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.Task.DownloadState.Canceled
 import com.sleeve.app.download.Task.DownloadState.Completed
+import com.sleeve.app.download.Task.DownloadState.FetchingInfo
+import com.sleeve.app.download.Task.DownloadState.ReadyWithInfo
+import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.Error
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.RestartableAction
@@ -92,6 +95,18 @@ class UiCraftM3ExpressiveTest {
                 MatchPhase.None,
             )
         )
+    }
+
+    @Test
+    fun songRow_showsOneStatusForQueuedAndMovingSongsAndKeepsRecoveryActions() {
+        val queued = listOf(Idle, ReadyWithInfo, FetchingInfo(Job(), "id"), Running(Job(), "", 0.5f))
+        queued.forEach { assertFalse(it.toString(), shouldShowRowCircle(it, MatchPhase.None)) }
+        assertTrue(shouldShowRowCircle(Canceled(RestartableAction.Download), MatchPhase.None))
+        assertTrue(shouldShowRowCircle(Completed("/tmp/a.mp3"), MatchPhase.None))
+        assertTrue(
+            shouldShowRowCircle(Error(RuntimeException("err"), RestartableAction.Download), MatchPhase.None)
+        )
+        assertFalse(shouldShowRowCircle(Canceled(RestartableAction.Download), MatchPhase.Held))
     }
 
     @Test

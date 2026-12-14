@@ -1,34 +1,43 @@
 package com.sleeve.app.ui.page.downloadv2.configure
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sleeve.app.App
+import com.sleeve.app.R
 import com.sleeve.app.database.objects.CommandTemplate
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.TaskFactory
-import com.sleeve.app.App
-import com.sleeve.app.R
+import com.sleeve.app.download.engine.ListingStoppedException
+import com.sleeve.app.download.engine.PageIdentity
+import com.sleeve.app.download.engine.PlaylistUrlException
+import com.sleeve.app.download.engine.StreamClassifier
+import com.sleeve.app.download.engine.hostForLog
+import com.sleeve.app.download.engine.linkSheetType
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ghostengine.GhostEngine
-import com.sleeve.app.ghostengine.GhostEngine.GalleryItem
 import com.sleeve.app.ghostengine.GhostEngine.SpotifyTrack
 import com.sleeve.app.util.CONVERT_MP3
 import com.sleeve.app.util.CUSTOM_COMMAND
 import com.sleeve.app.util.DownloadType
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FORMAT_SELECTION
-import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.FormatSelectionPolicy
 import com.sleeve.app.util.NetworkPolicy
 import com.sleeve.app.util.PlaylistResult
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.PreferenceUtil.getBoolean
+import com.sleeve.app.util.PreferenceUtil.getString
 import com.sleeve.app.util.SPOTIFY_CLIENT_ID
 import com.sleeve.app.util.SPOTIFY_CLIENT_SECRET
-import com.sleeve.app.util.PreferenceUtil.getString
 import com.sleeve.app.util.SleeveQuickDownload
 import com.sleeve.app.util.ToastUtil
 import com.sleeve.app.util.VideoInfo
+import com.sleeve.app.util.YoutubeDLInfo
+import com.sleeve.app.util.findURLsFromString
 import com.yausername.youtubedl_android.YoutubeDL
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,13 +46,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
-import android.util.Log
 
 private const val TAG = "DownloadDialogViewModel"
 private const val RESOLVE_COOLDOWN_MS = 3000L
 
-class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel() {
+/** Lists a link with yt-dlp, row by row. */
+fun interface LinkLister {
+    fun list(
+        url: String,
+        preferences: DownloadUtil.DownloadPreferences,
+        processId: String,
+        onRows: (PlaylistResult) -> Unit,
+        noPlaylist: Boolean,
+    ): Result<YoutubeDLInfo>
+}
+
+class DownloadDialogViewModel(
+    private val downloader: DownloaderV2,
+    private val listLink: LinkLister = LinkLister(DownloadUtil::streamPlaylistOrVideoInfo),
+) : ViewModel() {
 
     /** Cooldown for repeated resolves of the same source and link. */
     private val resolveGate = ResolveGate(RESOLVE_COOLDOWN_MS)
@@ -67,10 +88,18 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     sealed interface SelectionState {
         data object Idle : SelectionState
 
+        /**
+         * [loading] stays true while more rows are still coming in. [stopped] means the listing
+         * failed partway: [result] holds what loaded and [retry] lists it again.
+         */
         data class PlaylistSelection(
             val result: PlaylistResult,
             val preferences: DownloadUtil.DownloadPreferences =
                 DownloadUtil.DownloadPreferences.EMPTY,
+            val loading: Boolean = false,
+            val stopped: Boolean = false,
+            val retry: Action.FetchPlaylist? = null,
+            val formatChosen: Boolean = false,
         ) : SelectionState
 
         /** [audioOnly] is the type the user picked before the fetch; the
@@ -123,7 +152,13 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
 
         data object HideSheet : Action
 
-        data class ShowSheet(val urlList: List<String>? = null) : Action
+        /** [preferredType] preselects the type, e.g. Playlist from the Playlists tab. */
+        data class ShowSheet(
+            val urlList: List<String>? = null,
+            val preferredType: DownloadType? = null,
+            /** Pasted from Pictures: the link goes to the picture resolver. */
+            val pictures: Boolean = false,
+        ) : Action
 
         data class FetchSpotify(override val url: String) : Action
 
@@ -141,9 +176,16 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
 
         data object Reset : Action
 
+        /**
+         * Lists [url]. [noPlaylist] reads a watch?v=X&list=Y link as video X. With [formatChosen]
+         * Audio or Video was already picked: a single item queues at once, and a list's picker
+         * queues every picked entry in that format.
+         */
         data class FetchPlaylist(
             override val url: String,
             val preferences: DownloadUtil.DownloadPreferences,
+            val noPlaylist: Boolean = false,
+            val formatChosen: Boolean = false,
         ) : Action
 
         data class FetchFormats(
@@ -281,6 +323,13 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         }
     }
 
+    private fun sheetTypeFor(urls: List<String>?, preferred: DownloadType?): DownloadType? =
+        linkSheetType(
+            urls = urls,
+            preferred = preferred,
+            stored = runCatching { PreferenceUtil.getDownloadType() }.getOrNull(),
+        )
+
     private fun proceedWithUrls(action: Action.ProceedWithURLs) {
         action.urlList.firstOrNull { isSpotifyUrl(it) }?.let { spotifyUrl ->
             fetchSpotify(Action.FetchSpotify(spotifyUrl))
@@ -290,6 +339,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
             fetchAudible(Action.FetchAudible(audibleUrl))
             return
         }
+        refreshBasePreferences(selectedType = sheetTypeFor(action.urlList, null))
         galleryCandidateUrl(action.urlList)?.let { candidate ->
             probeGalleryOrConfigure(action.urlList, candidate)
             return
@@ -297,29 +347,60 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         mSheetStateFlow.update { SheetState.Configure(action.urlList) }
     }
 
+    private var playlistStream: Job? = null
+    private var playlistStreamKey: String? = null
+
     private fun fetchPlaylist(action: Action.FetchPlaylist) {
         val (url, preferences) = action
+        val taskKey = ResolveTaskKeys.fetchPlaylist(url)
+        var shown = false
+        // Rows show up as yt-dlp lists them; the sheet hands over to the
+        // selection page on the first row instead of waiting for the end.
+        fun showRows(result: PlaylistResult, loading: Boolean, stopped: Boolean = false) {
+            // One row so far may still be a single item; a picker for it would only flash.
+            if (!shown && action.formatChosen && loading && result.entries.orEmpty().size < 2) return
+            mSelectionStateFlow.update {
+                SelectionState.PlaylistSelection(
+                    result,
+                    preferences,
+                    loading,
+                    stopped,
+                    retry = action,
+                    formatChosen = action.formatChosen,
+                )
+            }
+            if (!shown) {
+                shown = true
+                mSheetStateFlow.update { SheetState.InputUrl }
+                hideDialog()
+            }
+        }
 
         val job =
             viewModelScope.launch(Dispatchers.IO) {
                 App.enginesReady.await()
-                DownloadUtil.getPlaylistOrVideoInfo(
-                        playlistURL = url,
-                        downloadPreferences = preferences,
+                val result =
+                    listLink.list(
+                        url = url,
+                        preferences = preferences,
+                        processId = taskKey,
+                        onRows = { rows ->
+                            viewModelScope.launch(Dispatchers.Main) {
+                                if (playlistStream?.isActive == true) showRows(rows, true)
+                            }
+                        },
+                        noPlaylist = action.noPlaylist,
                     )
-                    .onSuccess { info ->
-                        withContext(Dispatchers.Main) {
-                            when (info) {
-                                is PlaylistResult -> {
-                                    mSelectionStateFlow.update {
-                                        SelectionState.PlaylistSelection(
-                                            result = info,
-                                            preferences = preferences,
-                                        )
-                                    }
+                withContext(Dispatchers.Main) {
+                    result
+                        .onSuccess { info ->
+                            when {
+                                action.formatChosen && !shown && info.isSingleItem() -> {
+                                    queueSingle(url, info, preferences)
+                                    hideDialog()
                                 }
-
-                                is VideoInfo -> {
+                                info is PlaylistResult -> showRows(info, false)
+                                info is VideoInfo -> {
                                     mSelectionStateFlow.update {
                                         SelectionState.FormatSelection(
                                             info = info,
@@ -327,22 +408,36 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                                             preferences = preferences,
                                         )
                                     }
+                                    hideDialog()
                                 }
                             }
-                            hideDialog()
                         }
-                    }
-                    .onFailure { th ->
-                        mSheetStateFlow.update {
-                            SheetState.Error(
-                                action = action,
-                                throwable = th,
-                                message = th.message.orEmpty(),
-                            )
+                        .onFailure { th ->
+                            if (th is ListingStoppedException) {
+                                showRows(th.rows, loading = false, stopped = true)
+                                return@onFailure
+                            }
+                            if (shown) return@onFailure
+                            if (action.formatChosen && th !is YoutubeDL.CanceledException) {
+                                // The queue has more ways in than a flat listing: client
+                                // rotation, direct links, cookies. It owns the error if any.
+                                downloader.enqueue(Task(url = url, preferences = preferences))
+                                hideDialog()
+                                return@onFailure
+                            }
+                            mSheetStateFlow.update {
+                                SheetState.Error(
+                                    action = action,
+                                    throwable = th,
+                                    message = th.message.orEmpty(),
+                                )
+                            }
                         }
-                    }
+                }
             }
-        mSheetStateFlow.update { SheetState.Loading(taskKey = "FetchPlaylist_$url", job = job) }
+        playlistStream = job
+        playlistStreamKey = taskKey
+        mSheetStateFlow.update { SheetState.Loading(taskKey = taskKey, job = job) }
     }
 
     private fun fetchFormat(action: Action.FetchFormats) {
@@ -355,6 +450,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         url = url,
                         preferences = preferences.copy(extractAudio = audioOnly),
                         taskKey = "FetchFormat_$url",
+                        flatList = true,
                     )
                     .onSuccess { info ->
                         withContext(Dispatchers.Main) {
@@ -377,6 +473,12 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                     }
                     .onFailure { th ->
                         withContext(Dispatchers.Main) {
+                            if (th is PlaylistUrlException) {
+                                // Whatever type was picked, a list URL opens the
+                                // playlist picker; the type applies to every track.
+                                fetchPlaylist(playlistActionFor(action))
+                                return@withContext
+                            }
                             mSheetStateFlow.update {
                                 SheetState.Error(
                                     action,
@@ -400,8 +502,34 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         val now = System.currentTimeMillis()
         if (now - lastPresetDownloadAt < 1000) return
         lastPresetDownloadAt = now
-        urlList.distinct().forEach { downloader.enqueue(Task(url = it, preferences = preferences)) }
+        val links = urlList.distinct()
+        val single = links.singleOrNull()
+        if (single != null && resolvesBeforeQueue(single)) {
+            // Ask yt-dlp what the link is first: one item queues one job, a list opens the
+            // picker and queues one job per picked entry, all in the chosen format.
+            fetchPlaylist(
+                Action.FetchPlaylist(single, preferences, noPlaylist = true, formatChosen = true)
+            )
+            return
+        }
+        // Several links at once: each is one job, and the queue splits any that is a list.
+        links.forEach { downloader.enqueue(Task(url = it, preferences = preferences)) }
         hideDialog()
+    }
+
+    /** One job for a link that resolved to one item, the entry's own page when it has one. */
+    private fun queueSingle(
+        url: String,
+        info: YoutubeDLInfo,
+        preferences: DownloadUtil.DownloadPreferences,
+    ) {
+        val result = info as? PlaylistResult
+        if (result == null) {
+            downloader.enqueue(Task(url = url, preferences = preferences))
+            return
+        }
+        TaskFactory.createWithPlaylistResult(url, listOf(1), result, preferences)
+            .forEach(downloader::enqueue)
     }
 
     private fun runCommand(
@@ -425,7 +553,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     }
 
     private fun showDialog(action: Action.ShowSheet) {
-        refreshBasePreferences()
+        refreshBasePreferences(selectedType = sheetTypeFor(action.urlList, action.preferredType))
         val urlList = action.urlList
         urlList?.firstOrNull { isSpotifyUrl(it) }?.let { spotifyUrl ->
             mSheetValueFlow.update { SheetValue.Expanded }
@@ -435,6 +563,12 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         urlList?.firstOrNull { isAudibleUrl(it) }?.let { audibleUrl ->
             mSheetValueFlow.update { SheetValue.Expanded }
             fetchAudible(Action.FetchAudible(audibleUrl))
+            return
+        }
+        val pictureUrl =
+            if (action.pictures) urlList?.firstOrNull() else urlList?.firstOrNull(::isDirectImageUrl)
+        if (pictureUrl != null) {
+            routeToGallery(urlList.orEmpty(), pictureUrl)
             return
         }
         galleryCandidateUrl(urlList)?.let { candidate ->
@@ -453,14 +587,22 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         mSheetValueFlow.update { SheetValue.Expanded }
     }
 
+    private fun routeToGallery(urlList: List<String>, url: String) {
+        mSheetValueFlow.update { SheetValue.Expanded }
+        if (!NetworkPolicy.canStartDownloads()) {
+            mSheetStateFlow.update { SheetState.Configure(urlList) }
+        }
+        mPendingGalleryFlow.value = Action.FetchGallery(url)
+    }
+
     private fun probeGalleryOrConfigure(urlList: List<String>, candidate: String) {
         val job =
             viewModelScope.launch(Dispatchers.IO) {
                 val matched =
                     runCatching { GhostEngine.galleryMatches(candidate) }
-                        .onFailure { Log.e(TAG, "galleryMatches error: ${it.message}") }
+                        .onFailure { Log.e(TAG, "galleryMatches error: ${redactUrls(it.message)}") }
                         .getOrDefault(false)
-                Log.i(TAG, "gallery pre-route: candidate=$candidate matched=$matched")
+                Log.i(TAG, "gallery pre-route: host=${hostForLog(candidate)} matched=$matched")
                 withContext(Dispatchers.Main) {
                     if (matched) {
                         if (!NetworkPolicy.canStartDownloads()) {
@@ -494,16 +636,18 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         }
                     }
                     .onFailure { th ->
-                        Log.e(TAG, "gallery resolve failed: ${th.message}")
+                        Log.e(TAG, "gallery resolve failed: ${redactUrls(th.message)}")
                         val message = th.message ?: ""
+                        if (galleryMissFallsBackToVideo(action.url, message)) {
+                            // No pictures here, but yt-dlp knows the page (a video post):
+                            // hand it to the normal sheet instead of a dead end.
+                            withContext(Dispatchers.Main) {
+                                mSheetStateFlow.update { SheetState.Configure(listOf(action.url)) }
+                            }
+                            return@onFailure
+                        }
                         val friendly =
-                            if (
-                                Regex(
-                                    "401|403|429|login required|login page|redirect to login|rate.?limit",
-                                    RegexOption.IGNORE_CASE,
-                                )
-                                    .containsMatchIn(message)
-                            ) {
+                            if (isGalleryAuthError(message)) {
                                 App.context.getString(R.string.gallery_auth_required)
                             } else {
                                 message
@@ -540,14 +684,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                     )
                     .onSuccess { (playlistTitle, tracks) ->
                         withContext(Dispatchers.Main) {
-                            mSelectionStateFlow.update {
-                                SelectionState.MetadataTracks(
-                                    provider = "Spotify",
-                                    playlistTitle = playlistTitle,
-                                    tracks = tracks,
-                                )
-                            }
-                            hideDialog()
+                            pickOrQueueTracks("Spotify", playlistTitle, tracks)
                         }
                     }
                     .onFailure { th ->
@@ -561,6 +698,18 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         mSheetStateFlow.update {
             SheetState.Loading(taskKey = "FetchSpotify_${action.url}", job = job)
         }
+    }
+
+    /** Same rule as a yt-dlp list: one track queues at once, several open the picker. */
+    private fun pickOrQueueTracks(provider: String, title: String, tracks: List<SpotifyTrack>) {
+        if (tracks.size == 1) {
+            downloadMetadataTracks(Action.DownloadMetadataTracks(provider, title, tracks))
+            return
+        }
+        mSelectionStateFlow.update {
+            SelectionState.MetadataTracks(provider = provider, playlistTitle = title, tracks = tracks)
+        }
+        hideDialog()
     }
 
     private fun downloadMetadataTracks(action: Action.DownloadMetadataTracks) {
@@ -579,6 +728,10 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                     durationMs = track.durationMs,
                     authors = track.authors,
                     language = track.language,
+                    isrc = track.isrc,
+                    cover = track.cover,
+                    trackNumber = track.trackNumber,
+                    trackId = track.trackId,
                 )
             }
         val tasks =
@@ -602,14 +755,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                 GhostEngine.audibleResolve(url = action.url)
                     .onSuccess { (bookTitle, tracks) ->
                         withContext(Dispatchers.Main) {
-                            mSelectionStateFlow.update {
-                                SelectionState.MetadataTracks(
-                                    provider = "Audible",
-                                    playlistTitle = bookTitle,
-                                    tracks = tracks,
-                                )
-                            }
-                            hideDialog()
+                            pickOrQueueTracks("Audible", bookTitle, tracks)
                         }
                     }
                     .onFailure { th ->
@@ -650,7 +796,19 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     }
 
     private fun resetSelectionState() {
+        stopPlaylistStream()
         mSelectionStateFlow.update { SelectionState.Idle }
+    }
+
+    /** Leaving the selection page stops a listing that is still running. */
+    private fun stopPlaylistStream() {
+        val job = playlistStream ?: return
+        playlistStream = null
+        if (job.isActive) {
+            playlistStreamKey?.let { YoutubeDL.destroyProcessById(id = it) }
+            job.cancel()
+        }
+        playlistStreamKey = null
     }
 }
 
@@ -895,6 +1053,66 @@ private val VIDEO_FIRST_HOSTS: Regex =
 internal fun isVideoFirstHost(url: String): Boolean = VIDEO_FIRST_HOSTS.containsMatchIn(url)
 
 /** First URL eligible for gallery-dl pre-routing (not Spotify/Audible and not video-first). */
+private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "avif")
+
+/** A link straight to an image file. A plain string check, so the video path pays nothing. */
+internal fun isDirectImageUrl(url: String): Boolean {
+    val path = url.substringBefore('#').substringBefore('?')
+    if (!path.startsWith("http://") && !path.startsWith("https://")) return false
+    val name = path.substringAfter("://").substringAfter('/', "")
+    return name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
+}
+
+/** Paste from the Pictures tab: a link in the clipboard skips the video sheet. */
+internal fun picturesPasteAction(clip: String?): DownloadDialogViewModel.Action.ShowSheet {
+    val url = findURLsFromString(clip.orEmpty(), firstMatchOnly = true).firstOrNull()
+    return DownloadDialogViewModel.Action.ShowSheet(urlList = url?.let(::listOf), pictures = url != null)
+}
+
+private val GALLERY_AUTH_ERROR =
+    Regex("401|403|429|login required|login page|redirect to login|rate.?limit", RegexOption.IGNORE_CASE)
+
+internal fun isGalleryAuthError(message: String): Boolean = GALLERY_AUTH_ERROR.containsMatchIn(message)
+
+/**
+ * A pictures lookup that found nothing goes to the normal video sheet when yt-dlp has an
+ * extractor for the page. A login wall keeps its own message.
+ */
+internal fun galleryMissFallsBackToVideo(
+    url: String,
+    message: String,
+    hasExtractor: (String) -> Boolean = PageIdentity::hasExtractor,
+): Boolean = !isGalleryAuthError(message) && hasExtractor(url)
+
 internal fun galleryCandidateUrl(urlList: List<String>?): String? =
     urlList?.firstOrNull { !isVideoFirstHost(it) }
 
+/** The playlist fetch a format fetch turns into when its URL is a list. */
+internal fun playlistActionFor(
+    action: DownloadDialogViewModel.Action.FetchFormats
+): DownloadDialogViewModel.Action.FetchPlaylist =
+    DownloadDialogViewModel.Action.FetchPlaylist(
+        url = action.url,
+        preferences =
+            action.preferences.copy(
+                extractAudio = action.audioOnly,
+                convertAudio = action.audioOnly && action.preferences.convertAudio,
+            ),
+        noPlaylist = true,
+        formatChosen = true,
+    )
+
+/**
+ * True when yt-dlp should be asked what the link is before anything is queued: a site it has an
+ * extractor for. Unknown hosts and direct files go straight to the queue, which probes them and
+ * splits any that turns out to be a list.
+ */
+internal fun resolvesBeforeQueue(url: String): Boolean {
+    val web = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+    if (!web || DownloadUtil.isDirectMediaUrl(url)) return false
+    return PageIdentity.hasExtractor(url) || !StreamClassifier.shouldPreflightUrl(url)
+}
+
+/** A single video, or a list yt-dlp answered with exactly one entry. */
+internal fun YoutubeDLInfo.isSingleItem(): Boolean =
+    this is VideoInfo || (this as? PlaylistResult)?.entries?.size == 1

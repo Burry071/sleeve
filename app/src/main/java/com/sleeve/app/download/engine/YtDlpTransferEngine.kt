@@ -17,6 +17,7 @@ import com.sleeve.app.util.DownloadUtil.PLAYLIST_TITLE_SUBDIRECTORY_PREFIX
 import com.sleeve.app.util.FileUtil.getArchiveFile
 import com.sleeve.app.util.FileUtil.getExternalTempDir
 import com.sleeve.app.util.FileUtil.getSdcardTempDir
+import com.sleeve.app.util.OutputTemplate
 import com.sleeve.app.util.M4bPlan
 import com.sleeve.app.util.isNumberInRange
 import com.sleeve.app.util.ytdlpEngineGate
@@ -54,7 +55,12 @@ internal object YtDlpTransferEngine : TransferEngine {
                     hasRecordedWin = ExtractionClients.hasWin(job.taskId),
                 )
             val downloadStartedAtMs = System.currentTimeMillis()
-            val engineLabel = if (aria2c) "aria2c" else "yt-dlp"
+            // Off for the rest of the ladder once aria2c's finished part is
+            // handed to yt-dlp's own downloader.
+            var useAria2c = aria2c
+            // The file the running attempt writes, for reading what aria2c left.
+            var lastDestination: String? = null
+            fun engineLabel() = if (useAria2c) "aria2c" else "yt-dlp"
             GhostEngine.publishProgress(
                 GhostEngine.EngineProgress(
                     taskId = job.taskId,
@@ -62,7 +68,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                     downloadedBytes = 0L,
                     totalBytes = -1L,
                     speedBps = 0L,
-                    engineName = engineLabel,
+                    engineName = engineLabel(),
                     failoverReason = job.failoverReason,
                 )
             )
@@ -70,11 +76,12 @@ internal object YtDlpTransferEngine : TransferEngine {
                 // Tool output can echo the --proxy URL; redact once here
                 // so progress state and logs never carry the guard secret.
                 val line = GuardProxy.redact(rawLine)
+                Aria2cOutcome.destinationOf(line)?.let { lastDestination = it }
                 parseYtDlpLineProgress(
                         taskId = job.taskId,
                         line = line,
                         percent = progress,
-                        engineName = engineLabel,
+                        engineName = engineLabel(),
                         failoverReason = job.failoverReason,
                     )
                     ?.let { GhostEngine.publishProgress(it) }
@@ -84,8 +91,11 @@ internal object YtDlpTransferEngine : TransferEngine {
             // folder-mtime guess (which cross-contaminates concurrent downloads
             // and leaves splitByChapter without its unsplit master). The report
             // is a cache file read once and removed in finally.
-            for ((attemptIndex, clients) in ladder.withIndex()) {
+            var attemptIndex = 0
+            while (attemptIndex < ladder.size) {
+                val clients = ladder[attemptIndex]
                 if (!job.isActive()) return Result.failure(CancellationException("task canceled"))
+                lastDestination = null
                 val processId = job.processIdFactory()
                 job.onProcessStarted(processId)
                 val request =
@@ -117,24 +127,24 @@ internal object YtDlpTransferEngine : TransferEngine {
                         if (cookies) {
                             enableCookies(userAgentString)
                         }
-                        if (galleryDirect) {
-                            // Engine declined this direct item and we fell back to
-                            // yt-dlp: without the page referer the generic
-                            // extractor gets 403 from instagram CDN hosts.
-                            val directReferer =
-                                referer.ifBlank {
-                                    if (
-                                        url.contains("cdninstagram") || url.contains("fbcdn")
-                                    ) {
-                                        "https://www.instagram.com/"
-                                    } else {
-                                        ""
-                                    }
+                        // A gallery item or a stream captured in the browser: the
+                        // CDN wants the page it came from, or it answers 403.
+                        val directReferer =
+                            referer.ifBlank {
+                                if (
+                                    galleryDirect &&
+                                        (url.contains("cdninstagram") || url.contains("fbcdn"))
+                                ) {
+                                    "https://www.instagram.com/"
+                                } else {
+                                    ""
                                 }
-                            if (directReferer.isNotBlank()) {
-                                addOption("--add-headers", "Referer:$directReferer")
                             }
-                        }
+                        addCaptureHeaders(
+                            referer = directReferer,
+                            userAgent = if (referer.isNotBlank() && !cookies) userAgentString else "",
+                            cookie = SessionHeaderVault.headersForTarget(job.taskId, url)["Cookie"].orEmpty(),
+                        )
                         if (restrictFilenames) {
                             addOption("--restrict-filenames")
                         }
@@ -170,7 +180,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOption("-r", "${maxDownloadRate}K")
                         }
 
-                        if (job.playlistItem != 0 && downloadPlaylist) {
+                        if (job.playlistItem != 0) {
                             addOption("--playlist-items", job.playlistItem)
                             if (subdirectoryPlaylistTitle && !videoInfo.playlist.isNullOrEmpty()) {
                                 outputBuilder.append(PLAYLIST_TITLE_SUBDIRECTORY_PREFIX)
@@ -181,11 +191,10 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOption("--no-playlist")
                         }
 
-                        if (aria2c) {
-                            enableAria2c()
-                        } else if (concurrentFragments > 1) {
-                            addOption("--concurrent-fragments", concurrentFragments)
-                        }
+                        applyTransferOptions(
+                            aria2c = useAria2c,
+                            concurrentFragments = concurrentFragments,
+                        )
 
                         val pickedFormats =
                             selectedFormats(formatIdString, videoInfo.formats.orEmpty())
@@ -236,17 +245,13 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOption("-P", "temp:" + getExternalTempDir())
 
                         if (splitByChapter) {
-                            addOption("-o", OUTPUT_TEMPLATE_CHAPTERS)
+                            addOption("-o", OutputTemplate.bounded(OUTPUT_TEMPLATE_CHAPTERS))
                             addOption("--split-chapters")
                         }
 
-                        // Generic/direct links make yt-dlp use the whole URL as
-                        // the video id, so a template containing [%(id)s] (the
-                        // default) produces 700-char filenames and Errno 36 on
-                        // CDN shares. Trim the final name (extension preserved)
-                        // at the source; 80 chars keeps even fullwidth names
-                        // inside ext4's 255-byte component limit.
-                        addOption("--trim-filenames", "80")
+                        // Fields are capped in bytes by OutputTemplate.bounded; the trim only
+                        // covers literal text in a custom template.
+                        addOption("--trim-filenames", "200")
 
                         val output =
                             if (splitByChapter) {
@@ -257,7 +262,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                                 OUTPUT_TEMPLATE_CLIPS
                             }
 
-                        addOption("-o", outputBuilder.append(output).toString())
+                        addOption("-o", OutputTemplate.bounded(outputBuilder.append(output).toString()))
 
                         addCommands(
                             listOf(
@@ -267,7 +272,6 @@ internal object YtDlpTransferEngine : TransferEngine {
                             )
                         )
 
-                        for (s in request.buildCommand()) Log.d(TRANSFER_TAG, GuardProxy.redact(s))
                     }
                             .runCatching {
                                 ytdlpEngineGate.use {
@@ -318,6 +322,16 @@ internal object YtDlpTransferEngine : TransferEngine {
                     )
                     return Result.failure(GuardProxy.redactFailure(attemptFailure))
                 }
+                // aria2c can exit 22 after writing every byte. Rerun this rung with yt-dlp's own
+                // downloader, which finds the whole part and renames it.
+                if (useAria2c && Aria2cOutcome.finishedDespiteExit(failureMessage, lastDestination)) {
+                    Log.w(
+                        TRANSFER_TAG,
+                        "aria2c exited 22 with a finished part; finishing with yt-dlp's downloader",
+                    )
+                    useAria2c = false
+                    continue
+                }
                 // Extraction success is no media success: the parallel info
                 // call never touches the media host. Any rung-1/rung-2 failure
                 // costs one more attempt; the next rung re-extracts fresh.
@@ -328,7 +342,13 @@ internal object YtDlpTransferEngine : TransferEngine {
                             "${GuardProxy.redact(failureMessage)}; rotating extraction clients",
                     )
                     ExtractionClients.clear(job.taskId)
+                    attemptIndex++
                     continue
+                }
+                // The caller retries an aria2c failure with yt-dlp's own
+                // downloader, which would resume over aria2c's holes.
+                if (useAria2c && Aria2cOutcome.clearUnfinished(lastDestination)) {
+                    Log.w(TRANSFER_TAG, "removed an unfinished aria2c part before the retry")
                 }
                 if (
                     sponsorBlock &&
@@ -336,7 +356,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             "Unable to communicate with SponsorBlock API",
                         )
                 ) {
-                    Log.w(TRANSFER_TAG, GuardProxy.redact(attemptFailure.stackTraceToString()))
+                    Log.w(TRANSFER_TAG, "SponsorBlock unreachable: ${redactUrls(GuardProxy.redact(failureMessage))}")
                     return onFinishDownloading(
                         preferences = downloadPreferences,
                         videoInfo = videoInfo,

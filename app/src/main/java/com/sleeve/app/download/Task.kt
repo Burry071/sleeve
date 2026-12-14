@@ -7,10 +7,10 @@ import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.toHttpsUrl
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
-import kotlin.math.roundToInt
 
 private val TypeInfo.id: String
     get() =
@@ -117,7 +117,11 @@ data class Task(
     @Serializable
     sealed interface TypeInfo {
 
-        @Serializable data class Playlist(val index: Int = 0) : TypeInfo
+        /**
+         * Item [index] of a list. With [ownUrl] the task url is the item's own page, fetched on
+         * its own; without it the url is the list and yt-dlp picks the item by index.
+         */
+        @Serializable data class Playlist(val index: Int = 0, val ownUrl: Boolean = false) : TypeInfo
 
         @Serializable data class CustomCommand(val template: CommandTemplate) : TypeInfo
 
@@ -139,6 +143,13 @@ data class Task(
              * Appended last so every positional caller still compiles.
              */
             val directUrl: Boolean = false,
+            /** Recording code from the catalogue; searched first when present. */
+            val isrc: String = "",
+            /** Largest album art URL from the catalogue; blank when it had none. */
+            val cover: String = "",
+            val trackNumber: Int = 0,
+            /** Catalogue id of the song, used to look up art a playlist listing lacks. */
+            val trackId: String = "",
         ) : TypeInfo
 
         @Serializable data object URL : TypeInfo
@@ -244,6 +255,8 @@ data class Task(
             val progress: Float? = null,
             /** Defaulted so a state persisted before this field still decodes. */
             val byUser: Boolean = false,
+            /** Paused from its playlist: same resume path, but the row says "Paused". */
+            val paused: Boolean = false,
         ) : DownloadState, Restartable
 
         @Serializable
@@ -292,6 +305,10 @@ data class Task(
         val videoFormats: List<Format>? = null,
         val audioOnlyFormats: List<Format>? = null,
     ) {
+        /** The catalogue's album art in place of the video thumbnail; blank keeps the thumbnail. */
+        fun withCatalogCover(cover: String): ViewState =
+            if (cover.isBlank()) this else copy(thumbnailUrl = cover)
+
         companion object {
             fun fromVideoInfo(info: VideoInfo): ViewState {
                 val formats =
@@ -321,3 +338,16 @@ data class Task(
         private const val PROGRESS_INDETERMINATE = -1f
     }
 }
+
+/**
+ * The order work was queued in. The task map is a hash map, so iterating it says nothing
+ * about order; the scheduler and every list that shows a batch sort by this instead. Songs
+ * of one playlist share a creation time to the millisecond, so their list position decides.
+ */
+internal val TASK_QUEUE_ORDER: Comparator<Task> =
+    compareBy<Task>(
+            { it.timeCreated },
+            { (it.type as? Task.TypeInfo.MetadataTrack)?.index ?: 0 },
+            { (it.type as? Task.TypeInfo.Playlist)?.index ?: 0 },
+        )
+        .thenBy { it.id }

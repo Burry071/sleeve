@@ -1,12 +1,12 @@
 package com.sleeve.app.download.engine
 
-import android.app.ActivityManager
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import com.sleeve.app.App
 import com.sleeve.app.App.Companion.audioDownloadDir
 import com.sleeve.app.App.Companion.videoDownloadDir
+import com.sleeve.app.download.isLowRamProfile
+import com.sleeve.app.download.ramInfo
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.ProcessCompat
@@ -27,7 +27,6 @@ import java.util.concurrent.TimeUnit
 internal object Nm3u8TransferEngine : TransferEngine {
 
     internal const val MIN_FREE_DISK_BYTES = 500L * 1024L * 1024L
-    private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024L * 1024L * 1024L
     private const val DISK_CHECK_INTERVAL_MS = 5_000L
 
     /** Live N_m3u8DL-RE processes by task id, so cancel can kill them. */
@@ -39,18 +38,15 @@ internal object Nm3u8TransferEngine : TransferEngine {
 
     /** RAM-aware thread budget for N_m3u8DL-RE segment workers. */
     internal fun nm3u8ThreadsForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
-        if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+        if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
             4
         } else {
             8
         }
 
     private fun resolveThreadCount(appContext: Context): Int {
-        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return 8
-        val memInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memInfo)
-        return nm3u8ThreadsForRam(memInfo.totalMem, am.isLowRamDevice)
+        val ram = appContext.ramInfo() ?: return 8
+        return nm3u8ThreadsForRam(ram.totalBytes, ram.isLowRamDevice)
     }
 
     /** Stream selection flags: keep all audio tracks or let N_m3u8DL-RE auto-select. */
@@ -212,6 +208,14 @@ internal object Nm3u8TransferEngine : TransferEngine {
     }
 
     /**
+     * N_m3u8DL-RE puts every `--header` on every host it fetches (variant playlists, keys,
+     * segments on a CDN), so Cookie/Authorization cannot be scoped to the manifest's host.
+     * A task that holds them is left to yt-dlp.
+     */
+    internal fun holdsSessionCredentials(taskId: String, manifestUrl: String): Boolean =
+        SessionHeaderVault.headersForTarget(taskId, manifestUrl).isNotEmpty()
+
+    /**
      * Formats Referer, User-Agent, and any extra same-origin session headers
      * for N_m3u8DL-RE `--header` flags, stripping CR/LF characters and omitting
      * blank values.
@@ -245,6 +249,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
     /**
      * Preference-level eligibility for N_m3u8DL-RE. Anything requiring yt-dlp
      * post-processing or network routing (proxy / Force IPv4) stays on yt-dlp.
+     * The aria2c switch does not count: aria2c only takes plain files.
      */
     internal fun canUseNm3u8(preferences: DownloadUtil.DownloadPreferences): Boolean =
         with(preferences) {
@@ -261,7 +266,6 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 autoSubtitle ||
                 autoTranslatedSubtitles ||
                 convertSubtitle != 0 ||
-                aria2c ||
                 rateLimit ||
                 cookies ||
                 sdcard ||
@@ -274,7 +278,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
 
     /** @return null when this download was NOT handled (caller falls back). */
     override suspend fun transfer(job: TransferJob): Result<List<String>>? {
-        if (!job.settings.engineEnabled) return null
+        if (!job.settings.engineEnabled || !job.settings.nm3u8Enabled) return null
         val bin =
             nativeBinary("libnm3u8dlre.so")
                 ?.takeIf { canExecuteElf(it) }
@@ -322,8 +326,12 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 (pick.url ?: return null) to pick
             }
         unsafeUrlRefusal(manifestUrl)?.let {
-            Log.w(TRANSFER_TAG, "N_m3u8DL-RE refused: ${GuardProxy.redact(it.message.orEmpty())}")
+            Log.w(TRANSFER_TAG, "N_m3u8DL-RE refused: ${redactUrls(GuardProxy.redact(it.message.orEmpty()))}")
             return Result.failure(it)
+        }
+        if (holdsSessionCredentials(taskId, manifestUrl)) {
+            Log.d(TRANSFER_TAG, "N_m3u8DL-RE skipped: session credentials stay off other hosts")
+            return null
         }
 
         val rawBaseName =
@@ -422,16 +430,9 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     }
                 }
             val userAgent = preferences.userAgentString.ifBlank { RedditResolver.BROWSER_UA }
-            val sessionHeaders = SessionHeaderVault.headersForTarget(taskId, manifestUrl)
-            args.addAll(
-                buildHeaderArgs(
-                    referer = referer,
-                    userAgent = userAgent,
-                    extraHeaders = sessionHeaders,
-                )
-            )
+            args.addAll(buildHeaderArgs(referer = referer, userAgent = userAgent))
 
-            Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over $taskId -> $manifestUrl")
+            Log.i(TRANSFER_TAG, "N_m3u8DL-RE took over ${taskIdForLog(taskId)} (${hostForLog(manifestUrl)})")
             process =
                 runCatching {
                     ProcessBuilder(args)
@@ -449,11 +450,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                         }
                         .start()
                 }.getOrElse {
-                    Log.w(
-                        TRANSFER_TAG,
-                        "N_m3u8DL-RE unavailable, falling back to yt-dlp: " +
-                            GuardProxy.redact(it.message.orEmpty()),
-                    )
+                    Log.w(TRANSFER_TAG, "N_m3u8DL-RE unavailable, falling back to yt-dlp: ${redactUrls(GuardProxy.redact(it.message.orEmpty()))}")
                     return null
                 }
             // Registered so a task cancel can terminate the process; waitFor

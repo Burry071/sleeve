@@ -1,81 +1,43 @@
 package com.sleeve.app.ui.page.settings.interaction
 
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import com.sleeve.app.R
-import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.PreferenceItem
-import com.sleeve.app.ui.component.PreferenceSubtitle
-import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.util.DOWNLOAD_TYPE_INITIALIZATION
 import com.sleeve.app.util.PreferenceUtil.getInt
 import com.sleeve.app.util.PreferenceUtil.updateInt
 import com.sleeve.app.util.USE_PREVIOUS_SELECTION
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** "Download type" row for the Downloads settings page, with its dialog. */
 @Composable
-fun InteractionPreferencePage(modifier: Modifier = Modifier, onBack: () -> Unit) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+fun DownloadTypePreference() {
+    var showDialog by remember { mutableStateOf(false) }
+    val initialType by remember(showDialog) { mutableIntStateOf(DOWNLOAD_TYPE_INITIALIZATION.getInt()) }
 
-    var showDownloadTypeDialog by remember { mutableStateOf(false) }
-    val initialType by
-        remember(showDownloadTypeDialog) {
-            mutableIntStateOf(DOWNLOAD_TYPE_INITIALIZATION.getInt())
-        }
-
-    Scaffold(
-        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            LargeTopAppBar(
-                title = { Text(text = stringResource(id = R.string.interface_and_interaction)) },
-                scrollBehavior = scrollBehavior,
-                navigationIcon = { BackButton(onClick = onBack) },
-            )
-        },
+    PreferenceItem(
+        title = stringResource(id = R.string.download_type),
+        description =
+            when (initialType) {
+                USE_PREVIOUS_SELECTION -> stringResource(id = R.string.use_previous_selection)
+                else -> stringResource(id = R.string.none)
+            },
     ) {
-        LazyColumn(modifier = Modifier, contentPadding = it) {
-            item {
-                PreferenceSubtitle(text = stringResource(id = R.string.settings_before_download))
-            }
-
-            item {
-                PreferencesGroupCard {
-                    PreferenceItem(
-                        title = stringResource(id = R.string.download_type),
-                        description =
-                            when (initialType) {
-                                USE_PREVIOUS_SELECTION ->
-                                    stringResource(id = R.string.use_previous_selection)
-                                else -> stringResource(id = R.string.none)
-                            },
-                    ) {
-                        showDownloadTypeDialog = true
-                    }
-                }
-            }
-        }
+        showDialog = true
     }
 
-    if (showDownloadTypeDialog) {
+    if (showDialog) {
         DownloadTypeCustomizationDialog(
-            onDismissRequest = { showDownloadTypeDialog = false },
+            onDismissRequest = { showDialog = false },
             selectedItem = initialType,
         ) {
             DOWNLOAD_TYPE_INITIALIZATION.updateInt(it)
-            showDownloadTypeDialog = false
+            showDialog = false
         }
     }
 }

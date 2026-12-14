@@ -109,18 +109,7 @@ internal fun taskFooterContent(
                 }
             }
         }
-        // Parked on a metered network: the one-off permit names this task, so
-        // it starts this one only.
-        meteredParked -> {
-            {
-                TextButton(
-                    onClick = {
-                        onActionPost(task, UiAction.AllowMetered(setOf(task.id)))
-                    }
-                ) {
-                    Text(stringResource(R.string.download_anyway))
-                }
-            }
-        }
+        // Parked on a metered network: the list's banner starts every waiting item at
+        // once, so a row keeps only its "Waiting for Wi-Fi" line.
         else -> null
     }

@@ -1,7 +1,6 @@
 package com.sleeve.app.ui.page.settings.network
 
 import android.annotation.SuppressLint
-import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -28,8 +27,6 @@ import com.google.accompanist.web.WebView
 import com.google.accompanist.web.rememberWebViewState
 import com.google.android.material.R
 import com.sleeve.app.util.connectWithDelimiter
-
-private const val TAG = "WebViewPage"
 
 private val ALLOWED_WEBVIEW_SCHEMES = setOf("http", "https")
 
@@ -92,7 +89,6 @@ private fun makeCookie(url: String, cookieString: String): Cookie {
 fun WebViewPage(cookiesViewModel: CookiesViewModel, onDismissRequest: () -> Unit) {
 
     val state by cookiesViewModel.stateFlow.collectAsStateWithLifecycle()
-    Log.d(TAG, state.editingCookieProfile.url)
 
     val cookieManager = CookieManager.getInstance()
     val cookieSet = remember { mutableSetOf<Cookie>() }

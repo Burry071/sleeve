@@ -57,9 +57,65 @@ class DailyUxTabsSortTest {
     @Test
     fun filterDisplayOrder_matchesActionableFirstLayout() {
         assertEquals(
-            listOf(Filter.All, Filter.Downloading, Filter.Finished, Filter.Playlist, Filter.Canceled),
+            listOf(Filter.All, Filter.Downloading, Filter.Finished, Filter.Playlist),
             FILTER_DISPLAY_ORDER,
         )
+    }
+
+    @Test
+    fun finishedTab_holdsOnlyCompletedDownloads() {
+        val done = taskWithDistinctTime("done") to state(Completed("/tmp/done.mp4"))
+        val stopped = taskWithDistinctTime("stopped") to state(Canceled(RestartableAction.Download))
+        val failed =
+            taskWithDistinctTime("failed") to
+                state(Error(RuntimeException("boom"), RestartableAction.Download))
+        val running = taskWithDistinctTime("running") to state(Running(Job(), "running", 0.4f))
+        assertTrue(tabShows(Filter.Finished, done))
+        assertFalse(tabShows(Filter.Downloading, done))
+        for (entry in listOf(stopped, failed)) {
+            assertFalse(tabShows(Filter.Finished, entry))
+            assertTrue(tabShows(Filter.All, entry))
+            // Retryable, so it waits in Downloading rather than vanishing.
+            assertTrue(tabShows(Filter.Downloading, entry))
+        }
+        assertFalse(tabShows(Filter.Finished, running))
+        assertTrue(tabShows(Filter.Downloading, running))
+        assertFalse(tabShows(Filter.Canceled, done))
+        assertTrue(tabShows(Filter.Canceled, stopped))
+    }
+
+    @Test
+    fun finishedTab_neverShowsCanceledOrFailedWhenMixedInTheQueue() {
+        val tasks =
+            linkedMapOf(
+                taskWithDistinctTime("a") to state(Completed("/tmp/a.mp4")),
+                taskWithDistinctTime("b") to state(Canceled(RestartableAction.Download)),
+                taskWithDistinctTime("c") to
+                    state(Error(RuntimeException("boom"), RestartableAction.Download)),
+                taskWithDistinctTime("d") to state(Completed("/tmp/d.mp4")),
+            )
+        val finished = tasks.filter { tabShows(Filter.Finished, it.toPair()) }
+        assertEquals(listOf("a", "d"), finished.keys.map { it.id })
+        assertEquals(4, tasks.filter { tabShows(Filter.All, it.toPair()) }.size)
+    }
+
+    @Test
+    fun earlierDownloads_keepsAHistoryRowWhoseLinkWasLaterCanceled() {
+        val canceled = taskWithDistinctTime("again")
+        val history =
+            listOf(
+                com.sleeve.app.database.objects.DownloadedVideoInfo(
+                    id = 1,
+                    videoTitle = "Song",
+                    videoAuthor = "Artist",
+                    thumbnailUrl = "",
+                    videoUrl = canceled.url,
+                    videoPath = "/tmp/song.mp3",
+                )
+            )
+        val queue = mapOf(canceled to state(Canceled(RestartableAction.Download)))
+        val shownOnFinished = queue.filter { tabShows(Filter.Finished, it.toPair()) }.keys
+        assertEquals(1, earlierDownloads(history, queue, shownOnFinished).size)
     }
 
     @Test

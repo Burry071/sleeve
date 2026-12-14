@@ -39,35 +39,35 @@ class CleanTitleAndErrorTaxonomyTest {
     @Test
     fun formatDisplayTitle_formatsYouTubeUrlsCleanly() {
         assertEquals(
-            DisplayTitle("YouTube video", "youtube.com · C8kSrkz8Hz8"),
+            DisplayTitle("youtube.com/watch?v=C8kSrkz8Hz8", null),
             formatDisplayTitle(
                 rawTitle = "https://www.youtube.com/watch?v=C8kSrkz8Hz8",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("YouTube Short", "youtube.com · abc123XYZ"),
+            DisplayTitle("youtube.com/shorts/abc123XYZ", null),
             formatDisplayTitle(
                 rawTitle = "https://m.youtube.com/shorts/abc123XYZ?feature=share",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("YouTube video", "youtube.com · C8kSrkz8Hz8"),
+            DisplayTitle("youtu.be/C8kSrkz8Hz8", null),
             formatDisplayTitle(
                 rawTitle = "https://youtu.be/C8kSrkz8Hz8?t=42",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("YouTube playlist", "youtube.com · PL123456"),
+            DisplayTitle("youtube.com/playlist?list=PL123456", null),
             formatDisplayTitle(
                 rawTitle = "https://www.youtube.com/playlist?list=PL123456",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("YouTube video", "youtube.com · liveId99"),
+            DisplayTitle("music.youtube.com/live/liveId99", null),
             formatDisplayTitle(
                 rawTitle = "https://music.youtube.com/live/liveId99",
                 rawUploader = "",
@@ -78,84 +78,84 @@ class CleanTitleAndErrorTaxonomyTest {
     @Test
     fun formatDisplayTitle_formatsInstagramAndSocialPlatforms() {
         assertEquals(
-            DisplayTitle("Instagram post", "instagram.com"),
+            DisplayTitle("instagram.com/p/C9xYz12AbCd", null),
             formatDisplayTitle(
                 rawTitle = "https://www.instagram.com/p/C9xYz12AbCd/",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Instagram reel", "instagram.com · C9xYz12AbCd"),
+            DisplayTitle("instagram.com/reel/C9xYz12AbCd", null),
             formatDisplayTitle(
                 rawTitle = "https://www.instagram.com/reel/C9xYz12AbCd/",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Instagram story", "instagram.com"),
+            DisplayTitle("instagram.com/stories/creator/34567890", null),
             formatDisplayTitle(
                 rawTitle = "https://www.instagram.com/stories/creator/34567890/",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("TikTok video", "tiktok.com"),
+            DisplayTitle("vm.tiktok.com/ZM8abc123", null),
             formatDisplayTitle(
                 rawTitle = "https://vm.tiktok.com/ZM8abc123/",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("X post", "x.com"),
+            DisplayTitle("twitter.com/user/status/123456789", null),
             formatDisplayTitle(
                 rawTitle = "https://mobile.twitter.com/user/status/123456789",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("SoundCloud track", "soundcloud.com"),
+            DisplayTitle("soundcloud.com/artist/song", null),
             formatDisplayTitle(
                 rawTitle = "https://soundcloud.com/artist/song",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Spotify playlist", "spotify.com"),
+            DisplayTitle("open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", null),
             formatDisplayTitle(
                 rawTitle = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Spotify album", "spotify.com"),
+            DisplayTitle("open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy", null),
             formatDisplayTitle(
                 rawTitle = "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Spotify podcast", "spotify.com"),
+            DisplayTitle("open.spotify.com/episode/512ojhOuo1ktJprKbVcKyQ", null),
             formatDisplayTitle(
                 rawTitle = "https://open.spotify.com/episode/512ojhOuo1ktJprKbVcKyQ",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Audible audiobook", "audible.co.uk"),
+            DisplayTitle("audible.co.uk/pd/Book-Title/B0123456", null),
             formatDisplayTitle(
                 rawTitle = "https://www.audible.co.uk/pd/Book-Title/B0123456",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Twitch stream", "twitch.tv"),
+            DisplayTitle("twitch.tv/streamer", null),
             formatDisplayTitle(
                 rawTitle = "https://www.twitch.tv/streamer",
                 rawUploader = "",
             ),
         )
         assertEquals(
-            DisplayTitle("Vimeo video", "vimeo.com"),
+            DisplayTitle("vimeo.com/123456789", null),
             formatDisplayTitle(
                 rawTitle = "https://vimeo.com/123456789",
                 rawUploader = "",
@@ -185,7 +185,7 @@ class CleanTitleAndErrorTaxonomyTest {
     @Test
     fun formatDisplayTitle_usesFallbackUrlWhenTitleIsBlankAndCombinesUploader() {
         assertEquals(
-            DisplayTitle("YouTube video", "Veritasium · youtube.com · C8kSrkz8Hz8"),
+            DisplayTitle("youtube.com/watch?v=C8kSrkz8Hz8", "Veritasium"),
             formatDisplayTitle(
                 rawTitle = "   ",
                 rawUploader = "Veritasium",
@@ -193,7 +193,7 @@ class CleanTitleAndErrorTaxonomyTest {
             ),
         )
         assertEquals(
-            DisplayTitle("YouTube video", "youtube.com · C8kSrkz8Hz8"),
+            DisplayTitle("youtube.com/watch?v=C8kSrkz8Hz8", null),
             formatDisplayTitle(
                 rawTitle = "",
                 rawUploader = "youtube.com",
@@ -201,7 +201,7 @@ class CleanTitleAndErrorTaxonomyTest {
             ),
         )
         assertEquals(
-            DisplayTitle("example.org", null),
+            DisplayTitle("example.org/watch/item", null),
             formatDisplayTitle(
                 rawTitle = "",
                 rawUploader = "",

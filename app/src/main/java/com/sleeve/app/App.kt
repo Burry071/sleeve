@@ -1,16 +1,12 @@
 package com.sleeve.app
 
-import androidx.core.content.pm.ShortcutInfoCompat
-import androidx.core.content.pm.ShortcutManagerCompat
-import androidx.core.graphics.drawable.IconCompat
-import com.sleeve.app.QuickDownloadActivity
-import android.content.Intent
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -21,14 +17,20 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.sleeve.app.QuickDownloadActivity
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.DownloaderV2Impl
 import com.sleeve.app.download.engine.GhostHttpTransferEngine
 import com.sleeve.app.download.engine.Nm3u8TransferEngine
+import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.isLowRamProfile
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.sleeve.app.ui.page.settings.directory.Directory
 import com.sleeve.app.ui.page.settings.network.CookiesViewModel
@@ -79,10 +81,9 @@ import org.koin.dsl.module
 
 private const val TAG = "App"
 private const val IMAGE_DISK_CACHE_MAX_BYTES = 50L * 1024 * 1024
-private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 
 internal fun imageMemoryCachePercentForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Double =
-    if (isLowRamDevice || (totalRamBytes > 0L && totalRamBytes <= LOW_RAM_THRESHOLD_BYTES)) {
+    if (isLowRamProfile(totalRamBytes, isLowRamDevice)) {
         0.12
     } else {
         0.20
@@ -210,7 +211,7 @@ class App : Application(), ImageLoaderFactory {
     }
 
     private fun startCrashReportActivity(th: Throwable) {
-        th.printStackTrace()
+        Log.e(TAG, redactUrls(th.stackTraceToString()))
         startActivity(
             Intent(this, CrashReportActivity::class.java)
                 .setAction("$packageName.error_report")
@@ -237,9 +238,10 @@ class App : Application(), ImageLoaderFactory {
             /** A binding registration is outstanding. */
             @Volatile var bound = false
 
-            /** Started mode: the process outlives every UI client. */
-            @Volatile var started = false
         }
+
+        /** Pairs each startForegroundService with its stop; see [ForegroundStartGate]. */
+        private val foregroundGate = ForegroundStartGate()
 
         private val serviceState = ServiceState()
 
@@ -275,11 +277,20 @@ class App : Application(), ImageLoaderFactory {
                         }
                         .getOrDefault(false)
             }
-            if (!serviceState.started) {
+            if (foregroundGate.beginStart()) {
+                intent.putExtra(DownloadService.EXTRA_START_GENERATION, foregroundGate.currentGeneration)
                 // Started + foreground: the process stays alive with no
                 // activity on screen while tasks are in the queue.
-                ContextCompat.startForegroundService(context.applicationContext, intent)
-                serviceState.started = true
+                // Android 12+ throws ForegroundServiceStartNotAllowedException
+                // when the app may not start a foreground service right now.
+                // Downloads still run while the app is alive, so keep going.
+                runCatching {
+                        ContextCompat.startForegroundService(context.applicationContext, intent)
+                    }
+                    .onFailure {
+                        foregroundGate.onStopped()
+                        Log.w(TAG, "download service could not be started", it)
+                    }
             }
         }
 
@@ -347,7 +358,7 @@ class App : Application(), ImageLoaderFactory {
                         }
                     quickPushed && clipboardOk
                 }
-                .onFailure { Log.w(TAG, "shortcut publish failed: ${it.message}") }
+                .onFailure { Log.w(TAG, "shortcut publish failed: ${redactUrls(it.message)}") }
                 .getOrDefault(false)
 
         private fun shortcutFor(
@@ -365,24 +376,29 @@ class App : Application(), ImageLoaderFactory {
                 .build()
 
         /**
-         * The service was destroyed for good (not merely unbound): a later
-         * [startService] must start it again instead of trusting a stale flag.
+         * The started half is gone (destroyed, or stopped after Android refused
+         * the notification): a later [startService] must start it again instead of
+         * trusting a stale flag.
          * The binding half is owned by [connection], which clears it when the
          * registration actually goes away.
          */
-        fun onDownloadServiceDestroyed() {
-            serviceState.started = false
-        }
+        fun onDownloadServiceStopped(startGeneration: Long?) = foregroundGate.onStopped(startGeneration)
+
+        /** True when a stop was asked for while the service was starting. */
+        fun onDownloadServicePromoted(startGeneration: Long?): Boolean =
+            foregroundGate.onPromoted(startGeneration)
 
         fun stopService() {
-            if (serviceState.started) {
-                serviceState.started = false
+            // Never stop a service that has not called startForeground yet:
+            // Android 12+ kills the app for that. The service stops itself
+            // once it is promoted.
+            if (foregroundGate.requestStop()) {
                 try {
                     context.applicationContext.stopService(
                         Intent(context.applicationContext, DownloadService::class.java),
                     )
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Log.w(TAG, "stopService failed: ${redactUrls(e.message)}")
                 }
             }
             if (!serviceState.bound) return
@@ -390,7 +406,7 @@ class App : Application(), ImageLoaderFactory {
             try {
                 context.applicationContext.run { unbindService(connection) }
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w(TAG, "unbindService failed: ${redactUrls(e.message)}")
             }
         }
 

@@ -2,6 +2,7 @@ package com.sleeve.app.ui.page.settings.network
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,7 @@ import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
 import com.sleeve.app.util.CONCURRENT
 import com.sleeve.app.util.MAX_RATE
+import com.sleeve.app.util.PARTS_AUTO
 import com.sleeve.app.util.PROXY_URL
 import com.sleeve.app.util.PreferenceUtil
 import com.sleeve.app.util.PreferenceUtil.getString
@@ -104,7 +106,11 @@ fun RateLimitDialog(onDismissRequest: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConcurrentDownloadDialog(onDismissRequest: () -> Unit) {
+fun ConcurrentDownloadDialog(
+    onAuto: (() -> Unit)? = null,
+    onSet: () -> Unit = {},
+    onDismissRequest: () -> Unit,
+) {
     var concurrentFragments by remember {
         mutableFloatStateOf(PreferenceUtil.getConcurrentFragments())
     }
@@ -116,13 +122,27 @@ fun ConcurrentDownloadDialog(onDismissRequest: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
         dismissButton = {
-            TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.dismiss)) }
+            Row {
+                if (onAuto != null) {
+                    TextButton(
+                        onClick = {
+                            onAuto()
+                            onDismissRequest()
+                        }
+                    ) {
+                        Text(stringResource(R.string.concurrent_download_auto))
+                    }
+                }
+                TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.dismiss)) }
+            }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     onDismissRequest()
                     PreferenceUtil.encodeInt(CONCURRENT, count)
+                    PreferenceUtil.updateValue(PARTS_AUTO, false)
+                    onSet()
                 }
             ) {
                 Text(stringResource(R.string.confirm))

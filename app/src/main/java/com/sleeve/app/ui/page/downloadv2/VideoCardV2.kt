@@ -11,15 +11,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +29,8 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -76,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sleeve.app.R
 import com.sleeve.app.download.MatchPhase
+import com.sleeve.app.download.MatchResult
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.Task.DownloadState.Canceled
 import com.sleeve.app.download.Task.DownloadState.Completed
@@ -85,12 +85,16 @@ import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.ReadyWithInfo
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.Task.RestartableAction
+import com.sleeve.app.download.phase
 import com.sleeve.app.ui.common.AsyncImageImpl
 import com.sleeve.app.ui.common.LocalDarkTheme
 import com.sleeve.app.ui.common.LocalFixedColorRoles
 import com.sleeve.app.ui.common.motion.materialSharedAxisY
-import com.sleeve.app.ui.component.GreenTonalPalettes
 import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.ui.theme.StatusTone
+import com.sleeve.app.ui.theme.accent
+import com.sleeve.app.ui.theme.container
+import com.sleeve.app.ui.theme.onContainer
 import com.sleeve.app.util.NetworkPolicy
 import com.sleeve.app.util.toDurationText
 import com.sleeve.app.util.toFileSizeText
@@ -107,6 +111,14 @@ private val ActionButtonContentColor: Color
     @Composable get() = LocalFixedColorRoles.current.secondaryFixed
 
 /** True when a card has a non-blank artwork model to render as a 16:9 thumbnail. */
+/** A clapperboard for video, a note for audio, a picture for images. */
+internal fun mediaPlaceholderIcon(isAudio: Boolean, isImage: Boolean) =
+    when {
+        isAudio -> Icons.Rounded.AudioFile
+        isImage -> Icons.Rounded.Image
+        else -> Icons.Rounded.Movie
+    }
+
 internal fun hasVisualThumbnail(thumbnailModel: Any?): Boolean =
     when (thumbnailModel) {
         null -> false
@@ -144,6 +156,7 @@ fun VideoCardV2(
     statusLine: Int? = null,
     statusText: String? = null,
     isAudio: Boolean = false,
+    isImage: Boolean = false,
     pauseMotion: Boolean = false,
     fallbackUrl: String = "",
     onStatusClick: (() -> Unit)? = null,
@@ -166,6 +179,7 @@ fun VideoCardV2(
             statusLine = statusLine,
             statusText = statusText,
             isAudio = isAudio,
+            isImage = isImage,
             pauseMotion = pauseMotion,
             fallbackUrl =
                 fallbackUrl.ifBlank { url.takeUnless { it == "https://www.example.com" }.orEmpty() },
@@ -188,6 +202,7 @@ fun VideoListItem(
     footerContent: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
     isAudio: Boolean = false,
+    isImage: Boolean = false,
     pauseMotion: Boolean = false,
     fallbackUrl: String = "",
     onStatusClick: (() -> Unit)? = null,
@@ -210,6 +225,7 @@ fun VideoListItem(
             footerContent = footerContent,
             actionButton = actionButton,
             isAudio = isAudio,
+            isImage = isImage,
             pauseMotion = pauseMotion,
             fallbackUrl =
                 fallbackUrl.ifBlank { url.takeUnless { it == "https://www.example.com" }.orEmpty() },
@@ -236,6 +252,7 @@ fun VideoListItem(
     footerContent: (@Composable () -> Unit)? = null,
     actionButton: (@Composable () -> Unit)? = null,
     isAudio: Boolean = false,
+    isImage: Boolean = false,
     pauseMotion: Boolean = false,
     fallbackUrl: String = "",
     onStatusClick: (() -> Unit)? = null,
@@ -296,7 +313,7 @@ fun VideoListItem(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.Movie,
+                        imageVector = mediaPlaceholderIcon(isAudio, isImage),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp),
@@ -452,6 +469,7 @@ fun VideoCardV2(
     statusLine: Int? = null,
     statusText: String? = null,
     isAudio: Boolean = false,
+    isImage: Boolean = false,
     pauseMotion: Boolean = false,
     fallbackUrl: String = "",
     onStatusClick: (() -> Unit)? = null,
@@ -545,8 +563,7 @@ fun VideoCardV2(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector =
-                                if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.Movie,
+                            imageVector = mediaPlaceholderIcon(isAudio, isImage),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(24.dp),
@@ -801,7 +818,6 @@ private fun VideoInfoLabel(modifier: Modifier = Modifier, duration: Int, fileSiz
 /** Tonal pair for a state pill: [container, content]. */
 @Composable
 private fun statePillColors(downloadState: Task.DownloadState): Pair<Color, Color> {
-    val isDarkTheme = LocalDarkTheme.current.isDarkTheme()
     return when (downloadState) {
         is Error ->
             MaterialTheme.colorScheme.run { errorContainer to onErrorContainer }
@@ -811,8 +827,8 @@ private fun statePillColors(downloadState: Task.DownloadState): Pair<Color, Colo
             if (downloadState.warning.isNotBlank()) {
                 MaterialTheme.colorScheme.run { errorContainer to onErrorContainer }
             } else {
-                val container = GreenTonalPalettes.accent1(if (isDarkTheme) 30.0 else 90.0)
-                val content = GreenTonalPalettes.accent1(if (isDarkTheme) 90.0 else 30.0)
+                val container = StatusTone.Done.container()
+                val content = StatusTone.Done.onContainer()
                 container to content
             }
         is Running, is FetchingInfo ->
@@ -826,9 +842,11 @@ private fun statePillColors(downloadState: Task.DownloadState): Pair<Color, Colo
 fun CardStateIndicator(
     modifier: Modifier = Modifier,
     downloadState: Task.DownloadState,
-    matchPhase: MatchPhase = MatchPhase.None,
+    match: MatchResult? = null,
     outerPadding: PaddingValues = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
 ) {
+    val matchPhase = match.phase
+    val matchSkipped = match?.skipped == true
     // A held pick is stored as Canceled, but nothing was cancelled: the state
     // slot must say what the row needs, not borrow the cancel copy.
     val held = matchPhase == MatchPhase.Held
@@ -876,7 +894,7 @@ fun CardStateIndicator(
                 }
                 Text(
                     text =
-                        if (isHeld) stringResource(R.string.match_held_badge)
+                        if (isHeld) stringResource(matchBadgeRes(MatchPhase.Held, matchSkipped))
                         else statePillText(state),
                     style =
                         MaterialTheme.typography.labelSmall.copy(
@@ -894,7 +912,8 @@ fun CardStateIndicator(
 @Composable
 private fun statePillText(downloadState: Task.DownloadState): String =
     when (downloadState) {
-        is Canceled -> stringResource(R.string.status_canceled)
+        is Canceled ->
+            stringResource(if (downloadState.paused) R.string.status_paused else R.string.status_canceled)
         is Completed ->
             if (downloadState.warning.isNotBlank()) stringResource(R.string.status_incomplete)
             else stringResource(R.string.status_downloaded)
@@ -917,8 +936,10 @@ fun ListItemStateText(
     modifier: Modifier = Modifier,
     isDarkTheme: Boolean = LocalDarkTheme.current.isDarkTheme(),
     downloadState: Task.DownloadState,
-    matchPhase: MatchPhase = MatchPhase.None,
+    match: MatchResult? = null,
 ) {
+    val matchPhase = match.phase
+    val matchSkipped = match?.skipped == true
     val sizeModifier = Modifier.size(14.dp)
     val held = matchPhase == MatchPhase.Held
 
@@ -933,14 +954,18 @@ fun ListItemStateText(
         // a warning-completed file, "Enqueued" for a metered-parked one, and
         // "Canceled" for a held match.
         val text =
-            if (isHeld) stringResource(R.string.match_held_badge)
+            if (isHeld) stringResource(matchBadgeRes(MatchPhase.Held, matchSkipped))
             else statePillText(downloadState)
         Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
             when (downloadState) {
                 is Canceled -> {
                     Icon(
                         imageVector =
-                            if (isHeld) Icons.Rounded.Warning else Icons.Outlined.Cancel,
+                            when {
+                                isHeld -> Icons.Rounded.Warning
+                                downloadState.paused -> Icons.Rounded.Pause
+                                else -> Icons.Outlined.Cancel
+                            },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = sizeModifier,
@@ -955,7 +980,7 @@ fun ListItemStateText(
                             modifier = sizeModifier,
                         )
                     } else {
-                        val color = GreenTonalPalettes.accent1(if (isDarkTheme) 80.0 else 40.0)
+                        val color = StatusTone.Done.accent()
                         Icon(
                             imageVector = Icons.Filled.CheckCircle,
                             contentDescription = null,
@@ -1055,19 +1080,20 @@ fun ErrorFooter(
 fun ActionButton(
     modifier: Modifier = Modifier,
     downloadState: Task.DownloadState,
-    matchPhase: MatchPhase = MatchPhase.None,
+    match: MatchResult? = null,
     compact: Boolean = false,
     pauseMotion: Boolean = false,
     showErrorRetry: Boolean = true,
     onActionPost: (UiAction) -> Unit,
 ) {
+    val matchPhase = match.phase
     if (downloadState is Error && !showErrorRetry) return
     val staticMotion = shouldPauseContinuousMotion(rememberReducedMotion(), pauseMotion)
     if (compact) {
         CompactActionButton(
             modifier = modifier,
             downloadState = downloadState,
-            matchPhase = matchPhase,
+            match = match,
             showErrorRetry = showErrorRetry,
             onActionPost = onActionPost,
         )
@@ -1117,10 +1143,11 @@ fun ActionButton(
 private fun CompactActionButton(
     modifier: Modifier = Modifier,
     downloadState: Task.DownloadState,
-    matchPhase: MatchPhase,
+    match: MatchResult? = null,
     showErrorRetry: Boolean = true,
     onActionPost: (UiAction) -> Unit,
 ) {
+    val matchPhase = match.phase
     if (downloadState is Error && !showErrorRetry) return
     val (icon, description, enabled, action) =
         when (downloadState) {

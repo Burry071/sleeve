@@ -34,7 +34,9 @@ internal object GuardProxy {
     private const val USER_V4 = "v4"
     private const val HEAD_LIMIT = 64 * 1024
     private const val HEAD_TIMEOUT_MS = 15_000
-    private const val CONNECT_TIMEOUT_MS = 10_000
+    internal const val CONNECT_BUDGET_MS = 4_000L
+    // A TCP handshake on a slow mobile link can take well over a second.
+    internal const val MIN_ATTEMPT_MS = 2_000L
     private const val IDLE_TIMEOUT_MS = 5 * 60_000
     private const val HEAD_END = 0x0D0A0D0A
 
@@ -221,18 +223,53 @@ internal object GuardProxy {
         }
     }
 
+    /** Family of the last address that connected; tried first next time. */
+    @Volatile private var lastWorkedV4 = true
+
+    /**
+     * Dials only the checked [addresses]. The whole dial fits in [CONNECT_BUDGET_MS], under
+     * yt-dlp's 5 s socket timeout, and every attempt gets at least [MIN_ATTEMPT_MS], so a slow
+     * but working link connects and a dead first address still leaves room for a second.
+     */
     private fun dial(addresses: List<InetAddress>, port: Int, ipv4Only: Boolean): Socket? {
-        for (address in addresses) {
-            if (ipv4Only && address !is Inet4Address) continue
+        val order = dialOrder(addresses, ipv4Only, lastWorkedV4)
+        val deadline = System.nanoTime() + CONNECT_BUDGET_MS * 1_000_000L
+        order.forEachIndexed { i, address ->
+            val remaining = (deadline - System.nanoTime()) / 1_000_000L
+            val timeout = attemptTimeoutMs(remaining, order.size - i) ?: return null
             val socket = Socket()
             try {
-                socket.connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS)
+                socket.connect(InetSocketAddress(address, port), timeout)
+                lastWorkedV4 = address is Inet4Address
                 return socket
             } catch (_: IOException) {
                 socket.close()
             }
         }
         return null
+    }
+
+    /** Checked addresses, families alternating, the one that last worked first. */
+    internal fun dialOrder(
+        addresses: List<InetAddress>,
+        ipv4Only: Boolean,
+        preferV4: Boolean,
+    ): List<InetAddress> {
+        val v4 = addresses.filterIsInstance<Inet4Address>()
+        val v6 = if (ipv4Only) emptyList() else addresses.filter { it !is Inet4Address }
+        val (first, second) = if (preferV4) v4 to v6 else v6 to v4
+        return buildList {
+            for (i in 0 until maxOf(first.size, second.size)) {
+                first.getOrNull(i)?.let(::add)
+                second.getOrNull(i)?.let(::add)
+            }
+        }
+    }
+
+    /** This attempt's share of what is left, or null when the budget is spent. */
+    internal fun attemptTimeoutMs(remainingMs: Long, attemptsLeft: Int): Int? {
+        if (remainingMs < MIN_ATTEMPT_MS || attemptsLeft <= 0) return null
+        return maxOf(MIN_ATTEMPT_MS, remainingMs / attemptsLeft).coerceAtMost(remainingMs).toInt()
     }
 
     /** Absolute-form request rewritten for the origin, one request per connection. */

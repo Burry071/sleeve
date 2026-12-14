@@ -2,6 +2,7 @@ package com.sleeve.app.pythonbridge
 
 import android.util.Log
 import com.sleeve.app.download.engine.GuardProxy
+import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.download.model.DownloadPreferences
 import com.sleeve.app.download.model.DownloadPreferencesFactory
 import kotlinx.serialization.json.JsonObject
@@ -59,7 +60,7 @@ object GalleryBridge {
                     "gallery-dl warmup failed: ${obj["error"]?.jsonPrimitive?.contentOrNull}",
                 )
             }
-        }.onFailure { Log.w(TAG, "gallery-dl warmup unavailable: ${it.message}") }
+        }.onFailure { Log.w(TAG, "gallery-dl warmup unavailable: ${redactUrls(it.message)}") }
     }
 
     /**

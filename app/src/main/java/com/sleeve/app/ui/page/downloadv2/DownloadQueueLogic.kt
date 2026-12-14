@@ -5,6 +5,7 @@ import com.sleeve.app.download.BatchOps
 import com.sleeve.app.download.MatchOps
 import com.sleeve.app.download.MatchPhase
 import com.sleeve.app.download.Task
+import com.sleeve.app.download.TaskKind
 import com.sleeve.app.download.phase
 
 /**
@@ -12,7 +13,25 @@ import com.sleeve.app.download.phase
  * declaration order so [Filter.entries] preserves its existing contract.
  */
 internal val FILTER_DISPLAY_ORDER: List<Filter> =
-    listOf(Filter.All, Filter.Downloading, Filter.Finished, Filter.Playlist, Filter.Canceled)
+    listOf(Filter.All, Filter.Downloading, Filter.Finished, Filter.Playlist)
+
+/** Position on the tab axis; Pictures is the icon chip after the text tabs. */
+internal fun tabAxisIndex(filter: Filter): Int =
+    FILTER_DISPLAY_ORDER.indexOf(filter).takeIf { it >= 0 } ?: FILTER_DISPLAY_ORDER.size
+
+/**
+ * What a tab lists. Finished holds completed downloads and nothing else. A stopped or
+ * failed download stays in All, and in Downloading while it can still be retried, so the
+ * strip keeps four tabs and every item has one honest home.
+ */
+internal fun tabShows(filter: Filter, entry: Pair<Task, Task.State>): Boolean =
+    when (filter) {
+        Filter.Downloading -> filter.predict(entry) || isRetryableStop(entry)
+        else -> filter.predict(entry)
+    }
+
+private fun isRetryableStop(entry: Pair<Task, Task.State>): Boolean =
+    retryableCanceledTasks(mapOf(entry), ::shouldShowErrorRetry).isNotEmpty()
 
 internal data class TabCounts(
     val downloading: Int,
@@ -56,7 +75,8 @@ internal fun formatFilterChipLabel(
             Filter.Playlist -> counts.playlist
             Filter.Canceled -> counts.canceled
             Filter.All,
-            Filter.Finished -> 0
+            Filter.Finished,
+            Filter.Pictures -> 0
         }
     return if (count > 0) "$baseLabel · $count" else baseLabel
 }
@@ -141,6 +161,7 @@ internal enum class EmptyStateKind {
     DOWNLOADING_EMPTY,
     FINISHED_EMPTY,
     CANCELED_EMPTY,
+    PICTURES_EMPTY,
 }
 
 internal fun resolveEmptyState(
@@ -162,6 +183,7 @@ internal fun resolveEmptyState(
             else EmptyStateKind.FIRST_TIME_EMPTY
         Filter.Finished -> EmptyStateKind.FINISHED_EMPTY
         Filter.Canceled -> EmptyStateKind.CANCELED_EMPTY
+        Filter.Pictures -> EmptyStateKind.PICTURES_EMPTY
         Filter.Playlist -> null
     }
 }
@@ -178,3 +200,68 @@ internal fun inactivePlaylistBatchIds(groups: List<BatchGroup>): List<String> =
             summary.failed > 0 || summary.canceled > 0 || MatchOps.reviewVisible(group.entries)
         group.batch.id.takeIf { summary.unfinished == 0 && hasInactiveEntries }
     }
+
+/**
+ * History rows for the Done tab: every saved download a task card does not already show.
+ * History keeps the resolved link (watch?v= for a youtu.be share, the YouTube page for a
+ * Spotify song), so rows match tasks by output file first and by link as a fallback.
+ * Nothing is dropped from the database; a row only moves between the two lists.
+ */
+internal fun earlierDownloads(
+    history: List<com.sleeve.app.database.objects.DownloadedVideoInfo>,
+    shownTasks: Collection<com.sleeve.app.download.Task>,
+    shownPaths: Set<String> = emptySet(),
+): List<com.sleeve.app.database.objects.DownloadedVideoInfo> {
+    val shownUrls = shownTasks.mapTo(HashSet()) { it.url }
+    return history
+        .filter { it.videoPath !in shownPaths && (it.videoUrl.isBlank() || it.videoUrl !in shownUrls) }
+        .sortedByDescending { it.id }
+}
+
+/** Same, for the live queue: playlist songs stay under their playlist, never in this list. */
+internal fun earlierDownloads(
+    history: List<com.sleeve.app.database.objects.DownloadedVideoInfo>,
+    queue: Map<com.sleeve.app.download.Task, com.sleeve.app.download.Task.State>,
+    shownTasks: Collection<com.sleeve.app.download.Task>,
+): List<com.sleeve.app.database.objects.DownloadedVideoInfo> {
+    val covered = queue.filterKeys { it in shownTasks || it.batch != null }
+    val paths =
+        covered.values.mapNotNullTo(HashSet()) {
+            (it.downloadState as? com.sleeve.app.download.Task.DownloadState.Completed)?.filePath
+        }
+    return earlierDownloads(history, covered.keys, paths)
+}
+
+/** How many of each kind a list holds, so the header says "30 images", not "30 videos". */
+internal data class ContentCounts(val video: Int, val audio: Int, val image: Int)
+
+internal fun contentCounts(entries: Map<Task, Task.State>): ContentCounts {
+    var video = 0
+    var audio = 0
+    var image = 0
+    entries.forEach { (task, state) ->
+        when {
+            TaskKind.isAudio(task, state) -> audio++
+            TaskKind.isImage(task, state) -> image++
+            else -> video++
+        }
+    }
+    return ContentCounts(video = video, audio = audio, image = image)
+}
+
+/**
+ * Tasks waiting only because the network is metered. The list shows one banner for all of
+ * them instead of a button on every row.
+ */
+internal fun meteredParkedIds(
+    entries: Map<Task, Task.State>,
+    isParked: (Task, Task.State) -> Boolean,
+): Set<String> =
+    entries.entries.filter { (task, state) -> isParked(task, state) }.mapTo(LinkedHashSet()) { it.key.id }
+
+/** Provider name of a group made from a picture album. */
+internal const val GALLERY_BATCH_PROVIDER = "Gallery"
+
+/** The group shown on the Pictures tab: albums only, playlists stay on their own tab. */
+internal fun galleryGroups(groups: List<BatchGroup>): List<BatchGroup> =
+    groups.filter { it.batch.provider == GALLERY_BATCH_PROVIDER }
