@@ -24,6 +24,13 @@ root (already gitignored). CI reads the same values from repository secrets.
 
 3. `./gradlew :app:assembleGenericRelease` now produces a signed APK.
 
+## Pinned certificate
+
+The app compares its own signer with `RELEASE_CERT_SHA256` in `UpdateVerifier.kt` before it
+downloads an update. The value is the newest published `cert_sha256` in `release-record.json`
+(`ReleaseSignerGateTest` fails when they differ). If the signing key is ever rotated, ship the
+new lineage and update the pin in the same release.
+
 ## GitHub Actions (tagged releases)
 
 Set four repository secrets (Settings → Secrets and variables → Actions):

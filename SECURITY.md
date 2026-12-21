@@ -48,7 +48,9 @@ reply on the advisory, and any fix ships in a new release.
 - **Update APKs are verified before install.** When GitHub publishes a SHA-256
   digest for the asset, the downloaded APK must match it, and in every case the
   APK's signing certificate must match the installed app's before the installer
-  is shown.
+  is shown. Before any bytes are downloaded, the running build itself must be signed
+  with the pinned release certificate (RELEASE_CERT_SHA256, or a key rotated from
+  it), so forks, CI artifacts and debug installs stop without fetching an APK.
 - **One signing identity.** Releases are signed with the certificate
   `CN=Sleeve, O=Burry071`, and CI verifies that certificate on every artifact
   plus a byte-identical re-download of each published asset. The certificate
