@@ -437,11 +437,8 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 runCatching {
                     ProcessBuilder(args)
                         .apply {
-                            val ffmpegLibDir =
-                                File(
-                                    App.context.noBackupFilesDir,
-                                    "youtubedl-android/packages/ffmpeg/usr/lib",
-                                ).absolutePath
+                            // N_m3u8DL-RE starts ffmpeg to mux, and that child inherits this path.
+                            val ffmpegLibDir = ffmpegLibraryPath(App.context.noBackupFilesDir)
                             val existingLd = environment()["LD_LIBRARY_PATH"]
                             environment()["LD_LIBRARY_PATH"] =
                                 if (existingLd.isNullOrBlank()) ffmpegLibDir

@@ -620,15 +620,8 @@ internal fun embedMetadataWithFfmpeg(
         val proc =
             ProcessBuilder(args)
                 .apply {
-                    // libc++_shared.so and the libav* libs live in the
-                    // extracted ffmpeg package, where yt-dlp's own ffmpeg
-                    // invocations also load them from.
                     environment()["LD_LIBRARY_PATH"] =
-                        File(
-                            App.context.noBackupFilesDir,
-                            "youtubedl-android/packages/ffmpeg/usr/lib",
-                        )
-                            .absolutePath
+                        ffmpegLibraryPath(App.context.noBackupFilesDir)
                     redirectErrorStream(true)
                 }
                 .start()

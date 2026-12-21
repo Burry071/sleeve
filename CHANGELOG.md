@@ -28,8 +28,15 @@ From PR #97 and PR #98.
 - Format cards that looked identical now show the codec and bitrate.
 - Settings and General lists clear the gesture bar. Folders read
   `Downloads/Sleeve`.
-- Removed the arm64 `libc++_shared.so`. The FFmpeg merge and embed on an arm64
-  phone hasn't been checked yet.
+- FFmpeg runs that Sleeve starts itself now start. Their library path was
+  missing `libc++_shared.so` and the other libraries FFmpeg links from the
+  Python package, so FFmpeg failed to link and the app logged a warning and
+  moved on. This covers the metadata embed after Ghost and N_m3u8DL-RE
+  downloads, Audible `.m4b` export, Spotify cover and tag embedding, and
+  N_m3u8DL-RE muxing. v2.3.0 has the same bug. yt-dlp's own merges were not
+  affected.
+- Removed the arm64 `libc++_shared.so` from `jniLibs/`. Nothing loaded it: the
+  copy FFmpeg needs comes from the Python package.
 - Added `scripts/check_elf_alignment.py`. It isn't a CI step: `libnm3u8dlre.so`
   and `libmmkv.so` still have 4 KB alignment.
 

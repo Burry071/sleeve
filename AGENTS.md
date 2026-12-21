@@ -98,10 +98,13 @@ Two more that came from bugs:
   the page on dispose; `wv.onPause()` is there now and `WebViewTeardownTest`
   scans for it. Don't use `pauseTimers()`: it's process-wide and would freeze
   the next browser.
-- **Read the native library you remove.** `libc++_shared.so` left `jniLibs/`
-  because nothing we load needs it, but the FFmpeg payload may. That's
-  unverified on a phone. Treat it as open until someone runs an FFmpeg merge
-  and embed on arm64.
+- **Run the binary you configure.** Sleeve's own FFmpeg runs (metadata embed,
+  `.m4b` export, Spotify tags, N_m3u8DL-RE muxing) had a library path with only
+  the FFmpeg package on it. FFmpeg also needs `libc++_shared.so`, `libcrypto.so.3`
+  and the `libandroid-*` shims from the Python package, so every run died with
+  "CANNOT LINK EXECUTABLE" and the app logged a warning and moved on. A comment
+  claimed the libraries were there; nobody had run it. Use `ffmpegLibraryPath()`
+  and check `logcat` for a link error after any change to a native path.
 
 ## Release and git
 
