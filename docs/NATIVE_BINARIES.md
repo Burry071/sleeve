@@ -53,6 +53,11 @@ removed because nothing loads it:
   native library directory. The aria2c and python payloads (`libaria2c.zip.so`,
   `libpython.zip.so`) each carry their own `usr/lib/libc++_shared.so` for arm64-v8a and x86_64.
 - x86_64 never had a copy and runs the same way.
+- FFmpeg is the same: `librubberband.so` in the FFmpeg package needs `libc++_shared.so`, and the
+  linker finds it through `LD_LIBRARY_PATH`, never `jniLibs/`. When Sleeve starts FFmpeg itself,
+  `ffmpegLibraryPath()` puts the FFmpeg package's `usr/lib` first and the Python package's second.
+  The Python package also supplies `libcrypto.so.3`, `libexpat.so.1` and the `libandroid-*` shims
+  that FFmpeg links.
 
 ## `libqjs.so`
 

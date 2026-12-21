@@ -3,6 +3,7 @@ package com.sleeve.app.util
 import android.content.Context
 import android.util.Log
 import com.sleeve.app.download.CompletedNote
+import com.sleeve.app.download.engine.ffmpegLibraryPath
 import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
 import java.io.File
@@ -461,15 +462,8 @@ private fun exportNow(context: Context, plan: M4bPlan, isActive: () -> Boolean):
                     startProcess = {
                         ProcessBuilder(args)
                             .apply {
-                                // libc++_shared.so and the libav* libs live in the
-                                // extracted ffmpeg package, the same place the metadata
-                                // embed loads them from.
                                 environment()["LD_LIBRARY_PATH"] =
-                                    File(
-                                        context.noBackupFilesDir,
-                                        "youtubedl-android/packages/ffmpeg/usr/lib",
-                                    )
-                                        .absolutePath
+                                    ffmpegLibraryPath(context.noBackupFilesDir)
                                 redirectErrorStream(true)
                             }
                             .start()

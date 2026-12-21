@@ -28,6 +28,7 @@ import com.sleeve.app.download.engine.PreferredEngine
 import com.sleeve.app.download.engine.SessionHeaderVault
 import com.sleeve.app.download.engine.StreamClassifier
 import com.sleeve.app.download.engine.captureRequestHeaders
+import com.sleeve.app.download.engine.ffmpegLibraryPath
 import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.download.engine.routeForClassification
 import com.sleeve.app.download.engine.taskIdForLog
@@ -1106,9 +1107,7 @@ internal class TaskWorker(
             val libDir = appContext.applicationInfo.nativeLibraryDir ?: return@withContext
             val ffmpeg = File(libDir, "libffmpeg.so")
             if (!ffmpeg.exists()) return@withContext
-            val libs =
-                File(appContext.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
-                    .absolutePath
+            val libs = ffmpegLibraryPath(appContext.noBackupFilesDir)
             val tags =
                 CatalogTags(
                     title = track.title,

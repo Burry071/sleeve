@@ -45,10 +45,11 @@ before then.
 Nothing automated covers these. If your change touches one, say you did or
 didn't check it, and on which device and Android version.
 
-- **FFmpeg merge and metadata embed on arm64.** `libc++_shared.so` was removed
-  from `jniLibs/`. The `libaria2c` and `libpython` payloads carry their own
-  copy, but the FFmpeg payload may need one and doesn't have it. Run a
-  video-plus-audio merge and a tag embed on a real arm64 phone.
+- **FFmpeg on arm64.** Download a direct file (Ghost) and an audiobook, then
+  check `logcat` for `CANNOT LINK EXECUTABLE`, and for `ffmpeg: metadata
+  embedded` from the Ghost file. The JVM tests pin the library path, but only
+  a phone proves the linker finds every library. It has been checked on the
+  x86_64 emulator, not on an arm64 phone.
 - **Insets and the gesture bar.** Whether the last row of General and Settings
   clears the bar, and whether the Downloads empty view waits for a card to
   leave.
