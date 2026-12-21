@@ -68,7 +68,7 @@ Open public pages directly inside Sleeve from the Top App Bar globe icon or Navi
 - **Built-in Shield ad-blocker:** Filters ad and tracker requests during browsing.
 - **Ranked `Detected streams` sheet:** Surfaces the primary media stream at the top and collapses small clips or pre-rolls under `Other detected files`, with one-tap handoff to Ghost or `N_m3u8DL-RE`.
 - **In-memory-only `SessionHeaderVault`:** Keeps the `Cookie`, `Authorization`, and `Proxy-Authorization` headers captured while sniffing in a bounded per-task memory vault, sends them only to the same origin, and evicts them when the task ends. They are never written to disk, the saved task list, or logs.
-- **Explicit WebView teardown:** Clears history, pauses timers, and destroys the WebView on screen exit.
+- **Explicit WebView teardown:** Stops loading, clears history, pauses the page, and destroys the WebView on screen exit.
 
 ### Material 3 Expressive UI, Playlists & Galleries
 
