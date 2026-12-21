@@ -5,9 +5,10 @@ version that's current, are on the
 [Releases page](https://github.com/Burry071/sleeve/releases). Per-release
 store notes live in `fastlane/metadata/android/en-US/changelogs/`.
 
-## Unreleased
+## v2.4.0-rc.1
 
-From PR #97 and PR #98.
+A release candidate, published as a GitHub prerelease, so the in-app updater
+offers it only on the Pre-release channel. From PR #97, #98 and #101.
 
 - In-app updates now check the signing certificate before any download starts.
   A fork, a debug build, or a build with unreadable signing info stops there.
