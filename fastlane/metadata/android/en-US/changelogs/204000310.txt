@@ -1,0 +1,9 @@
+2.4.0-rc.1
+Fixes and a cleaner downloads screen
+• Metadata embedding, Audible .m4b export and Spotify cover art work again: Sleeve's own FFmpeg runs could not start.
+• A YouTube bot check now offers Retry with cookies instead of telling you to wait.
+• A failed download shows one Retry button, and the fetch-error sheet leads with one plain line.
+• Format cards that looked identical now show codec and bitrate.
+• Spotify rows with no title or length are no longer pre-selected.
+• In-app updates check the signing key before downloading anything.
+• The browser pauses the page when you leave it.

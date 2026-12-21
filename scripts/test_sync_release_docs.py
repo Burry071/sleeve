@@ -35,6 +35,9 @@ COPIED = (
 # fixed starting point (and a fictional next release) instead of whatever the repo shipped last.
 # The checked-in docs are gated separately by test_the_checked_in_docs_match_the_latest_recorded_release.
 PINNED_TAG = "v2.2.1"
+# Matches the currentVersion call whatever channel the checkout is on, so pinning a scratch copy
+# to a stable release still works while the real Version.kt carries a release candidate.
+CURRENT_VERSION_CALL = r"Version\.(?:Alpha|Beta|ReleaseCandidate|Stable)\([^)]*\)"
 
 NEXT_SHA = {
     "Sleeve-arm64-release.apk": "a1" * 32,
@@ -97,7 +100,7 @@ class TempRepo(unittest.TestCase):
         self.edit_record(trim)
         major, minor, patch = (int(part) for part in tag.lstrip("v").split("."))
         version = re.sub(
-            r"Version\.Stable\([^)]*\)",
+            CURRENT_VERSION_CALL,
             f"Version.Stable(versionMajor = {major}, versionMinor = {minor}, versionPatch = {patch})",
             self.read(sync.VERSION_FILE),
         )
@@ -138,7 +141,7 @@ class TempRepo(unittest.TestCase):
         version = self.read(sync.VERSION_FILE)
         major, minor, patch = (int(part) for part in name.split("."))
         version = re.sub(
-            r"Version\.Stable\([^)]*\)",
+            CURRENT_VERSION_CALL,
             f"Version.Stable(versionMajor = {major}, versionMinor = {minor}, versionPatch = {patch})",
             version,
         )
