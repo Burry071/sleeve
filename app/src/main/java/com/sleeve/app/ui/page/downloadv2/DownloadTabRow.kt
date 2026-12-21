@@ -64,7 +64,7 @@ internal fun DownloadTabRow(
         }
         // Pictures is an icon chip so five tabs still fit on a small phone.
         SelectionGroupChip(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             colors =
                 SelectionGroupDefaults.colors(
                     activeContainerColor = LocalFixedColorRoles.current.tertiaryFixed,

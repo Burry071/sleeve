@@ -172,23 +172,26 @@ object DownloadErrorMessages {
             else -> ErrorFamily.OTHER
         }
 
+    /** The sentence a family reads as, or null for [ErrorFamily.OTHER]. Every surface maps through this. */
+    @StringRes
+    fun messageRes(family: ErrorFamily): Int? =
+        when (family) {
+            ErrorFamily.BOT_CHECK -> R.string.site_bot_check
+            ErrorFamily.LOGIN_REQUIRED -> R.string.site_login_required
+            ErrorFamily.ACCESS_DENIED -> R.string.site_access_denied
+            ErrorFamily.NOT_FOUND -> R.string.site_media_not_found
+            ErrorFamily.FORMAT_UNAVAILABLE -> R.string.format_unavailable_hint
+            ErrorFamily.RATE_LIMITED -> R.string.site_rate_limited
+            ErrorFamily.EXTRACTOR_BROKEN -> R.string.extractor_broken_hint
+            ErrorFamily.TIMEOUT -> R.string.download_timed_out
+            ErrorFamily.POSTPROCESSING -> R.string.post_processing_failed
+            ErrorFamily.OTHER -> null
+        }
+
     /** The user-facing text for a family, or the raw text when nothing maps. */
     fun friendly(throwable: Throwable): String {
         val raw = throwable.message ?: ""
-        return when (classify(raw)) {
-            ErrorFamily.BOT_CHECK -> App.context.getString(R.string.site_bot_check)
-            ErrorFamily.LOGIN_REQUIRED -> App.context.getString(R.string.site_login_required)
-            ErrorFamily.ACCESS_DENIED -> App.context.getString(R.string.site_access_denied)
-            ErrorFamily.NOT_FOUND -> App.context.getString(R.string.site_media_not_found)
-            ErrorFamily.FORMAT_UNAVAILABLE ->
-                App.context.getString(R.string.format_unavailable_hint)
-            ErrorFamily.RATE_LIMITED -> App.context.getString(R.string.site_rate_limited)
-            ErrorFamily.EXTRACTOR_BROKEN -> App.context.getString(R.string.extractor_broken_hint)
-            ErrorFamily.TIMEOUT -> App.context.getString(R.string.download_timed_out)
-            ErrorFamily.POSTPROCESSING ->
-                App.context.getString(R.string.post_processing_failed)
-            ErrorFamily.OTHER -> raw
-        }
+        return messageRes(classify(raw))?.let { App.context.getString(it) } ?: raw
     }
 
     /**

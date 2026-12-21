@@ -306,13 +306,14 @@ class CleanTitleAndErrorTaxonomyTest {
             ),
         )
 
-        // RATE_LIMITED including YouTube bot check (must outrank AUTH_REQUIRED)
+        // RATE_LIMITED for 429; the YouTube bot check is its own state (BOT_CHECK) that
+        // outranks AUTH_REQUIRED, so it offers cookies instead of telling the user to wait.
         assertEquals(
             CardErrorCategory.RATE_LIMITED,
             classifyCardError(errorState(throwable = IOException("HTTP Error 429: Too Many Requests"))),
         )
         assertEquals(
-            CardErrorCategory.RATE_LIMITED,
+            CardErrorCategory.BOT_CHECK,
             classifyCardError(
                 errorState(
                     throwable =

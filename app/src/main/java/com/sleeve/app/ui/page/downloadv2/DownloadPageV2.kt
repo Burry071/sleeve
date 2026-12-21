@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -632,8 +633,14 @@ fun DownloadPageImplV2(
                                 },
                             )
                             Spacer(Modifier.height(8.dp))
-                            if (headerOffset <= 0.1f && spacerHeight > 0f) {
-                                HorizontalDivider(thickness = Dp.Hairline)
+                            // The slot is always 1.dp tall so the line appearing never nudges the list.
+                            val listScrolled by remember {
+                                derivedStateOf { lazyListState.canScrollBackward }
+                            }
+                            Box(Modifier.fillMaxWidth().height(1.dp)) {
+                                if (listScrolled || (headerOffset <= 0.1f && spacerHeight > 0f)) {
+                                    HorizontalDivider(thickness = 1.dp)
+                                }
                             }
                         }
 
@@ -710,6 +717,9 @@ fun DownloadPageImplV2(
                                         } else {
                                             emptyList()
                                         }
+                                    val clearableCanceled =
+                                        if (stoppedTab) canceledTasksToClear(filteredMap)
+                                        else emptyList()
                                     SubHeader(
                                         modifier = Modifier,
                                         videoCount = counts.video,
@@ -738,11 +748,11 @@ fun DownloadPageImplV2(
                                                 }
                                             } else null,
                                         onClearCanceled =
-                                            if (stoppedTab && filteredMap.any { Filter.Canceled.predict(it.toPair()) }) {
+                                            if (clearableCanceled.isNotEmpty()) {
                                                 {
-                                                    filteredMap.entries
-                                                        .filter { Filter.Canceled.predict(it.toPair()) }
-                                                        .forEach { onActionPost(it.key, UiAction.Delete) }
+                                                    clearableCanceled.forEach {
+                                                        onActionPost(it, UiAction.Delete)
+                                                    }
                                                 }
                                             } else null,
                                     )
@@ -898,8 +908,8 @@ fun DownloadPageImplV2(
                                                         match = state.match,
                                                         compact = !hasThumb,
                                                         pauseMotion = isScrolling,
-                                                        showErrorRetry =
-                                                            shouldShowErrorRetry(state.downloadState),
+                                                        // The footer owns retry on a failed card.
+                                                        showErrorRetry = false,
                                                     ) {
                                                         onActionPost(task, it)
                                                     }
@@ -1016,8 +1026,8 @@ fun DownloadPageImplV2(
                                                     match = state.match,
                                                     compact = true,
                                                     pauseMotion = isScrolling,
-                                                    showErrorRetry =
-                                                        shouldShowErrorRetry(state.downloadState),
+                                                    // The footer owns retry on a failed card.
+                                                    showErrorRetry = false,
                                                 ) {
                                                     onActionPost(task, it)
                                                 }
@@ -1086,8 +1096,17 @@ fun DownloadPageImplV2(
                         hasAnySingleTasks = hasAnySingleTasks,
                         hasPlaylists = playlists.isNotEmpty(),
                     )
+                // A card leaving the list is still fading out when the list reads empty, so the
+                // empty view waits for it; it hides at once when content comes back.
+                var settledEmptyState by remember { mutableStateOf(emptyState) }
+                LaunchedEffect(emptyState, reducedMotion) {
+                    if (emptyState != null && settledEmptyState == null && !reducedMotion) {
+                        delay(EMPTY_STATE_SETTLE_MS)
+                    }
+                    settledEmptyState = emptyState
+                }
                 DownloadsEmptyState(
-                    emptyState = emptyState,
+                    emptyState = settledEmptyState.takeIf { it == emptyState },
                     hasPlaylists = playlists.isNotEmpty(),
                     onPasteLink = downloadCallback,
                     onPastePlaylist = onPastePlaylist,

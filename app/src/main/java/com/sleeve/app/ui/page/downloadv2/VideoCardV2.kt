@@ -719,7 +719,9 @@ private fun CardImage(modifier: Modifier = Modifier, thumbnailModel: Any? = null
                 modifier
                     .padding()
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true),
+                    .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                    // Visible while the artwork loads, so the card never opens as a hole.
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             model = thumbnailModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
@@ -744,7 +746,8 @@ private fun ListItemImage(modifier: Modifier = Modifier, thumbnailModel: Any? = 
             modifier =
                 Modifier.width(160.dp)
                     .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                    .clip(MaterialTheme.shapes.medium),
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             contentScale = ContentScale.Crop,
             contentDescription = null,
         )
@@ -1040,32 +1043,31 @@ fun ErrorFooter(
     onRetryWithCookies: (() -> Unit)? = null,
     onShareKeptFile: (() -> Unit)? = null,
     showRetry: Boolean = true,
+    cookiesPrimary: Boolean = false,
 ) {
     // No verticalScroll here: the card hosts this footer inside a Row, which
     // measures children with unbounded height, and a vertical scroller throws.
     Column(modifier = modifier) {
-        if (showRetry) {
-            FilledTonalButton(
-                onClick = onRetry,
-                modifier = Modifier,
-                colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.RestartAlt,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(text = stringResource(R.string.retry))
+        // One filled control per card: the cookie route leads when the site asked for a session.
+        if (cookiesPrimary) {
+            onRetryWithCookies?.let {
+                ErrorPrimaryButton(onClick = it, label = stringResource(R.string.retry_with_cookies))
             }
         }
-        onRetryWithCookies?.let {
-            TextButton(onClick = it, modifier = Modifier) {
-                Text(text = stringResource(R.string.retry_with_cookies))
+        if (showRetry) {
+            if (cookiesPrimary) {
+                TextButton(onClick = onRetry, modifier = Modifier) {
+                    Text(text = stringResource(R.string.retry))
+                }
+            } else {
+                ErrorPrimaryButton(onClick = onRetry, label = stringResource(R.string.retry))
+            }
+        }
+        if (!cookiesPrimary) {
+            onRetryWithCookies?.let {
+                TextButton(onClick = it, modifier = Modifier) {
+                    Text(text = stringResource(R.string.retry_with_cookies))
+                }
             }
         }
         onShareKeptFile?.let {
@@ -1073,6 +1075,27 @@ fun ErrorFooter(
                 Text(text = stringResource(R.string.share_kept_file))
             }
         }
+    }
+}
+
+@Composable
+private fun ErrorPrimaryButton(onClick: () -> Unit, label: String) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier,
+        colors =
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(text = label)
     }
 }
 

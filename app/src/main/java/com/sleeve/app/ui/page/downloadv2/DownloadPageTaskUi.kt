@@ -88,17 +88,17 @@ internal fun taskFooterContent(
 ): (@Composable () -> Unit)? =
     when {
         state.downloadState is Error -> {
-            val showRetry = shouldShowErrorRetry(state.downloadState)
-            val showCookies = hasCardCookieAction(state.downloadState)
-            if (!showRetry && !showCookies && keptFile == null) {
+            val actions = errorCardActions(state.downloadState)
+            if (!actions.showRetry && !actions.showCookies && keptFile == null) {
                 null
             } else {
                 {
                     ErrorFooter(
-                        showRetry = showRetry,
+                        showRetry = actions.showRetry,
+                        cookiesPrimary = actions.cookiesPrimary,
                         onRetry = { onActionPost(task, UiAction.Resume) },
                         onRetryWithCookies =
-                            if (showCookies) {
+                            if (actions.showCookies) {
                                 { onActionPost(task, UiAction.RetryWithCookies(task.url)) }
                             } else null,
                         onShareKeptFile =

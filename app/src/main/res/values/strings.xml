@@ -26,6 +26,8 @@
     <string name="download_error_msg">Could not download file</string>
     <string name="download_start_msg">Download \"%1$s\"</string>
     <string name="fetch_info_error_msg">Could not fetch video info</string>
+    <string name="fetch_error_summary_generic">The site did not return info for this link. Try again in a moment.</string>
+    <string name="error_details">Details</string>
     <string name="general_settings">General</string>
     <string name="language">Display language</string>
     <string name="language_settings">Set display language</string>
@@ -678,6 +680,7 @@
     <string name="card_error_auth_required">Login required — add cookies in Settings</string>
     <string name="card_error_network">Connection lost — check network and retry</string>
     <string name="card_error_rate_limited">Site temporarily rate-limited — try again shortly</string>
+    <string name="card_error_bot_check">The site wants a signed-in session. Retry with cookies.</string>
     <string name="card_error_low_storage">Not enough storage space</string>
     <string name="browse_and_grab">Browse &amp; grab</string>
     <string name="browser_url_placeholder">Search or enter website URL</string>

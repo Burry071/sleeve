@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.SettingsSuggest
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.Tune
@@ -51,10 +53,14 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -114,6 +120,7 @@ internal fun ErrorPage(
     val url = state.action.url
     // C6: the friendly field wins, the transient throwable is the fallback.
     val message = state.message.ifBlank { state.throwable.message.orEmpty() }
+    var showDetails by rememberSaveable { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
             imageVector = Icons.Outlined.ErrorOutline,
@@ -125,22 +132,35 @@ internal fun ErrorPage(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(top = 12.dp),
         )
+        val summary = summarizeFetchError(message, state.throwable.cause?.message)
         Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            text =
+                when (summary) {
+                    is FetchErrorSummary.Res -> stringResource(summary.id)
+                    is FetchErrorSummary.Text -> summary.message
+                },
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier =
-                Modifier.padding(vertical = 16.dp, horizontal = 20.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-            maxLines = 20,
-            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp, start = 20.dp, end = 20.dp),
         )
-
-        Row(modifier = Modifier) {
-            FilledTonalButton(onClick = { onActionPost(state.action) }) { Text("Retry") }
-            Spacer(Modifier.width(8.dp))
-            Button(
+        FilledTonalButton(onClick = { onActionPost(state.action) }) {
+            Text(stringResource(R.string.retry))
+        }
+        Row(
+            modifier = Modifier.padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { showDetails = !showDetails }) {
+                Text(stringResource(R.string.error_details))
+                Icon(
+                    imageVector =
+                        if (showDetails) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                )
+            }
+            TextButton(
                 onClick = {
                     view.longPressHapticFeedback()
                     clipboardManager.setText(
@@ -157,6 +177,19 @@ internal fun ErrorPage(
             ) {
                 Text(stringResource(R.string.copy_error_report))
             }
+        }
+        // Raw extractor output stays collapsed: it is for reports, not the first thing read.
+        AnimatedVisibility(visible = showDetails) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier.padding(vertical = 12.dp, horizontal = 20.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                        .verticalScroll(rememberScrollState()),
+            )
         }
     }
 }
