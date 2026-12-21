@@ -613,7 +613,10 @@ fun DownloadPageImplV2(
                     CompositionLocalProvider(LocalOverscrollFactory provides null) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Spacer(Modifier.height(with(LocalDensity.current) { headerOffset.toDp() }))
-                            UpdateBanner(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                            UpdateBanner(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                showFailure = false,
+                            )
                             Header(
                                 onMenuOpen = onMenuOpen,
                                 onOpenBrowser = onOpenBrowser,
