@@ -1,0 +1,6 @@
+2.4.0
+Reliable FFmpeg runs, cleaner error states, and more reliable updates
+• Metadata embedding, Audible .m4b export, and Spotify cover art work cleanly across FFmpeg runs, paired with a yt-dlp JS runtime probe and collision-safe FileIdentity output naming.
+• Cleaner error and UI states: YouTube bot checks offer Retry with cookies instead of rate-limit waits, failed cards show one Retry action with a one-line summary, format cards show codec and bitrate, empty Spotify rows are filtered out before selection, and the browser pauses on leave.
+• Improved in-app updater: checks the signing key before downloading, sends clean GitHub API headers with ETag (If-None-Match) 304 caching and plain rate-limit messages, and adds a dismissible failure banner kept off the main Downloads screen.
+• Added a 16 KB ELF page-alignment checker script and refreshed the app showcase screenshots.
