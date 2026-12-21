@@ -526,5 +526,185 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(saved["releases"][0]["sha256"], "2" * 64)
 
 
+class OrionSchema3Tests(unittest.TestCase):
+    def test_fnv1a64_shard_matches_orion_data_contract_for_sleeve(self):
+        self.assertEqual(verify.orion_repo_key("Burry071/sleeve"), "burry071/sleeve")
+        self.assertEqual(verify.orion_release_shard("Burry071/sleeve"), ("6e", "3d"))
+        self.assertEqual(
+            verify.orion_releases_url("Burry071/sleeve"),
+            "https://raw.githubusercontent.com/RookieEnough/Orion-Data/data/releases/6e/3d.json",
+        )
+
+    def test_expand_compact_release_reconstructs_default_and_override_urls(self):
+        compact = {
+            "t": "v2.3.0",
+            "n": "Sleeve v2.3.0",
+            "p": 0,
+            "d": 1797286016,
+            "b": "",
+            "a": [
+                {"n": "SHA256SUMS", "s": 276, "u": "", "c": 4},
+                {"n": "Sleeve-arm64-release.apk", "s": 84815537, "u": "", "c": 355},
+                {"n": "Sleeve-generic-release.apk", "s": 153998812, "u": "", "c": 25},
+                {"n": "Sleeve-plus.apk", "s": 123, "u": "https://cdn.example.test/Sleeve%2Bplus.apk", "c": 1},
+            ],
+        }
+        expanded = verify.expand_compact_release(
+            compact,
+            repo="Burry071/sleeve",
+            repo_prefix="https://github.com/Burry071/sleeve/releases/download/",
+        )
+        self.assertEqual(expanded["tag_name"], "v2.3.0")
+        self.assertFalse(expanded["prerelease"])
+        by_name = {a["name"]: a for a in expanded["assets"]}
+        self.assertEqual(
+            by_name["Sleeve-generic-release.apk"]["browser_download_url"],
+            "https://github.com/Burry071/sleeve/releases/download/v2.3.0/Sleeve-generic-release.apk",
+        )
+        self.assertEqual(
+            by_name["Sleeve-plus.apk"]["browser_download_url"],
+            "https://cdn.example.test/Sleeve%2Bplus.apk",
+        )
+
+        # Suffix and absolute release.b base forms, plus absent repo prefix fallback.
+        suffix = verify.expand_compact_release(
+            {"t": "v1.0.0", "b": "custom/", "a": [{"n": "app.apk", "s": 50, "u": ""}]},
+            repo="Owner/App",
+            repo_prefix="https://github.com/Owner/App/releases/download/",
+        )
+        self.assertEqual(
+            suffix["assets"][0]["browser_download_url"],
+            "https://github.com/Owner/App/releases/download/custom/app.apk",
+        )
+        abs_base = verify.expand_compact_release(
+            {"t": "v1.0.0", "b": "https://mirror.example.test/files/", "a": [{"n": "app.apk", "s": 50, "u": ""}]},
+            repo="Owner/App",
+        )
+        self.assertEqual(
+            abs_base["assets"][0]["browser_download_url"],
+            "https://mirror.example.test/files/app.apk",
+        )
+        canonical = verify.expand_compact_release(
+            {"t": "v1.0.0", "b": "", "a": [{"n": "app.apk", "s": 50, "u": ""}]},
+            repo="Owner/App",
+        )
+        self.assertEqual(
+            canonical["assets"][0]["browser_download_url"],
+            "https://github.com/Owner/App/releases/download/v1.0.0/app.apk",
+        )
+
+    def _sleeve_shard_bytes(self, tag="v2.3.0", generic_size=153998812, arm64_size=84815537):
+        import json
+
+        payload = {
+            "burry071/sleeve": {
+                "p": "https://github.com/Burry071/sleeve/releases/download/",
+                "r": [
+                    {
+                        "t": tag,
+                        "n": f"Sleeve {tag}",
+                        "p": 0,
+                        "d": 1797286016,
+                        "b": "",
+                        "a": [
+                            {"n": "SHA256SUMS", "s": 276, "u": "", "c": 4},
+                            {"n": "Sleeve-arm64-release.apk", "s": arm64_size, "u": "", "c": 355},
+                            {"n": "Sleeve-generic-release.apk", "s": generic_size, "u": "", "c": 25},
+                            {"n": "Sleeve-x86_64-release.apk", "s": 87628231, "u": "", "c": 9},
+                        ],
+                    }
+                ],
+            }
+        }
+        return json.dumps(payload).encode("utf-8")
+
+    def test_check_mirror_matches_orion_schema3_for_universal_and_abi(self):
+        selected = verify.Candidate("v2.3.0", verify.parse_version("v2.3.0"), release("v2.3.0"))
+        shard_bytes = self._sleeve_shard_bytes()
+
+        for abi, filename, size in (
+            (None, "Sleeve-generic-release.apk", 153998812),
+            ("arm64-v8a", "Sleeve-arm64-release.apk", 84815537),
+            ("x86_64", "Sleeve-x86_64-release.apk", 87628231),
+        ):
+            log, _ = make_log()
+            verified_url = f"https://github.com/Burry071/sleeve/releases/download/v2.3.0/{filename}"
+            responses = [
+                verify.FetchResult(
+                    verify.orion_releases_url("Burry071/sleeve"),
+                    verify.orion_releases_url("Burry071/sleeve"),
+                    200,
+                    {"content-type": "application/json"},
+                    shard_bytes,
+                ),
+                verify.FetchResult(
+                    verified_url,
+                    verified_url,
+                    200,
+                    {"content-length": str(size)},
+                    b"",
+                ),
+            ]
+            with mock.patch.object(verify, "fetch_follow", side_effect=responses):
+                status = verify.check_mirror(
+                    log, selected, verified_url, size, timeout=5.0, repo="Burry071/sleeve", abi=abi
+                )
+            self.assertEqual(status, "OK (v2.3.0)")
+            self.assertEqual(log.failed, 0)
+            self.assertEqual(log.warned, 0)
+
+    def test_check_mirror_reports_stale_404_behind_and_missing_key(self):
+        selected = verify.Candidate("v2.3.0", verify.parse_version("v2.3.0"), release("v2.3.0"))
+        verified_url = "https://github.com/Burry071/sleeve/releases/download/v2.3.0/Sleeve-generic-release.apk"
+
+        # 1. Stale mirror (HEAD 404 on Orion's URL)
+        log, _ = make_log()
+        with mock.patch.object(
+            verify,
+            "fetch_follow",
+            side_effect=[
+                verify.FetchResult("u", "u", 200, {}, self._sleeve_shard_bytes(tag="v2.3.0")),
+                verify.FetchResult("u2", "u2", 404, {}, b""),
+            ],
+        ):
+            status = verify.check_mirror(log, selected, verified_url, 153998812, timeout=5.0)
+        self.assertEqual(status, "STALE_MIRROR (v2.3.0 -> HTTP 404)")
+        self.assertEqual(log.failed, 1)
+
+        # 2. Mirror behind selected tag
+        log, _ = make_log()
+        with mock.patch.object(
+            verify,
+            "fetch_follow",
+            side_effect=[
+                verify.FetchResult("u", "u", 200, {}, self._sleeve_shard_bytes(tag="v2.2.2")),
+                verify.FetchResult("u2", "u2", 200, {"content-length": "153998812"}, b""),
+            ],
+        ):
+            status = verify.check_mirror(log, selected, verified_url, 153998812, timeout=5.0)
+        self.assertEqual(status, "BEHIND (v2.2.2)")
+        self.assertEqual(log.failed, 0)
+
+        # 3. Shard HTTP 404
+        log, _ = make_log()
+        with mock.patch.object(
+            verify,
+            "fetch_follow",
+            return_value=verify.FetchResult("u", "u", 404, {}, b""),
+        ):
+            status = verify.check_mirror(log, selected, verified_url, 153998812, timeout=5.0)
+        self.assertEqual(status, "UNREACHABLE")
+
+        # 4. Repo missing from shard
+        log, _ = make_log()
+        with mock.patch.object(
+            verify,
+            "fetch_follow",
+            return_value=verify.FetchResult("u", "u", 200, {}, b"{}"),
+        ):
+            status = verify.check_mirror(log, selected, verified_url, 153998812, timeout=5.0)
+        self.assertEqual(status, "KEY_MISSING")
+
+
 if __name__ == "__main__":
     unittest.main()

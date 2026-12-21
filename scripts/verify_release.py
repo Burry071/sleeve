@@ -63,10 +63,9 @@ ABI_NAME_TOKENS = {
     "armeabi-v7a": ("armeabi-v7a", "armeabi"),
 }
 EXPECTED_PACKAGE = "com.sleeve.app"
-MIRROR_URL = (
-    "https://raw.githubusercontent.com/RookieEnough/Orion-Data/data/mirror.json"
-)
-MIRROR_KEY = "github::github.com::burry071/sleeve"
+ORION_DATA_BASE = "https://raw.githubusercontent.com/RookieEnough/Orion-Data/data/"
+MIRROR_URL = ORION_DATA_BASE
+MIRROR_KEY = "burry071/sleeve"
 USER_AGENT = "sleeve-verify-release/1.1 (read-only release verifier)"
 DEFAULT_RECORD = "release-record.json"
 
@@ -229,8 +228,8 @@ def _fetch_once(
 def cache_busted(url: str) -> str:
     """Append a throwaway query param so a CDN cannot serve a cached copy.
 
-    Used for raw.githubusercontent.com, where mirror.json can lag a day behind
-    the GitHub API through no fault of ours.
+    Used for raw.githubusercontent.com, where Orion tier files can lag behind
+    the GitHub API through the CDN cache.
     """
     parts = urllib.parse.urlsplit(url)
     query = [
@@ -866,34 +865,100 @@ def validate_url(
 # ---------------------------------------------------------------------------
 
 
-def _extract_json_value(text: str, key: str) -> Any:
-    """Locate ``"key": <value>`` and parse only that value (mirror.json is ~35 MB)."""
-    needle = json.dumps(key)
-    index = text.find(needle)
-    if index < 0:
-        raise KeyError(key)
-    cursor = index + len(needle)
-    while cursor < len(text) and text[cursor].isspace():
-        cursor += 1
-    if cursor >= len(text) or text[cursor] != ":":
-        raise ValueError(f"found {needle} but no ':' after it")
-    cursor += 1
-    while cursor < len(text) and text[cursor].isspace():
-        cursor += 1
-    value, _ = json.JSONDecoder().raw_decode(text, cursor)
-    return value
+def fnv1a64(text: str) -> int:
+    """FNV-1a 64-bit hash over UTF-8 bytes, per Orion DATA_CONTRACT.md."""
+    h = 0xCBF29CE484222325
+    for byte in text.encode("utf-8"):
+        h ^= byte
+        h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
 
 
-def _mirror_releases(value: Any) -> list[dict]:
-    if isinstance(value, list):
-        return [item for item in value if isinstance(item, dict)]
-    if isinstance(value, dict):
-        for nested_key in ("releases", "releases_list", "items", "assets"):
-            nested = value.get(nested_key)
-            if isinstance(nested, list):
-                return [item for item in nested if isinstance(item, dict)]
-        return [value]
-    return []
+def orion_repo_key(repo: str) -> str:
+    """Tier-3 key: ``owner/repo``, lowercased."""
+    return (repo or "").strip().strip("/").lower()
+
+
+def orion_release_shard(repo: str) -> tuple[str, str]:
+    """Two-level little-endian FNV-1a hex shard for Tier-3 releases JSON."""
+    digest = fnv1a64(orion_repo_key(repo)).to_bytes(8, "little")
+    return (f"{digest[0]:02x}", f"{digest[1]:02x}")
+
+
+def orion_releases_url(repo: str, base_url: str = ORION_DATA_BASE) -> str:
+    h1, h2 = orion_release_shard(repo)
+    return f"{base_url.rstrip('/')}/releases/{h1}/{h2}.json"
+
+
+def _rebuild_compact_base(repo_prefix: str, tag: str, repo: str) -> str:
+    if repo_prefix:
+        return f"{repo_prefix}{tag}/"
+    if repo:
+        return f"https://github.com/{repo}/releases/download/{tag}/"
+    return ""
+
+
+def expand_compact_release(
+    release: dict[str, Any], repo: str = "", repo_prefix: str = ""
+) -> dict[str, Any]:
+    """Expand a Tier-3 compact release entry (DATA_CONTRACT.md §7)."""
+    if "tag_name" in release and "t" not in release:
+        return release
+    tag = str(release.get("t") or "")
+    stored = release.get("b")
+    if stored is None or stored == "":
+        base = _rebuild_compact_base(repo_prefix, tag, repo)
+    elif str(stored).startswith("http"):
+        base = str(stored)
+    else:
+        base = (repo_prefix or "") + str(stored)
+
+    assets: list[dict[str, Any]] = []
+    for asset in release.get("a") or []:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("n") or "")
+        remainder = str(asset.get("u") or "")
+        assets.append(
+            {
+                "name": name,
+                "size": int(asset.get("s") or 0),
+                "browser_download_url": remainder if remainder else (base + name),
+                "download_count": int(asset.get("c") or 0),
+            }
+        )
+    return {
+        "tag_name": tag,
+        "name": str(release.get("n") or tag),
+        "prerelease": bool(release.get("p")),
+        "published_at": int(release.get("d") or 0),
+        "assets": assets,
+    }
+
+
+def _extract_orion_releases(bucket: Any, repo: str) -> list[dict]:
+    if not isinstance(bucket, dict):
+        raise ValueError("Orion release shard is not a JSON object")
+    repo_key = orion_repo_key(repo)
+    repo_entry = bucket.get(repo_key)
+    if repo_entry is None:
+        for candidate_key, candidate_val in bucket.items():
+            if str(candidate_key).strip().lower() == repo_key:
+                repo_entry = candidate_val
+                break
+    if repo_entry is None:
+        raise KeyError(repo_key)
+    if not isinstance(repo_entry, dict):
+        raise ValueError(f"Orion entry for {repo_key} is not a JSON object")
+    raw_releases = repo_entry.get("r")
+    if not isinstance(raw_releases, list):
+        raise ValueError(f"Orion entry for {repo_key} has no 'r' list")
+    repo_prefix = str(repo_entry.get("p") or "")
+    return [
+        expand_compact_release(item, repo=repo, repo_prefix=repo_prefix)
+        for item in raw_releases
+        if isinstance(item, dict)
+    ]
 
 
 def _pick_mirror_release(entries: list[dict]) -> tuple[Optional[dict], Optional[Version]]:
@@ -910,39 +975,42 @@ def _pick_mirror_release(entries: list[dict]) -> tuple[Optional[dict], Optional[
     return best, best_version
 
 
-def _mirror_download_url(entry: dict) -> str:
+def _pick_mirror_asset(entry: dict, abi: Optional[str] = None) -> Optional[dict]:
+    assets = entry.get("assets")
+    if not isinstance(assets, list):
+        return None
+    chosen = pick_asset(assets, abi)
+    if chosen is not None:
+        return chosen
+    for asset in assets:
+        if isinstance(asset, dict):
+            candidate = asset.get("browser_download_url") or asset.get("url")
+            if isinstance(candidate, str) and candidate.startswith("http"):
+                return asset
+    return None
+
+
+def _mirror_download_url(entry: dict, abi: Optional[str] = None) -> str:
     direct = entry.get("downloadUrl") or entry.get("download_url")
     if isinstance(direct, str) and direct and direct != "#":
         return direct
-    assets = entry.get("assets")
-    if isinstance(assets, list):
-        for asset in assets:
-            if not isinstance(asset, dict):
-                continue
-            name = str(asset.get("name") or asset.get("fileName") or "")
-            if name.lower().endswith(".apk"):
-                candidate = asset.get("browser_download_url") or asset.get("url")
-                if isinstance(candidate, str) and candidate.startswith("http"):
-                    return candidate
-        for asset in assets:
-            if isinstance(asset, dict):
-                candidate = asset.get("browser_download_url")
-                if isinstance(candidate, str) and candidate.startswith("http"):
-                    return candidate
+    chosen = _pick_mirror_asset(entry, abi)
+    if chosen is not None:
+        candidate = chosen.get("browser_download_url") or chosen.get("url")
+        if isinstance(candidate, str) and candidate.startswith("http"):
+            return candidate
     return ""
 
 
-def _mirror_recorded_size(entry: dict) -> Optional[int]:
+def _mirror_recorded_size(entry: dict, abi: Optional[str] = None) -> Optional[int]:
     direct = entry.get("size") or entry.get("fileSize")
     if isinstance(direct, int) and not isinstance(direct, bool):
         return direct
-    assets = entry.get("assets")
-    if isinstance(assets, list):
-        for asset in assets:
-            if isinstance(asset, dict):
-                size = asset.get("size")
-                if isinstance(size, int) and not isinstance(size, bool):
-                    return size
+    chosen = _pick_mirror_asset(entry, abi)
+    if chosen is not None:
+        size = chosen.get("size")
+        if isinstance(size, int) and not isinstance(size, bool):
+            return size
     return None
 
 
@@ -964,46 +1032,47 @@ def check_mirror(
     verified_url: str,
     verified_size: Optional[int],
     timeout: float,
+    repo: str = DEFAULT_REPO,
+    abi: Optional[str] = None,
 ) -> str:
     """Return a short mirror status for the summary block."""
-    log.info("mirror", f"GET {MIRROR_URL} (cache-busted)")
+    repo_key = orion_repo_key(repo)
+    shard_url = orion_releases_url(repo)
+    log.info("mirror", f"GET {shard_url} (cache-busted)")
     try:
         result = fetch_follow(
-            cache_busted(MIRROR_URL),
-            timeout=max(timeout, 60.0),
+            cache_busted(shard_url),
+            timeout=max(timeout, 30.0),
             read_body=-1,
             log=log,
             scope="mirror",
         )
     except FetchError as exc:
-        log.warn("mirror", f"could not fetch mirror JSON: {exc}")
+        log.warn("mirror", f"could not fetch Orion release shard: {exc}")
         return "UNREACHABLE"
 
     if result.status != 200:
-        log.warn("mirror", f"mirror JSON HTTP {result.status}; cannot verify mirror")
+        log.warn("mirror", f"Orion release shard HTTP {result.status}; cannot verify mirror")
         return "UNREACHABLE"
 
     try:
-        text = result.body.decode("utf-8")
-        raw_value = _extract_json_value(text, MIRROR_KEY)
+        bucket = json.loads(result.body.decode("utf-8"))
+        entries = _extract_orion_releases(bucket, repo)
     except (UnicodeDecodeError, ValueError, KeyError, json.JSONDecodeError) as exc:
-        log.warn("mirror", f"key {MIRROR_KEY} missing/unparsable in mirror JSON ({exc})")
+        log.warn("mirror", f"key {repo_key} missing/unparsable in Orion release shard ({exc})")
         return "KEY_MISSING"
     finally:
-        # Release the 35 MB payload before any further network work.
         result.body = b""
-        text = ""
 
-    entries = _mirror_releases(raw_value)
     if not entries:
-        log.warn("mirror", f"key {MIRROR_KEY} has no release entries")
+        log.warn("mirror", f"key {repo_key} has no release entries")
         return "KEY_MISSING"
 
     entry, mirror_version = _pick_mirror_release(entries)
     assert entry is not None
     mirror_tag = str(entry.get("tag_name") or entry.get("version") or "(unknown)")
-    mirror_url = _mirror_download_url(entry)
-    recorded_size = _mirror_recorded_size(entry)
+    mirror_url = _mirror_download_url(entry, abi=abi)
+    recorded_size = _mirror_recorded_size(entry, abi=abi)
 
     log.info("mirror", f"records {len(entries)} release(s); newest {mirror_tag}")
     if mirror_url:
@@ -1088,7 +1157,7 @@ def check_mirror(
     if mirror_head.status == 404:
         log.fail(
             "mirror",
-            f"STALE_MIRROR - {MIRROR_KEY} points at {mirror_tag}, "
+            f"STALE_MIRROR - {repo_key} points at {mirror_tag}, "
             "whose asset URL returns HTTP 404 (deleted release asset)",
         )
         log.info("mirror", f"recommendation: {recommendation}")
@@ -1794,6 +1863,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             str(asset.get("browser_download_url") or "") if asset else "",
             asset.get("size") if asset and isinstance(asset.get("size"), int) else None,
             args.timeout,
+            repo=args.repo,
+            abi=args.abi,
         )
     else:
         log.info("mirror", "skipped (--no-verify-mirror)")
