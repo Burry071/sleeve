@@ -47,6 +47,46 @@ internal fun sha256Hex(file: File): String {
 }
 
 /**
+ * SHA-256 of the release signing certificate (`CN=Sleeve, O=Burry071`). It is the
+ * `cert_sha256` recorded in release-record.json and was checked with `apksigner` on the
+ * published v2.3.0 asset; ReleaseCertPinTest keeps it equal to the newest published record.
+ */
+internal const val RELEASE_CERT_SHA256 =
+    "2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3"
+
+/** True when one of [digests] is the pinned certificate. A blank pin matches nothing. */
+internal fun matchesPinnedCert(digests: Set<String>, pinned: String): Boolean =
+    pinned.isNotBlank() && digests.any { it.equals(pinned, ignoreCase = true) }
+
+/** Whether this install was signed with the project release key. */
+internal sealed interface SignerState {
+    data object Official : SignerState
+
+    /** Signed with some other key: a fork, a CI artifact, or a debug build. */
+    data object NotOfficial : SignerState
+
+    /** The platform returned no signer, so the build cannot be vouched for. */
+    data object Unreadable : SignerState
+}
+
+/**
+ * Classifies an install from its current signers and, on API 28+, its rotation history. A rotated
+ * app still counts when the pinned key appears in its lineage: Android only builds a lineage the
+ * old key signed. [history] is null on API 24-27 and for multi-signer apps.
+ */
+internal fun classifySigners(
+    current: Set<String>?,
+    history: Set<String>?,
+    pinned: String,
+): SignerState =
+    when {
+        current.isNullOrEmpty() -> SignerState.Unreadable
+        matchesPinnedCert(current, pinned) -> SignerState.Official
+        history != null && matchesPinnedCert(history, pinned) -> SignerState.Official
+        else -> SignerState.NotOfficial
+    }
+
+/**
  * Integrity gate for the update APK: the published SHA-256 when the release has
  * one, plus signing-certificate continuity with the installed app. Returns null
  * when the file is safe to hand to the installer, otherwise the reason it is not.
@@ -63,6 +103,42 @@ object UpdateVerifier {
         if (isDebugBuild) return null
         return "Update package name ($archivePackage) does not match installed app ($installedPackage)"
     }
+
+    /** Reads this install's signers; the Android edge of [classifySigners]. */
+    internal fun officialBuildState(context: Context): SignerState {
+        val info = installedInfo(context) ?: return SignerState.Unreadable
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return classifySigners(signerCertificates(info), null, RELEASE_CERT_SHA256)
+        }
+        val signing = info.signingInfo ?: return SignerState.Unreadable
+        val current = signerCertificates(info)
+        // The lineage is only defined for a single signer.
+        val history =
+            if (signing.hasMultipleSigners()) null
+            else
+                signing.signingCertificateHistory
+                    ?.map { sha256Hex(it.toByteArray()) }
+                    ?.toSet()
+        return classifySigners(current, history, RELEASE_CERT_SHA256)
+    }
+
+    fun isOfficialReleaseBuild(context: Context): Boolean =
+        officialBuildState(context) == SignerState.Official
+
+    /**
+     * Why this build must not download an update, or null when it may. Checked before any
+     * transfer so forks, CI artifacts and debug installs fail without spending bandwidth.
+     */
+    fun downloadBlockedReason(context: Context): String? =
+        if (isOfficialReleaseBuild(context)) null else blockedMessage(officialBuildState(context))
+
+    internal fun blockedMessage(state: SignerState): String? =
+        when (state) {
+            SignerState.Official -> null
+            SignerState.NotOfficial ->
+                "Updates are only offered to builds signed with the official Sleeve release key"
+            SignerState.Unreadable -> "Cannot read this build's signing certificate"
+        }
 
     fun verify(context: Context, file: File, expectedDigest: String?): String? {
         if (expectedDigest != null && !sha256Hex(file).equals(expectedDigest, ignoreCase = true)) {
@@ -107,14 +183,20 @@ object UpdateVerifier {
 
     @Suppress("DEPRECATION")
     private fun installedInfo(context: Context): PackageInfo? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            context.packageManager.getPackageInfo(
-                context.packageName,
-                PackageManager.GET_SIGNING_CERTIFICATES,
-            )
-        } else {
-            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-        }
+        runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    context.packageManager.getPackageInfo(
+                        context.packageName,
+                        PackageManager.GET_SIGNING_CERTIFICATES,
+                    )
+                } else {
+                    context.packageManager.getPackageInfo(
+                        context.packageName,
+                        PackageManager.GET_SIGNATURES,
+                    )
+                }
+            }
+            .getOrNull()
 
     @Suppress("DEPRECATION")
     private fun signerCertificates(info: PackageInfo): Set<String>? {

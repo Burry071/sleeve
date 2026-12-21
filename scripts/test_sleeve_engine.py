@@ -2190,6 +2190,66 @@ class AdaptiveWorkerStepDownTest(unittest.TestCase):
         self.assertIn("Ghost", observed_engines)
         self.assertEqual([], os.listdir(tmp))
 
+    def test_failover_leaves_no_journal_and_reports_no_url_query_or_header_secrets(self):
+        import http.server
+
+        payload = b"z" * 8192
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "secret429.bin")
+        reasons = []
+
+        class Always429Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("ETag", '"secret-429"')
+                self.end_headers()
+
+            def do_GET(self):
+                self.send_response(429)
+                self.end_headers()
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Always429Handler)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/secret429.bin?token=secret123&sig=xyz",
+            out,
+            headers={
+                "Cookie": "sid=cookieSecretValue",
+                "Authorization": "Bearer authSecretValue",
+                "Proxy-Authorization": "Basic proxySecretValue",
+            },
+            subworkers=8,
+            on_failover=reasons.append,
+            step_down_base_delay=0.005,
+            step_down_max_delay=0.02,
+        )
+        step.run()
+
+        self.assertEqual(sleeve_engine.ERROR, step.state)
+        self.assertEqual(["HTTP 429"], reasons)
+        # A failover hands the URL to yt-dlp, so nothing may be left to resume from.
+        self.assertEqual([], os.listdir(tmp))
+        surfaced = json.dumps(step.snapshot(), default=str) + str(step.failover_reason)
+        for forbidden in (
+            "secret123",
+            "sig=xyz",
+            "cookieSecretValue",
+            "authSecretValue",
+            "proxySecretValue",
+        ):
+            self.assertNotIn(forbidden, surfaced)
     def test_sustained_throttling_steps_down_segmented_workers_before_failover(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))

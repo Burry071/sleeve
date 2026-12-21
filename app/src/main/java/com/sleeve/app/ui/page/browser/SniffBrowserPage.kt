@@ -296,6 +296,8 @@ fun SniffBrowserPage(
                 wv.stopLoading()
                 wv.loadUrl("about:blank")
                 wv.clearHistory()
+                // Per-view pause: the process-wide timer pause would also freeze the next browser.
+                wv.onPause()
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.removeAllViews()
                 wv.destroy()

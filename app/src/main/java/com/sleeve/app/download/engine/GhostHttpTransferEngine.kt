@@ -588,7 +588,9 @@ internal object GhostHttpTransferEngine : TransferEngine {
      * and keeps its checkpoint even when a failover reason was also recorded.
      */
     internal fun planGhostFailure(outcome: GhostEngine.EngineProgress?): GhostFailurePlan {
-        val reason = outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown"
+        // The engine quotes the URL it failed on; the message is stored with the task.
+        val reason =
+            redactUrls(outcome?.error?.ifBlank { outcome.state.name.lowercase() } ?: "unknown")
         if (outcome?.ssrfBlocked == true) {
             return GhostFailurePlan(
                 keepCheckpoint = false,

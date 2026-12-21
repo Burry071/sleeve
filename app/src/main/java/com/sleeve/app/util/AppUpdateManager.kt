@@ -397,6 +397,10 @@ object AppUpdateManager {
     fun startDownload(context: Context, version: String, apkUrl: String, digest: String? = null) {
         if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
         if (mutableState.value is State.Downloading) return
+        UpdateVerifier.downloadBlockedReason(context)?.let {
+            mutableState.value = State.Failed(it)
+            return
+        }
         val intent =
             Intent(context, UpdateDownloadService::class.java)
                 .putExtra(UpdateDownloadService.EXTRA_VERSION, version)
@@ -424,6 +428,9 @@ object AppUpdateManager {
         digest: String? = null,
     ): State? {
         if (!BuildConfig.ENABLE_IN_APP_UPDATER) return null
+        UpdateVerifier.downloadBlockedReason(context)?.let {
+            return State.Failed(it).also { failed -> mutableState.value = failed }
+        }
         if (!transferClaimed.compareAndSet(false, true)) return null
         try {
             downloadCancelled = false

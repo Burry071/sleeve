@@ -4,6 +4,7 @@ import android.os.Build
 import android.util.Log
 import com.sleeve.app.App
 import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.FileIdentity
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.isYouTubeUrl
 import java.io.File
@@ -584,7 +585,8 @@ internal fun embedMetadataWithFfmpeg(
         File(App.context.applicationInfo.nativeLibraryDir ?: return, "libffmpeg.so")
             .takeIf { it.exists() } ?: return
     val inFile = File(filePath)
-    if (!inFile.exists()) return
+    // Without a readable original there is nothing safe to replace.
+    val original = FileIdentity.capture(inFile) ?: return
     // Keep the real extension on the temp file so ffmpeg can pick the muxer.
     val tmpOut =
         File(
@@ -633,7 +635,12 @@ internal fun embedMetadataWithFfmpeg(
         val output = proc.inputStream.bufferedReader().readText()
         val code = proc.waitFor()
         if (code == 0 && tmpOut.exists() && tmpOut.length() > 0) {
-            if (replaceFileSafely(tmpOut, inFile)) {
+            // The copy was made from the file as it was when ffmpeg started; replacing a file that
+            // changed since would silently discard that change.
+            if (!original.matches(inFile)) {
+                Log.w(TRANSFER_TAG, "ffmpeg: ${inFile.name} changed during embedding; kept as is")
+                tmpOut.delete()
+            } else if (replaceFileSafely(tmpOut, inFile)) {
                 Log.i(TRANSFER_TAG, "ffmpeg: metadata embedded into ${inFile.name}")
             } else {
                 Log.w(TRANSFER_TAG, "ffmpeg: could not replace original")
