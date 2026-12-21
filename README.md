@@ -37,14 +37,17 @@ More in [docs/architecture.md](docs/architecture.md).
 
 ## Screenshots
 <div align="center">
-
-<img width="260" alt="Sleeve download queue with All, Downloading, Canceled, and Finished filters" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png">&nbsp;
-<img width="260" alt="Sleeve Settings screen with General, Download directory, and Format options" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png">&nbsp;
-<img width="260" alt="Sleeve Network settings screen" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png">
-
-*Download queue, Settings, and Network settings.*
-
+  <img src="docs/screenshots/downloads.png" alt="Downloads queue with two finished Big Buck Bunny videos and the filter chips" width="31%">
+  <img src="docs/screenshots/configure.png" alt="Configure before download sheet with Audio, Video, and Playlist modes" width="31%">
+  <img src="docs/screenshots/formats.png" alt="Format selection showing resolution, container, and size for each format" width="31%">
 </div>
+<div align="center">
+  <img src="docs/screenshots/spotify.png" alt="Spotify playlist track picker before matching on YouTube" width="31%">
+  <img src="docs/screenshots/browser.png" alt="Built-in browser with one stream found and the ad blocker on" width="31%">
+  <img src="docs/screenshots/settings.png" alt="Settings screen scrolled to the end, clear of the gesture bar" width="31%">
+</div>
+
+<p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0. How these are made: <a href="docs/screenshots/README.md">docs/screenshots/README.md</a>.</sub></p>
 
 ## What's New in v2.3.0 & Core Capabilities
 

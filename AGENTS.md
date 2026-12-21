@@ -36,6 +36,7 @@ a real phone).
 | [docs/architecture.md](docs/architecture.md) | You need to know how a link becomes a file |
 | [docs/design.md](docs/design.md) | You're touching UI or user-facing text |
 | [docs/testing.md](docs/testing.md) | You need the exact check commands, and what each one doesn't prove |
+| [docs/screenshots/README.md](docs/screenshots/README.md) | You're retaking the README screenshots |
 | [docs/NATIVE_BINARIES.md](docs/NATIVE_BINARIES.md) | You're touching anything in `jniLibs/` |
 | [docs/DEPENDENCY_UPGRADES.md](docs/DEPENDENCY_UPGRADES.md) | You're bumping a dependency |
 | [SIGNING.md](SIGNING.md) | You're near the keystore or the signing identity |
