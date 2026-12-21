@@ -6,7 +6,7 @@
 
 **Paste a link. Pick a format. Get the file.**
 
-Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 24) with no ads, telemetry, or accounts. Forked from Seal, it combines six engines: Ghost 8-connection segmented HTTP, N_m3u8DL-RE HLS/DASH and live DVR, yt-dlp, gallery-dl, a Sniff & Grab browser, and Spotify/Audible `.m4b` matching.
+Sleeve downloads video, audio, and images from a link on Android 7.0+ (API 24). It's free and GPL-3.0, with no ads, telemetry, or accounts. It started as a fork of [Seal](https://github.com/JunkFood02/Seal) and picks the right engine for each link: Ghost for plain files, N_m3u8DL-RE for HLS and DASH, `yt-dlp` for most sites, `gallery-dl` for image hosts, and a built-in browser for pages with no extractor.
 
 [![Release v2.3.0](https://img.shields.io/badge/release-v2.3.0-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.3.0)
 [![License: GPL-3.0](https://img.shields.io/github/license/Burry071/sleeve)](LICENSE)
@@ -19,8 +19,23 @@ Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 2
 
 </div>
 
-## Screenshots
+## How it works
 
+Sleeve peeks at the link, then picks an engine:
+
+```
+link ──► check the host (no private addresses)
+          ├─ DRM stream ─────────────► stop with a message
+          ├─ HLS / DASH manifest ────► N_m3u8DL-RE
+          ├─ plain file with ranges ─► Ghost (up to 8 connections) ──fails──► yt-dlp
+          └─ anything else ──────────► yt-dlp
+image hosts ► gallery-dl lists the files, Ghost saves them
+Spotify / Audible ► read the metadata, match it on YouTube, download that match
+```
+
+More in [docs/architecture.md](docs/architecture.md).
+
+## Screenshots
 <div align="center">
 
 <img width="260" alt="Sleeve download queue with All, Downloading, Canceled, and Finished filters" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png">&nbsp;
@@ -35,11 +50,7 @@ Sleeve is a free, open-source (GPL-3.0) media downloader for Android 7.0+ (API 2
 
 Sleeve v2.3.0 (`versionCode 203000400`) bundles `yt-dlp` 2026.12.12, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 1278 JVM unit tests and 405 Python unit tests.
 
-v2.2.2 is a fix release. The private-network (SSRF) guard now fails closed: yt-dlp downloads, playlists, cookie runs, custom commands, and gallery-dl all go through the local `GuardProxy`, which checks the resolved addresses and stops the download if the check cannot run. Proxy credentials are masked in logs and error messages, and a link opened from another app starts a download only when it is a single-line `http` or `https` address. The Sniff & Grab address bar and in-page links accept normal `https` addresses again (a DNS lookup on the UI thread was rejecting every hostname, and a pasted trailing newline is now trimmed). Music matching searches the YouTube Music search page, which `yt-dlp` supports, instead of an unsupported `ytmsearch` key.
-
-v2.2.1 refreshes the built-in `yt-dlp` baseline (SHA-256 pinned, so a fresh install works before any update runs) and moves to FFmpeg 7.1. The `yt-dlp` update check now waits for the first frame and can never swap the engine under a running download. The About page shows the installed `yt-dlp` version, and automatic GitHub update checks are on by default (never in F-Droid builds).
-
-v2.2.0 added an in-app stream sniffer, a pre-flight stream classifier with timed live DVR recording, atomic checkpoint resume with adaptive throttling recovery in Ghost, and an M3 Expressive UI polish pass.
+Notes for this and earlier releases are in [CHANGELOG.md](CHANGELOG.md) and on the [Releases page](https://github.com/Burry071/sleeve/releases).
 
 ### Ghost Segmented HTTP Engine & Checkpoint Resume
 
@@ -109,6 +120,8 @@ Sleeve ships three signed APKs per release carrying identical `versionCode` (`20
 - **Obtainium:** [Add Sleeve to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.sleeve.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBurry071%2Fsleeve%22%2C%22author%22%3A%22Burry071%22%2C%22name%22%3A%22Sleeve%22%7D)
 - **Orion Store:** [Sleeve on Orion Store](https://rookieenough.github.io/Orion-Data/app/?id=sleeve)
 
+**Why the APKs are big.** Each one carries its own tools: FFmpeg, `N_m3u8DL-RE`, `aria2c`, a `yt-dlp` runtime with its own Python 3.12, and a second Python 3.13 (through Chaquopy) for `gallery-dl` and the Ghost, Spotify, and Audible engines. The universal APK holds both ABIs, so it is roughly twice the size of one ABI's build. Pick the one for your phone.
+
 ### Cryptographic Verification
 
 Verify any downloaded APK against the release `SHA256SUMS` file and the permanent project signing certificate:
@@ -135,6 +148,11 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.3.0
 - [VENDOR_MANIFEST.json](VENDOR_MANIFEST.json): Exact versions of bundled Python packages, `yt-dlp`, FFmpeg, and `N_m3u8DL-RE`.
 - [THIRD_PARTY.md](THIRD_PARTY.md): Full license table and SHA-256 pins for upstream `N_m3u8DL-RE` binaries.
 - [CONTRIBUTING.md](CONTRIBUTING.md): Build setup, coding conventions, and pull request guidelines.
+- [AGENTS.md](AGENTS.md): The rules for contributors and AI agents, each tied to a bug we fixed.
+- [docs/architecture.md](docs/architecture.md): How a link becomes a file, where state lives, and the network guard.
+- [docs/design.md](docs/design.md): UI rules and the copy voice.
+- [docs/testing.md](docs/testing.md): Every check, its command, and what it doesn't prove.
+- [CHANGELOG.md](CHANGELOG.md): What changed in each release.
 - **Automated verification:** `1278` JVM unit tests (`./gradlew :app:testGenericDebugUnitTest`) and `405` Python unit tests (`python3 -m unittest discover -s scripts -p "test_*.py"`).
 
 ## FAQ
