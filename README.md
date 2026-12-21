@@ -8,7 +8,7 @@
 
 Sleeve downloads video, audio, and images from a link on Android 7.0+ (API 24). It's free and GPL-3.0, with no ads, telemetry, or accounts. It started as a fork of [Seal](https://github.com/JunkFood02/Seal) and picks the right engine for each link: Ghost for plain files, N_m3u8DL-RE for HLS and DASH, `yt-dlp` for most sites, `gallery-dl` for image hosts, and a built-in browser for pages with no extractor.
 
-[![Release v2.3.0](https://img.shields.io/badge/release-v2.3.0-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.3.0)
+[![Release v2.4.0](https://img.shields.io/badge/release-v2.4.0-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.4.0)
 [![License: GPL-3.0](https://img.shields.io/github/license/Burry071/sleeve)](LICENSE)
 [![Platform: Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-3DDC84)](https://developer.android.com)
 [![CI](https://img.shields.io/github/actions/workflow/status/Burry071/sleeve/ci.yml?branch=main&label=build)](https://github.com/Burry071/sleeve/actions/workflows/ci.yml)
@@ -49,9 +49,9 @@ More in [docs/architecture.md](docs/architecture.md).
 
 <p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0. How these are made: <a href="docs/screenshots/README.md">docs/screenshots/README.md</a>.</sub></p>
 
-## What's New in v2.3.0 & Core Capabilities
+## What's New in v2.4.0 & Core Capabilities
 
-Sleeve v2.3.0 (`versionCode 203000400`) bundles `yt-dlp` 2026.12.12, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 1278 JVM unit tests and 405 Python unit tests.
+Sleeve v2.4.0 (`versionCode 204000400`) bundles `yt-dlp` 2026.12.12, FFmpeg 7.1, and `gallery-dl` 1.32.18, and is backed by 1373 JVM unit tests and 437 Python unit tests.
 
 Notes for this and earlier releases are in [CHANGELOG.md](CHANGELOG.md) and on the [Releases page](https://github.com/Burry071/sleeve/releases).
 
@@ -96,9 +96,9 @@ Sleeve organizes active, queued, completed, playlist, and canceled items in a si
 
 ## Sleeve vs. Seal vs. YTDLnis
 
-All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with strictly non-DRM policies. The table below compares shipping capabilities across Sleeve v2.3.0, [Seal](https://github.com/JunkFood02/Seal) (1.13.1), and [YTDLnis](https://github.com/deniscerri/ytdlnis).
+All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with strictly non-DRM policies. The table below compares shipping capabilities across Sleeve v2.4.0, [Seal](https://github.com/JunkFood02/Seal) (1.13.1), and [YTDLnis](https://github.com/deniscerri/ytdlnis).
 
-| Capability | Sleeve (v2.3.0) | Seal | YTDLnis |
+| Capability | Sleeve (v2.4.0) | Seal | YTDLnis |
 | --- | --- | --- | --- |
 | Segmented HTTP & Live Chunk Bar | Yes (Ghost 8-connection engine, live 8-segment bar, `8 -> 4 -> 2 -> 1` step-down) | Optional `aria2c` (no live segment bar) | Optional `aria2c` (no live segment bar) |
 | HLS/DASH Multi-Track & Live DVR | Yes (bundled `N_m3u8DL-RE`: `-sv best -sa all`, `.mp4`/`.mkv`, timed live DVR) | Via `yt-dlp` / FFmpeg | Via `yt-dlp` / FFmpeg |
@@ -109,17 +109,17 @@ All three apps are free, GPL-3.0 Android downloaders built around `yt-dlp` with 
 | DRM Policy | Strictly non-DRM (fails fast on DRM) | Strictly non-DRM | Strictly non-DRM |
 | License | GPL-3.0 | GPL-3.0 | GPL-3.0 |
 
-## Install & Verify v2.3.0
+## Install & Verify v2.4.0
 
-Sleeve ships three signed APKs per release carrying identical `versionCode` (`203000400` in v2.3.0) and the same signing certificate (`CN=Sleeve, O=Burry071`), so switching between APKs never triggers an Android downgrade error. Only install builds from GitHub Releases, Obtainium, or Orion Store.
+Sleeve ships three signed APKs per release carrying identical `versionCode` (`204000400` in v2.4.0) and the same signing certificate (`CN=Sleeve, O=Burry071`), so switching between APKs never triggers an Android downgrade error. Only install builds from GitHub Releases, Obtainium, or Orion Store.
 
 ### Download Options
 
-- **GitHub Releases (recommended):** [v2.3.0 Release Page](https://github.com/Burry071/sleeve/releases/tag/v2.3.0)
-  - Most phones (`arm64-v8a`): [`Sleeve-arm64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.3.0/Sleeve-arm64-release.apk) (default) — 84.8 MB, SHA-256 `8c265ac217fd270e57189b75c3e7e01ed441dc97e4b16c5ed96f52ac2b9fd4e9`
-  - `x86_64` devices and emulators: [`Sleeve-x86_64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.3.0/Sleeve-x86_64-release.apk) — 87.6 MB, SHA-256 `19d3b694d0d08acd90d76c679c29f90693d8bed7a61496b28ac2456c63d4991f`
-  - Universal (`arm64-v8a` + `x86_64`): [`Sleeve-generic-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.3.0/Sleeve-generic-release.apk) — 154.0 MB, SHA-256 `d007c81873fdb9f2848ea3e5b7b3066aa18c4588730cc7532ba29221e8666b1e`
-  - Checksums: [`SHA256SUMS`](https://github.com/Burry071/sleeve/releases/download/v2.3.0/SHA256SUMS)
+- **GitHub Releases (recommended):** [v2.4.0 Release Page](https://github.com/Burry071/sleeve/releases/tag/v2.4.0)
+  - Most phones (`arm64-v8a`): [`Sleeve-arm64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-arm64-release.apk) (default) — 84.3 MB, SHA-256 `258de2d0245b1e1d369f49fb94a5ee2364bfc9e6e7ff295629160683eab538ac`
+  - `x86_64` devices and emulators: [`Sleeve-x86_64-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-x86_64-release.apk) — 87.6 MB, SHA-256 `85f0d61ddbd9d3fdc56174bc8b900106b0f816d6cb1357ccab0e3dde064741a7`
+  - Universal (`arm64-v8a` + `x86_64`): [`Sleeve-generic-release.apk`](https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-generic-release.apk) — 153.5 MB, SHA-256 `bc58b41943e83dd5bb7c8a8b1f7ace86e51083fbd564fc915a233798613fda41`
+  - Checksums: [`SHA256SUMS`](https://github.com/Burry071/sleeve/releases/download/v2.4.0/SHA256SUMS)
 - **Obtainium:** [Add Sleeve to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.sleeve.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FBurry071%2Fsleeve%22%2C%22author%22%3A%22Burry071%22%2C%22name%22%3A%22Sleeve%22%7D)
 - **Orion Store:** [Sleeve on Orion Store](https://rookieenough.github.io/Orion-Data/app/?id=sleeve)
 
@@ -141,7 +141,7 @@ apksigner verify --print-certs Sleeve-arm64-release.apk
 You can also run the repository's read-only release verifier to check the live GitHub asset metadata, byte range response, APK header, and recorded `versionCode` (add `--download ./apk-out` to also download and inspect the APK locally):
 
 ```bash
-python3 scripts/verify_release.py --channel auto --expect-tag v2.3.0
+python3 scripts/verify_release.py --channel auto --expect-tag v2.4.0
 ```
 
 ### Security, Provenance & Project Docs
@@ -156,7 +156,7 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.3.0
 - [docs/design.md](docs/design.md): UI rules and the copy voice.
 - [docs/testing.md](docs/testing.md): Every check, its command, and what it doesn't prove.
 - [CHANGELOG.md](CHANGELOG.md): What changed in each release.
-- **Automated verification:** `1278` JVM unit tests (`./gradlew :app:testGenericDebugUnitTest`) and `405` Python unit tests (`python3 -m unittest discover -s scripts -p "test_*.py"`).
+- **Automated verification:** `1373` JVM unit tests (`./gradlew :app:testGenericDebugUnitTest`) and `437` Python unit tests (`python3 -m unittest discover -s scripts -p "test_*.py"`).
 
 ## FAQ
 

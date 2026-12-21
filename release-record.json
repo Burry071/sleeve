@@ -553,6 +553,46 @@
         "jvm": 1369,
         "python": 433
       }
+    },
+    {
+      "tag": "v2.4.0",
+      "version_name": "2.4.0",
+      "commit": "686241e30752c8be3d4c514b4bde48c992880eaf",
+      "base_version_code": 204000400,
+      "shipped_version_code": 204000400,
+      "asset_name": "Sleeve-generic-release.apk",
+      "asset_size": 153477860,
+      "sha256": "bc58b41943e83dd5bb7c8a8b1f7ace86e51083fbd564fc915a233798613fda41",
+      "cert_sha256": "2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3",
+      "asset_url": "https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-generic-release.apk",
+      "artifacts": [
+        {
+          "name": "Sleeve-arm64-release.apk",
+          "size": 84294581,
+          "sha256": "258de2d0245b1e1d369f49fb94a5ee2364bfc9e6e7ff295629160683eab538ac",
+          "asset_url": "https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-arm64-release.apk"
+        },
+        {
+          "name": "Sleeve-x86_64-release.apk",
+          "size": 87645591,
+          "sha256": "85f0d61ddbd9d3fdc56174bc8b900106b0f816d6cb1357ccab0e3dde064741a7",
+          "asset_url": "https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-x86_64-release.apk"
+        },
+        {
+          "name": "Sleeve-generic-release.apk",
+          "size": 153477860,
+          "sha256": "bc58b41943e83dd5bb7c8a8b1f7ace86e51083fbd564fc915a233798613fda41",
+          "asset_url": "https://github.com/Burry071/sleeve/releases/download/v2.4.0/Sleeve-generic-release.apk"
+        }
+      ],
+      "published_at": "2026-12-21T21:09:40Z",
+      "published": true,
+      "distributed": true,
+      "verified_at": "2026-12-21T21:10:40Z",
+      "tests": {
+        "jvm": 1373,
+        "python": 437
+      }
     }
   ]
 }
