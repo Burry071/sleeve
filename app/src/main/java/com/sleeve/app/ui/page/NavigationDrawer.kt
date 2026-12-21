@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Settings
@@ -59,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.ui.common.LocalWindowWidthState
 import com.sleeve.app.ui.common.Route
@@ -227,7 +229,28 @@ fun NavigationDrawerSheetContent(
             )
         }
         Spacer(Modifier.weight(1f))
+        val versionName = remember { runCatching { App.packageInfo.versionName }.getOrNull() }
+        NavigationDrawerItem(
+            label = { Text(stringResource(R.string.about)) },
+            icon = { Icon(Icons.Outlined.Info, null) },
+            badge = {
+                versionName?.let {
+                    Text(
+                        text = "v$it",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            onClick = {
+                scope
+                    .launch { onDismissRequest() }
+                    .invokeOnCompletion { onNavigateToRoute(Route.ABOUT) }
+            },
+            selected = currentRoute == Route.ABOUT,
+        )
         footer?.invoke()
+        Spacer(Modifier.height(12.dp))
     }
 }
 

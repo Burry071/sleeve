@@ -285,10 +285,11 @@ fun FormatItem(
     showDetails: Boolean = true,
     outlineColor: Color = MaterialTheme.colorScheme.primary,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    /** Quality and container label made unique within its list; see [FormatLabels.distinctBases]. */
+    baseLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit = {},
 ) {
-
     if (!showDetails) {
         val bytes = FormatLabels.sizeBytes(formatInfo, duration)
         val kindText =
@@ -300,10 +301,14 @@ fun FormatItem(
             }
         FormatItem(
             modifier = modifier,
-            title = FormatLabels.title(formatInfo, bytes?.toFileSizeText().orEmpty()),
+            title =
+                listOf(baseLabel ?: FormatLabels.base(formatInfo), bytes?.toFileSizeText().orEmpty())
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · "),
             containsAudio = formatInfo.containsAudio(),
             containsVideo = formatInfo.containsVideo(),
-            firstLineText = kindText,
+            // The kind is already the section heading; the card says what tells it apart.
+            firstLineText = FormatLabels.detail(formatInfo).ifBlank { kindText },
             secondLineText = "",
             outlineColor = outlineColor,
             containerColor = containerColor,

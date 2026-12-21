@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.ui.common.Route
+import com.sleeve.app.ui.common.clearingNavigationBar
 import com.sleeve.app.ui.common.rememberBatterySettings
 import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.PreferencesGroupCard
@@ -76,17 +77,7 @@ fun SettingsPage(onNavigateBack: () -> Unit, onNavigateTo: (String) -> Unit) {
             }
         },
     ) { innerPadding ->
-        val layoutDirection = LocalLayoutDirection.current
-        LazyColumn(
-            modifier = Modifier,
-            contentPadding =
-                PaddingValues(
-                    start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = innerPadding.calculateTopPadding(),
-                    end = innerPadding.calculateEndPadding(layoutDirection),
-                    bottom = innerPadding.calculateBottomPadding() + 24.dp,
-                ),
-        ) {
+        LazyColumn(modifier = Modifier, contentPadding = innerPadding.clearingNavigationBar()) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 item {
                     AnimatedVisibility(

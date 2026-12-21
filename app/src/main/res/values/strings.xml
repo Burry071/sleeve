@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name" translatable="false">Sleeve</string>
     <string name="tracks_queued" translatable="false">Queued %d tracks from your list</string>
+    <string name="tracks_skipped_no_metadata" translatable="false">%d without track info skipped</string>
     <string name="tracks_queued_partial" translatable="false">Queued %1$d tracks, skipped %2$d (%3$s)</string>
     <string name="match_quality" translatable="false">Match quality</string>
     <string name="match_quality_desc" translatable="false">How strictly YouTube results are matched to metadata</string>
@@ -26,6 +27,8 @@
     <string name="download_error_msg">Could not download file</string>
     <string name="download_start_msg">Download \"%1$s\"</string>
     <string name="fetch_info_error_msg">Could not fetch video info</string>
+    <string name="fetch_error_summary_generic">The site did not return info for this link. Try again in a moment.</string>
+    <string name="error_details">Details</string>
     <string name="general_settings">General</string>
     <string name="language">Display language</string>
     <string name="language_settings">Set display language</string>
@@ -65,6 +68,13 @@
     <string name="based_on_seal">Based on Seal</string>
     <string name="based_on_seal_desc">Sleeve is built on Seal by JunkFood02 (GPL-3.0)</string>
     <string name="engine_design">Ghost engine</string>
+    <string name="speed_advanced">Advanced</string>
+    <string name="engine_nm3u8dlre" translatable="false">N_m3u8DL-RE</string>
+    <string name="engine_nm3u8dlre_desc">HLS, DASH and live DVR engine by nilaoda (MIT)</string>
+    <string name="engine_ffmpeg" translatable="false">FFmpeg</string>
+    <string name="engine_ffmpeg_desc">Merging and metadata tagging (LGPL-2.1+)</string>
+    <string name="engine_gallery_dl" translatable="false">gallery-dl</string>
+    <string name="engine_gallery_dl_desc">Image host extraction by mikf (GPL-2.0)</string>
     <string name="engine_design_desc">Engine architecture from Ghost Downloader by XiaoYouChR (GPL-3.0)</string>
     <string name="custom_command">Custom command</string>
     <string name="custom_command_desc">Run yt-dlp command with custom template</string>
@@ -155,7 +165,7 @@
     <string name="download_directory">Download directory</string>
     <string name="download_directory_desc">Choose the folder your finished files land in</string>
     <string name="subdirectory">Save to subdirectory</string>
-    <string name="subdirectory_desc">Save files in folders named as respective fields</string>
+    <string name="subdirectory_desc">Sort files into folders by field</string>
     <string name="permission_issue">Storage permission issue</string>
     <string name="permission_issue_desc">Directories outside Download/ and Documents/ are not supported</string>
     <string name="battery_configuration">Battery configuration</string>
@@ -531,7 +541,6 @@
     <string name="match_badge">%1$d%% match · needs review</string>
     <string name="match_badge_short">Low match</string>
     <string name="match_held_badge">Unmatched</string>
-    <string name="ytdlp_update_lives_in_general">In General settings</string>
     <string name="add_cover_art">Add cover art</string>
     <string name="download_speed">Download speed</string>
     <string name="speed_fast">Fast (recommended)</string>
@@ -551,7 +560,6 @@
     <string name="ad_lists_done">Ad blocker lists updated (%1$d rules)</string>
     <string name="ad_lists_failed">Couldn\'t update the ad blocker lists. Check your connection.</string>
     <string name="open_playlist">Open playlist</string>
-    <string name="speed_advanced">Advanced</string>
     <string name="nm3u8_engine" translatable="false">N_m3u8DL-RE</string>
     <string name="nm3u8_engine_desc">Faster HLS and DASH downloads. Falls back to yt-dlp if it fails.</string>
     <string name="match_skipped_badge">Skipped · no exact match</string>
@@ -636,7 +644,7 @@
     <string name="prefer_mp4_container">Prefer MP4 container</string>
     <string name="prefer_mp4_container_desc">Remux to MP4 when the codecs fit, otherwise keep MKV</string>
     <string name="merge_to_mkv_wins">Merge to MKV wins when both are on</string>
-    <string name="container_format">%1$s container</string>
+    <string name="container_format">%1$s</string>
     <string name="converted_to">Converted to %1$s</string>
     <plurals name="chapter_summary_count">
         <item quantity="one">%d chapter</item>
@@ -678,6 +686,7 @@
     <string name="card_error_auth_required">Login required — add cookies in Settings</string>
     <string name="card_error_network">Connection lost — check network and retry</string>
     <string name="card_error_rate_limited">Site temporarily rate-limited — try again shortly</string>
+    <string name="card_error_bot_check">The site wants a signed-in session. Retry with cookies.</string>
     <string name="card_error_low_storage">Not enough storage space</string>
     <string name="browse_and_grab">Browse &amp; grab</string>
     <string name="browser_url_placeholder">Search or enter website URL</string>

@@ -95,6 +95,7 @@ import com.sleeve.app.ui.component.SealDialog
 import com.sleeve.app.util.COMMAND_DIRECTORY
 import com.sleeve.app.util.CUSTOM_COMMAND
 import com.sleeve.app.util.CUSTOM_OUTPUT_TEMPLATE
+import com.sleeve.app.util.displayStoragePath
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.FileUtil.getConfigDirectory
@@ -283,7 +284,7 @@ fun DownloadDirectoryPreferences(onNavigateBack: () -> Unit) {
                     if (!isCustomCommandEnabled) {
                         PreferenceItem(
                             title = stringResource(id = R.string.video_directory),
-                            description = videoDirectoryText,
+                            description = displayStoragePath(videoDirectoryText),
                             enabled = !isPrivateDirectoryEnabled && !sdcardDownload,
                             icon = Icons.Outlined.VideoLibrary,
                         ) {
@@ -291,7 +292,7 @@ fun DownloadDirectoryPreferences(onNavigateBack: () -> Unit) {
                         }
                         PreferenceItem(
                             title = stringResource(id = R.string.audio_directory),
-                            description = audioDirectoryText,
+                            description = displayStoragePath(audioDirectoryText),
                             enabled = !isPrivateDirectoryEnabled && !sdcardDownload,
                             icon = Icons.Outlined.LibraryMusic,
                         ) {

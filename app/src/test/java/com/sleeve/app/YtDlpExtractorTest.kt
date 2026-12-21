@@ -111,7 +111,7 @@ class YtDlpExtractorTest {
                 .buildCommand()
 
         assertEquals("CustomUA/1.0", cookieUserAgent)
-        assertTrue(command.containsPair("-o", DownloadUtil.BASENAME))
+        assertTrue(command.containsPair("-o", YtDlpExtractor.EXTRACTOR_OUTPUT_TEMPLATE))
         assertTrue(
             command.containsPair(
                 "--extractor-args",
@@ -259,7 +259,7 @@ class YtDlpExtractorTest {
         assertEquals("PlaylistUA/2.0", cookieUserAgent)
         assertTrue(command.contains("--flat-playlist"))
         assertTrue(command.contains("--dump-single-json"))
-        assertTrue(command.containsPair("-o", DownloadUtil.BASENAME))
+        assertTrue(command.containsPair("-o", YtDlpExtractor.EXTRACTOR_OUTPUT_TEMPLATE))
         assertTrue(command.containsPair("--proxy", "socks5://127.0.0.1:1080"))
         assertTrue(command.containsPair("-S", "res:2160,vcodec:av01"))
         assertTrue(command.containsPair("--user-agent", RedditResolver.BROWSER_UA))
@@ -436,6 +436,37 @@ class YtDlpExtractorTest {
                 .buildCommand()
         assertFalse(plain.contains("--add-headers"))
         assertFalse(plain.contains("--user-agent"))
+    }
+
+    @Test
+    fun `every extractor output template ends in an explicit extension`() {
+        val prefs = DownloadPreferencesFactory.EMPTY
+        val commands =
+            listOf(
+                YtDlpExtractor.buildVideoInfoRequest(
+                        url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                        clients = null,
+                        playlistIndex = null,
+                        preferences = prefs,
+                        customUserAgentEnabled = false,
+                        applyCookies = { this },
+                    )
+                    .buildCommand(),
+                YtDlpExtractor.buildPlaylistOrVideoInfoRequest(
+                        playlistURL = "https://www.youtube.com/playlist?list=PL1",
+                        preferences = prefs,
+                        customUserAgentEnabled = false,
+                        applyCookies = { this },
+                    )
+                    .buildCommand(),
+            )
+        commands.forEach { command ->
+            val templates = command.windowed(2).filter { it[0] == "-o" }.map { it[1] }
+            assertTrue("no -o in $command", templates.isNotEmpty())
+            templates.forEach { assertTrue(it, it.endsWith(".%(ext)s")) }
+        }
+        // The shared base name stays extension-free for callers that append their own.
+        assertEquals("%(title).200B", DownloadUtil.BASENAME)
     }
 
     private fun List<String>.containsPair(option: String, value: String): Boolean =

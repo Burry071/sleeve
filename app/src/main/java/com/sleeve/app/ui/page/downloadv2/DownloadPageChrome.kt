@@ -181,7 +181,7 @@ fun SubHeader(
     onToggleView: () -> Unit,
     /** Removes finished cards, never their files. Null hides the action. */
     onClearFinished: (() -> Unit)? = null,
-    /** Removes canceled/errored cards, never their files. Null hides the action. */
+    /** Removes canceled cards, never their files. Null hides the action. */
     onClearCanceled: (() -> Unit)? = null,
     /** Restarts retryable canceled/errored cards. Null hides the action. */
     onRetryCanceled: (() -> Unit)? = null,

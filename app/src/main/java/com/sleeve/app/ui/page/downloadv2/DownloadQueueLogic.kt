@@ -154,6 +154,18 @@ internal fun retryableCanceledTasks(
         }
     }
 
+/**
+ * The cards "Clear canceled" removes: top-level tasks the user or the system stopped. A failed
+ * card is not canceled and keeps its own Retry, so it never makes the action appear.
+ */
+internal fun canceledTasksToClear(entries: Map<Task, Task.State>): List<Task> =
+    entries.entries.mapNotNull { (task, state) ->
+        task.takeIf { it.batch == null && state.downloadState is Task.DownloadState.Canceled }
+    }
+
+/** How long an empty list waits before drawing its empty view, so exiting cards finish first. */
+internal const val EMPTY_STATE_SETTLE_MS = 220L
+
 internal enum class EmptyStateKind {
     PLAYLIST_EMPTY,
     ALL_ONLY_PLAYLISTS,

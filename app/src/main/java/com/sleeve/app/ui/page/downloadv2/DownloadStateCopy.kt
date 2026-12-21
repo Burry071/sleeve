@@ -327,6 +327,7 @@ internal enum class CardErrorCategory {
     DRM_UNSUPPORTED,
     AUTH_REQUIRED,
     NETWORK,
+    BOT_CHECK,
     RATE_LIMITED,
     LOW_STORAGE,
     GENERIC,
@@ -351,12 +352,6 @@ private val LOW_STORAGE_MARKERS =
         "low storage",
         "below 500 mb",
         "less than 500 mb",
-    )
-
-private val RATE_LIMITED_MARKER_REGEX =
-    Regex(
-        """\b429\b|rate[- ]?limit|too many requests|confirm you'?re not a bot|not a bot|\bcaptcha\b""",
-        RegexOption.IGNORE_CASE,
     )
 
 private val AUTH_REQUIRED_MARKERS =
@@ -422,12 +417,13 @@ internal fun classifyCardError(state: DownloadState): CardErrorCategory? {
         return CardErrorCategory.LOW_STORAGE
     }
 
+    // One matcher decides bot walls and rate limits: DownloadErrorMessages.classify. A bot wall
+    // is cured with cookies, a rate limit with waiting, so the two must never share a state.
     val family = DownloadErrorMessages.classify(combined)
-    if (
-        family == DownloadErrorMessages.ErrorFamily.RATE_LIMITED ||
-            family == DownloadErrorMessages.ErrorFamily.BOT_CHECK ||
-            RATE_LIMITED_MARKER_REGEX.containsMatchIn(lower)
-    ) {
+    if (family == DownloadErrorMessages.ErrorFamily.BOT_CHECK) {
+        return CardErrorCategory.BOT_CHECK
+    }
+    if (family == DownloadErrorMessages.ErrorFamily.RATE_LIMITED) {
         return CardErrorCategory.RATE_LIMITED
     }
     if (
@@ -456,6 +452,7 @@ internal fun cardErrorStringRes(category: CardErrorCategory): Int? =
         CardErrorCategory.DRM_UNSUPPORTED -> R.string.card_error_drm_unsupported
         CardErrorCategory.AUTH_REQUIRED -> R.string.card_error_auth_required
         CardErrorCategory.NETWORK -> R.string.card_error_network
+        CardErrorCategory.BOT_CHECK -> R.string.card_error_bot_check
         CardErrorCategory.RATE_LIMITED -> R.string.card_error_rate_limited
         CardErrorCategory.LOW_STORAGE -> R.string.card_error_low_storage
         CardErrorCategory.GENERIC -> null
@@ -627,4 +624,28 @@ internal fun shouldShowErrorRetry(state: DownloadState): Boolean =
     classifyCardError(state) != CardErrorCategory.DRM_UNSUPPORTED
 
 internal fun hasCardCookieAction(state: DownloadState): Boolean =
-    hasCookieAction(state) || classifyCardError(state) == CardErrorCategory.AUTH_REQUIRED
+    hasCookieAction(state) ||
+        classifyCardError(state).let {
+            it == CardErrorCategory.AUTH_REQUIRED || it == CardErrorCategory.BOT_CHECK
+        }
+
+/**
+ * Which recovery controls a failed card shows. Exactly one is the filled primary: Retry, or
+ * Retry with cookies when the site wants a signed-in session. Everything is derived from the
+ * task state, so the card, its icon button and the sheet cannot disagree.
+ */
+internal data class ErrorCardActions(
+    val showRetry: Boolean,
+    val showCookies: Boolean,
+    val cookiesPrimary: Boolean,
+)
+
+internal fun errorCardActions(state: DownloadState): ErrorCardActions {
+    if (state !is Error) return ErrorCardActions(false, false, false)
+    val cookies = hasCardCookieAction(state)
+    return ErrorCardActions(
+        showRetry = shouldShowErrorRetry(state),
+        showCookies = cookies,
+        cookiesPrimary = cookies && classifyCardError(state) == CardErrorCategory.BOT_CHECK,
+    )
+}

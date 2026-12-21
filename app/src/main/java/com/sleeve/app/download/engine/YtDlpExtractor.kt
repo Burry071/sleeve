@@ -35,6 +35,9 @@ import kotlinx.serialization.json.jsonPrimitive
  * have a single source of truth.
  */
 internal object YtDlpExtractor {
+    /** yt-dlp warns about an -o template with no extension, so every extractor call spells it out. */
+    internal const val EXTRACTOR_OUTPUT_TEMPLATE = DownloadUtil.BASENAME + DownloadUtil.EXTENSION
+
 
     /**
      * Builds the single `youtube:...` value for `--extractor-args`.
@@ -81,7 +84,7 @@ internal object YtDlpExtractor {
                 // -j prints one row per entry as yt-dlp lists them, so the
                 // selection page can fill in while a long playlist loads.
                 addOption(if (streamRows) "-j" else "--dump-single-json")
-                addOption("-o", DownloadUtil.BASENAME)
+                addOption("-o", EXTRACTOR_OUTPUT_TEMPLATE)
                 addOption("-R", "1")
                 addOption("--socket-timeout", "5")
                 preferences.run {
@@ -197,7 +200,7 @@ internal object YtDlpExtractor {
             YoutubeDLRequest(url)
                 .maybeRedditUserAgent(url, customUserAgentEnabled)
                 .apply {
-                    addOption("-o", DownloadUtil.BASENAME)
+                    addOption("-o", EXTRACTOR_OUTPUT_TEMPLATE)
                     if (youtubeArgs.isNotEmpty()) {
                         addOption("--extractor-args", youtubeArgs)
                     }

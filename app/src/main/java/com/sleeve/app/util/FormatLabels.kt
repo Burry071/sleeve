@@ -53,11 +53,62 @@ object FormatLabels {
         return estimate.takeIf { it > 0 }
     }
 
+    /** Quality and container, without the size: what two cards can have in common. */
+    fun base(format: Format): String =
+        listOf(quality(format), container(format)).filter { it.isNotBlank() }.joinToString(" · ")
+
     /** One line a person can pick by: quality, container, size. [sizeText] is blank if unknown. */
     fun title(format: Format, sizeText: String): String =
-        listOf(quality(format), container(format), sizeText)
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
+        listOf(base(format), sizeText).filter { it.isNotBlank() }.joinToString(" · ")
+
+    /** "H.264", "VP9", "AAC": the codec by the name people use; blank when the site gave none. */
+    fun codecName(format: Format): String {
+        val raw = (if (format.containsVideo()) format.vcodec else format.acodec).orEmpty()
+        val codec = raw.lowercase().substringBefore('.').trim()
+        return when {
+            codec.isEmpty() || codec == "none" -> ""
+            codec.startsWith("avc") || codec == "h264" -> "H.264"
+            codec.startsWith("hev") || codec.startsWith("hvc") || codec == "h265" -> "H.265"
+            codec.startsWith("vp09") || codec == "vp9" -> "VP9"
+            codec.startsWith("vp8") -> "VP8"
+            codec.startsWith("av01") || codec == "av1" -> "AV1"
+            codec.startsWith("mp4a") -> "AAC"
+            codec == "opus" -> "Opus"
+            else -> codec.uppercase()
+        }
+    }
+
+    /** Codec and bitrate for the card's second line; blank when neither is known. */
+    fun detail(format: Format): String {
+        val rate = format.tbr?.takeIf { it > 0 }
+        val rateText =
+            when {
+                rate == null -> ""
+                rate >= 1000 -> String.format(java.util.Locale.ROOT, "%.1f Mbps", rate / 1000)
+                else -> rate.roundToInt().toString() + " kbps"
+            }
+        return listOf(codecName(format), rateText).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    /**
+     * One [base] label per format that no other label in the list repeats. A clash is first
+     * told apart by codec, then by format id (or position when the site gave no id), so the
+     * same list always reads the same way and no two cards look identical.
+     */
+    fun distinctBases(formats: List<Format>): List<String> {
+        fun disambiguate(labels: List<String>, suffix: (Int) -> String): List<String> {
+            val counts = labels.groupingBy { it }.eachCount()
+            return labels.mapIndexed { i, label ->
+                if (counts.getValue(label) > 1) {
+                    listOf(label, suffix(i)).filter { it.isNotBlank() }.joinToString(" · ")
+                } else {
+                    label
+                }
+            }
+        }
+        val byCodec = disambiguate(formats.map(::base)) { codecName(formats[it]) }
+        return disambiguate(byCodec) { "#" + (formats[it].formatId?.takeIf(String::isNotBlank) ?: (it + 1).toString()) }
+    }
 
     /**
      * The container a merge of [formats] ends up in: MP4 only when every part fits in it,

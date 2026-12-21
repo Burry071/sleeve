@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import com.sleeve.app.ui.component.PreferencesGroupCard
 import com.sleeve.app.ui.page.settings.BasePreferencePage
 import com.sleeve.app.util.PreferenceUtil.updateBoolean
 import com.sleeve.app.util.RESTRICT_FILENAMES
+import com.yausername.youtubedl_android.YoutubeDL
 import org.koin.compose.koinInject
 
 @Composable
@@ -83,10 +85,12 @@ fun TroubleShootingPage(
             item { PreferenceSubtitle(text = stringResource(R.string.update)) }
             item {
                 PreferencesGroupCard {
-                    // Updating lives in one place; this row only points there.
+                    // Updating lives in General; the row shows what is installed and opens it.
                     PreferenceItem(
                         title = stringResource(id = R.string.ytdlp_update_action),
-                        description = stringResource(id = R.string.ytdlp_update_lives_in_general),
+                        description =
+                            remember { YoutubeDL.getInstance().version(context.applicationContext) }
+                                ?: stringResource(R.string.ytdlp_version_unknown),
                         icon = Icons.Outlined.Update,
                         onClick = { onNavigateTo(Route.GENERAL_DOWNLOAD_PREFERENCES) },
                     )

@@ -28,8 +28,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PlaylistAddCheck
-import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.PrintDisabled
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.Checkbox
@@ -73,6 +72,7 @@ import com.sleeve.app.R
 import com.sleeve.app.download.DownloaderV2
 import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.ui.common.booleanState
+import com.sleeve.app.ui.common.clearingNavigationBar
 import com.sleeve.app.ui.component.BackButton
 import com.sleeve.app.ui.component.ConfirmButton
 import com.sleeve.app.ui.component.DismissButton
@@ -177,7 +177,7 @@ fun GeneralDownloadPreferences(
         },
         content = {
             val isCustomCommandEnabled by remember { mutableStateOf(CUSTOM_COMMAND.getBoolean()) }
-            LazyColumn(modifier = Modifier, contentPadding = it) {
+            LazyColumn(modifier = Modifier, contentPadding = it.clearingNavigationBar()) {
                 //                item {
                 //                    SettingTitle(text = stringResource(id =
                 // R.string.general_settings))
@@ -301,9 +301,7 @@ fun GeneralDownloadPreferences(
                     PreferenceSwitch(
                         title = stringResource(R.string.print_details),
                         description = stringResource(R.string.print_details_desc),
-                        icon =
-                            if (displayErrorReport) Icons.Outlined.Print
-                            else Icons.Outlined.PrintDisabled,
+                        icon = Icons.Outlined.Terminal,
                         enabled = !isCustomCommandEnabled,
                         onClick = {
                             displayErrorReport = !displayErrorReport

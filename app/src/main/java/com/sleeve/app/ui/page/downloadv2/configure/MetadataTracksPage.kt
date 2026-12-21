@@ -40,7 +40,7 @@ import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Actio
 import kotlinx.coroutines.launch
 
 /**
- * spotDL-pattern track list for a resolved Spotify playlist/album/track:
+ * Track list for a resolved Spotify playlist/album/track:
  * metadata shown from Spotify, audio downloaded from YouTube via yt-dlp
  * (audio-only preset) by [DownloaderV2].
  */
@@ -96,7 +96,10 @@ fun MetadataTracksPage(
                         text =
                             state.provider + " → YouTube • " +
                                 state.tracks.size.toString() +
-                                if (state.tracks.size == 1) " track" else " tracks",
+                                (if (state.tracks.size == 1) " track" else " tracks") +
+                                (if (state.skipped > 0)
+                                    " • " + stringResource(R.string.tracks_skipped_no_metadata, state.skipped)
+                                else ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -196,7 +199,7 @@ private fun TrackRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = checked, onCheckedChange = null)
-        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp)) {
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall,
@@ -206,7 +209,7 @@ private fun TrackRow(
             )
             Text(
                 text =
-                    listOf(track.artist, track.album)
+                    listOf(displayArtists(track.artist), track.album)
                         .filter { it.isNotBlank() }
                         .joinToString(separator = " • "),
                 style = MaterialTheme.typography.bodySmall,
@@ -215,19 +218,23 @@ private fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text =
-                if (track.durationMs >= 3600_000L)
-                    "%d:%02d:%02d".format(
-                        track.durationMs / 3600_000L,
-                        track.durationMs / 60_000L % 60,
-                        track.durationMs / 1000L % 60,
-                    )
-                else "%d:%02d".format(track.durationMs / 60000, track.durationMs / 1000 % 60),
-            style =
-                MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            fontFamily = FontFamily.Default,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // An unknown length is left blank; "0:00" would be an invented value.
+        if (track.durationMs > 0L) {
+            Text(
+                text =
+                    if (track.durationMs >= 3600_000L)
+                        "%d:%02d:%02d".format(
+                            track.durationMs / 3600_000L,
+                            track.durationMs / 60_000L % 60,
+                            track.durationMs / 1000L % 60,
+                        )
+                    else "%d:%02d".format(track.durationMs / 60000, track.durationMs / 1000 % 60),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontFamily = FontFamily.Default,
+                maxLines = 1,
+                softWrap = false,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

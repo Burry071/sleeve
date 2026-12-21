@@ -73,6 +73,7 @@ import com.sleeve.app.ui.theme.SealTheme
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.EMBED_SUBTITLE
 import com.sleeve.app.util.Format
+import com.sleeve.app.util.FormatLabels
 import com.sleeve.app.util.FormatSelectionPolicy
 import com.sleeve.app.util.MERGE_MULTI_AUDIO_STREAM
 import com.sleeve.app.util.MERGE_OUTPUT_MKV
@@ -293,6 +294,9 @@ private fun FormatPageImpl(
     val videoOnlyFormats = pickerState.videoOnlyFormats
     val audioOnlyFormats = pickerState.audioOnlyFormats
     val videoAudioFormats = pickerState.videoAudioFormats
+    val audioOnlyLabels = remember(audioOnlyFormats) { FormatLabels.distinctBases(audioOnlyFormats) }
+    val videoOnlyLabels = remember(videoOnlyFormats) { FormatLabels.distinctBases(videoOnlyFormats) }
+    val videoAudioLabels = remember(videoAudioFormats) { FormatLabels.distinctBases(videoAudioFormats) }
     val duration = pickerState.duration
 
     var videoOnlyItemLimit by remember(videoInfo) { mutableIntStateOf(6) }
@@ -627,6 +631,7 @@ private fun FormatPageImpl(
                         duration = duration,
                         showDetails = showDetails,
                         selected = index in pickerState.selectedAudioOnlyFormats,
+                        baseLabel = audioOnlyLabels.getOrNull(index),
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         outlineColor = MaterialTheme.colorScheme.secondary,
                         onLongClick = { formatInfo.url.share() },
@@ -666,6 +671,7 @@ private fun FormatPageImpl(
                         duration = duration,
                         showDetails = showDetails,
                         selected = pickerState.selectedVideoOnlyFormat == index,
+                        baseLabel = videoOnlyLabels.getOrNull(index),
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         outlineColor = MaterialTheme.colorScheme.tertiary,
                         onLongClick = { formatInfo.url.share() },
@@ -706,6 +712,7 @@ private fun FormatPageImpl(
                         duration = duration,
                         showDetails = showDetails,
                         selected = pickerState.selectedVideoAudioFormat == index,
+                        baseLabel = videoAudioLabels.getOrNull(index),
                         onLongClick = { formatInfo.url.share() },
                     ) {
                         onStateChange(pickerState.toggleVideoAudio(index))

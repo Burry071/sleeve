@@ -9,7 +9,10 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.UpdateDisabled
 import androidx.compose.material3.AlertDialog
@@ -57,6 +60,9 @@ import com.yausername.youtubedl_android.YoutubeDL
 
 private const val repoUrl = "https://github.com/JunkFood02/Seal"
 private const val engineUrl = "https://github.com/XiaoYouChR/Ghost-Downloader-3"
+private const val nm3u8Url = "https://github.com/nilaoda/N_m3u8DL-RE"
+private const val ffmpegUrl = "https://ffmpeg.org/"
+private const val galleryDlUrl = "https://github.com/mikf/gallery-dl"
 const val weblate = "https://github.com/Burry071/sleeve/blob/main/CONTRIBUTING.md#translating"
 const val YtdlpRepository = "https://github.com/yt-dlp/yt-dlp"
 private const val TAG = "AboutPage"
@@ -129,6 +135,27 @@ fun AboutPage(
                             icon = Icons.Outlined.Bolt,
                         ) {
                             openUrl(engineUrl)
+                        }
+                        PreferenceItem(
+                            title = stringResource(R.string.engine_nm3u8dlre),
+                            description = stringResource(R.string.engine_nm3u8dlre_desc),
+                            icon = Icons.Outlined.LiveTv,
+                        ) {
+                            openUrl(nm3u8Url)
+                        }
+                        PreferenceItem(
+                            title = stringResource(R.string.engine_ffmpeg),
+                            description = stringResource(R.string.engine_ffmpeg_desc),
+                            icon = Icons.Outlined.Movie,
+                        ) {
+                            openUrl(ffmpegUrl)
+                        }
+                        PreferenceItem(
+                            title = stringResource(R.string.engine_gallery_dl),
+                            description = stringResource(R.string.engine_gallery_dl_desc),
+                            icon = Icons.Outlined.Image,
+                        ) {
+                            openUrl(galleryDlUrl)
                         }
                         PreferenceItem(
                             title = stringResource(id = R.string.credits),

@@ -119,6 +119,8 @@ class DownloadDialogViewModel(
             val provider: String,
             val playlistTitle: String,
             val tracks: List<SpotifyTrack>,
+            /** Rows the catalogue returned with nothing to match; they are not listed. */
+            val skipped: Int = 0,
         ) : SelectionState
     }
 
@@ -701,13 +703,20 @@ class DownloadDialogViewModel(
     }
 
     /** Same rule as a yt-dlp list: one track queues at once, several open the picker. */
-    private fun pickOrQueueTracks(provider: String, title: String, tracks: List<SpotifyTrack>) {
+    private fun pickOrQueueTracks(provider: String, title: String, allTracks: List<SpotifyTrack>) {
+        // Unresolvable rows would arrive pre-checked and inflate the count of what will download.
+        val (tracks, skipped) = partitionSelectableTracks(allTracks)
         if (tracks.size == 1) {
             downloadMetadataTracks(Action.DownloadMetadataTracks(provider, title, tracks))
             return
         }
         mSelectionStateFlow.update {
-            SelectionState.MetadataTracks(provider = provider, playlistTitle = title, tracks = tracks)
+            SelectionState.MetadataTracks(
+                provider = provider,
+                playlistTitle = title,
+                tracks = tracks,
+                skipped = skipped,
+            )
         }
         hideDialog()
     }
