@@ -1,0 +1,76 @@
+# Changelog
+
+What changed in each Sleeve release, newest first. The same notes, for the
+version that's current, are on the
+[Releases page](https://github.com/Burry071/sleeve/releases). Per-release
+store notes live in `fastlane/metadata/android/en-US/changelogs/`.
+
+## Unreleased
+
+From PR #97 and PR #98.
+
+- In-app updates now check the signing certificate before any download starts.
+  A fork, a debug build, or a build with unreadable signing info stops there.
+- A broken QuickJS runtime is reported when every YouTube client fails.
+  Sleeve doesn't bundle one, so this does nothing today.
+- Ghost no longer puts the query string of a redirect into error text.
+- The Sniff and Grab browser pauses the page when you leave it.
+- A YouTube bot check now offers **Retry with cookies** as the main button. It
+  used to show the rate-limit message and tell you to wait.
+- A failed card shows one filled button, not three retry controls.
+  **Clear canceled** only appears when a download is actually canceled.
+- The "could not fetch" sheet leads with one plain line. The raw `yt-dlp`
+  output is behind **Details**.
+- `yt-dlp` info requests give their output template an explicit extension, so
+  the deprecation warning is gone.
+- The Spotify picker drops rows with no title or artist and no duration
+  instead of pre-checking them.
+- Format cards that looked identical now show the codec and bitrate.
+- Settings and General lists clear the gesture bar. Folders read
+  `Downloads/Sleeve`.
+- Removed the arm64 `libc++_shared.so`. The FFmpeg merge and embed on an arm64
+  phone hasn't been checked yet.
+- Added `scripts/check_elf_alignment.py`. It isn't a CI step: `libnm3u8dlre.so`
+  and `libmmkv.so` still have 4 KB alignment.
+
+## v2.3.0
+
+Playlists, browser and matching fixes.
+
+- Playlists work the same on every site: pick Audio or Video and every song or
+  video in the list downloads in that format.
+- The in-app browser blocks ads with EasyList and EasyPrivacy, and lists each
+  video once in Detected streams.
+- Better Spotify matching, including titles like "Song - Remastered".
+- Dailymotion works again (`yt-dlp` 2026.12.12).
+- Long titles keep the video id in the file name, so two videos never overwrite
+  each other.
+- A video post opened from the Pictures tab goes to the normal download sheet.
+- Removed two settings that did nothing.
+
+## v2.2.2
+
+A fix release. The private-network (SSRF) guard now fails closed: `yt-dlp`
+downloads, playlists, cookie runs, custom commands, and `gallery-dl` all go
+through the local `GuardProxy`, which checks the resolved addresses and stops
+the download if the check cannot run. Proxy credentials are masked in logs and
+error messages, and a link opened from another app starts a download only when
+it is a single-line `http` or `https` address. The Sniff & Grab address bar and
+in-page links accept normal `https` addresses again (a DNS lookup on the UI
+thread was rejecting every hostname, and a pasted trailing newline is now
+trimmed). Music matching searches the YouTube Music search page, which `yt-dlp`
+supports, instead of an unsupported `ytmsearch` key.
+
+## v2.2.1
+
+Refreshes the built-in `yt-dlp` baseline (SHA-256 pinned, so a fresh install
+works before any update runs) and moves to FFmpeg 7.1. The `yt-dlp` update check
+now waits for the first frame and can never swap the engine under a running
+download. The About page shows the installed `yt-dlp` version, and automatic
+GitHub update checks are on by default (never in F-Droid builds).
+
+## v2.2.0
+
+Added an in-app stream sniffer, a pre-flight stream classifier with timed live
+DVR recording, atomic checkpoint resume with adaptive throttling recovery in
+Ghost, and an M3 Expressive UI polish pass.

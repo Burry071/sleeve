@@ -97,13 +97,20 @@ of guessing.
   happen only after both.
 - Releases are tags only. Do not bump the version or tag a release in a pull
   request.
+- Run the checks in [docs/testing.md](docs/testing.md) and put the real counts
+  in the pull request. The [pull request template](.github/pull_request_template.md)
+  asks for them, and for a plain list of what you did not run (R8, a real phone).
+- [AGENTS.md](AGENTS.md) has the rules each change is reviewed against. They
+  apply to people and to AI agents alike.
 
 ## Commit messages
 
-A short imperative subject that says what the commit does — `Fix stale
-notification after task delete`, not `fixed stuff` and not `feat: ...`. No
-type prefixes. One change per commit. Add a body only when the reason for the
-change is not obvious from the diff, and use it to explain why, not what.
+Use [Conventional Commits](https://www.conventionalcommits.org/): a type, then a
+short imperative subject that says what the commit does, such as
+`fix(downloads): keep one retry button per failed card`, not `fixed stuff`. Use
+`fix`, `feat`, `docs`, `build`, or `chore`. One change per commit. Add a body
+only when the reason for the change is not obvious from the diff, and use it to
+explain why, not what. Stage files by name.
 
 ## AI assistance
 
