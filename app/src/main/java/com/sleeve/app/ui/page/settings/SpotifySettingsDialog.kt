@@ -27,7 +27,7 @@ import com.sleeve.app.util.SPOTIFY_CLIENT_ID
 import com.sleeve.app.util.SPOTIFY_CLIENT_SECRET
 
 /**
- * Credentials for the Spotify metadata resolver (spotDL pattern — Spotify is
+ * Credentials for the Spotify metadata resolver (Spotify is
  * used for metadata only; audio is fetched from YouTube via yt-dlp). Free
  * client credentials: developer.spotify.com dashboard.
  */
@@ -44,11 +44,10 @@ fun SpotifyCredentialsDialog(onDismissRequest: () -> Unit = {}) {
             Column {
                 Text(
                     text =
-                        "Spotify playlists are resolved for metadata and matched on " +
-                            "YouTube (spotDL pattern). Sleeve tries public " +
-                            "no-login endpoints first; if your network is blocked, " +
-                            "paste free client credentials from " +
-                            "developer.spotify.com for a guaranteed path.",
+                        "Sleeve reads track names from Spotify and downloads the audio from " +
+                            "YouTube. Your own client ID and secret from " +
+                            "developer.spotify.com are optional; add them if playlists " +
+                            "do not load.",
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 6,
                     overflow = TextOverflow.Ellipsis,

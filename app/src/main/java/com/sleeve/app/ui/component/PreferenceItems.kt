@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -828,7 +829,8 @@ fun PreferenceSubtitle(
     text: String,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(start = 16.dp, top = 20.dp, bottom = 8.dp),
-    color: Color = MaterialTheme.colorScheme.primary,
+    // Pulled toward the body text colour: the raw accent is too pale on a cream surface.
+    color: Color = lerp(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onSurface, 0.35f),
 ) {
     Text(
         text = text,

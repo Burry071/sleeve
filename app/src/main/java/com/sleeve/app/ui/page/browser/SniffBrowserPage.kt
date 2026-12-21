@@ -42,7 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.RemoveModerator
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
@@ -455,7 +455,7 @@ fun SniffBrowserPage(
                             Icon(
                                 imageVector =
                                     if (adBlockEnabled) Icons.Rounded.Shield
-                                    else Icons.Outlined.Shield,
+                                    else Icons.Outlined.RemoveModerator,
                                 contentDescription =
                                     stringResource(
                                         if (adBlockEnabled) R.string.browser_adblock_on
@@ -898,7 +898,7 @@ private fun BrowserEmptyOverlay(
                             Icon(
                                 imageVector =
                                     if (adBlockEnabled) Icons.Rounded.Shield
-                                    else Icons.Outlined.Shield,
+                                    else Icons.Outlined.RemoveModerator,
                                 contentDescription = null,
                                 tint =
                                     if (adBlockEnabled)
@@ -921,17 +921,14 @@ private fun BrowserEmptyOverlay(
                         }
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.browser_non_drm_note),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
+                    // A note, not a control: plain muted text so it is not read as another chip.
+                    Text(
+                        text = stringResource(R.string.browser_non_drm_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    )
                 }
             },
         )

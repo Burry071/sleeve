@@ -247,8 +247,6 @@ fun NetworkPreferences(navigateToCookieProfilePage: () -> Unit = {}, onNavigateB
                     }
                 }
 
-                item { PreferenceSubtitle(text = stringResource(id = R.string.advanced_settings)) }
-
                 item {
                     PreferencesGroupCard {
                     PreferenceSwitchWithDivider(

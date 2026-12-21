@@ -12,7 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NewLabel
 import androidx.compose.material3.CircularProgressIndicator
@@ -430,7 +430,7 @@ private fun ConfigurePage(
                 Header(
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                     title = stringResource(R.string.settings_before_download),
-                    icon = Icons.Outlined.DoneAll,
+                    icon = Icons.Outlined.Tune,
                 )
                 DrawerSheetSubtitle(text = stringResource(id = R.string.download_type))
                 DownloadTypeSelectionGroup(
@@ -629,7 +629,7 @@ fun ConfigurePagePlaylistVariant(
                 Header(
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                     title = stringResource(R.string.settings_before_download),
-                    icon = Icons.Outlined.DoneAll,
+                    icon = Icons.Outlined.Tune,
                 )
                 DrawerSheetSubtitle(text = stringResource(id = R.string.download_type))
                 DownloadTypeSelectionGroup(
