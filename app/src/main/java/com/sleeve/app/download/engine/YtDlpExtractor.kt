@@ -2,6 +2,7 @@ package com.sleeve.app.download.engine
 
 import android.util.Log
 import androidx.annotation.CheckResult
+import com.sleeve.app.App
 import com.sleeve.app.R
 import com.sleeve.app.download.model.DownloadPreferences
 import com.sleeve.app.download.model.DownloadPreferencesFactory
@@ -11,6 +12,7 @@ import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.USER_AGENT
 import com.sleeve.app.util.VideoInfo
 import com.sleeve.app.util.YoutubeDLInfo
+import com.sleeve.app.util.isYouTubeUrl
 import com.sleeve.app.util.ytdlpEngineGate
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -304,6 +306,15 @@ internal object YtDlpExtractor {
                 "extraction failed${clients?.let { " (client $it)" } ?: ""}, " +
                     "ladder continues: ${redactUrls(GuardProxy.redact(lastFailure?.message.orEmpty()).take(160))}",
             )
+        }
+        // A YouTube read that failed on every client is blamed on yt-dlp unless the JavaScript
+        // runtime it needs is itself broken.
+        if (isYouTubeUrl(url)) {
+            JsEngineProbe.forApp(App.context).brokenReason()?.let {
+                return Result.failure(
+                    JsRuntimeUnavailableException(it, lastFailure?.let { f -> GuardProxy.redactFailure(f) })
+                )
+            }
         }
         return Result.failure(
             lastFailure?.let { GuardProxy.redactFailure(it) }
