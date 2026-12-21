@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -77,9 +78,249 @@ object AppUpdateManager {
     val state: StateFlow<State> = mutableState.asStateFlow()
 
     private const val CHECK_INTERVAL_MS = 30 * 60 * 1000L
+    private const val MAX_RATE_LIMIT_BACKOFF_MS = 60 * 60 * 1000L
+    private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+    private const val MAX_ERROR_BYTES = 8 * 1024
     @Volatile private var lastCheckAt = 0L
     @Volatile private var lastNotifiedVersion: String? = null
     @Volatile private var downloadCancelled = false
+
+    internal class ReleaseCache(private val dir: File) {
+        private val cacheFile: File
+            get() = File(dir, "releases.cache")
+
+        private val rateLimitFile: File
+            get() = File(dir, "rate_limit_until")
+
+        data class Entry(val etag: String, val body: String)
+
+        fun read(): Entry? {
+            val raw = runCatching { cacheFile.takeIf { it.isFile }?.readText() }.getOrNull() ?: return null
+            val nl = raw.indexOf('\n')
+            if (nl <= 0) return null
+            val etag = sanitizeEtag(raw.substring(0, nl)) ?: return null
+            val body = raw.substring(nl + 1).takeIf { it.isNotBlank() } ?: return null
+            return Entry(etag, body)
+        }
+
+        fun write(etag: String, body: String) {
+            val clean = sanitizeEtag(etag) ?: return
+            if (body.isBlank()) return
+            dir.mkdirs()
+            val payload = "$clean\n$body"
+            val tmp = File(dir, "${cacheFile.name}.tmp")
+            tmp.writeText(payload)
+            if (!tmp.renameTo(cacheFile)) {
+                cacheFile.writeText(payload)
+                tmp.delete()
+            }
+        }
+
+        fun clear() {
+            runCatching { cacheFile.delete() }
+            runCatching { File(dir, "${cacheFile.name}.tmp").delete() }
+        }
+
+        fun writeRateLimitUntil(untilMs: Long, nowMs: Long = System.currentTimeMillis()) {
+            val bounded = untilMs.coerceAtMost(nowMs + MAX_RATE_LIMIT_BACKOFF_MS)
+            if (bounded <= nowMs) return
+            dir.mkdirs()
+            val tmp = File(dir, "${rateLimitFile.name}.tmp")
+            tmp.writeText(bounded.toString())
+            if (!tmp.renameTo(rateLimitFile)) {
+                rateLimitFile.writeText(bounded.toString())
+                tmp.delete()
+            }
+        }
+
+        fun readRateLimitUntil(nowMs: Long = System.currentTimeMillis()): Long {
+            val raw =
+                runCatching { rateLimitFile.takeIf { it.isFile }?.readText()?.trim() }
+                    .getOrNull()
+                    ?.toLongOrNull() ?: return 0L
+            if (raw <= nowMs) {
+                clearRateLimit()
+                return 0L
+            }
+            return raw.coerceAtMost(nowMs + MAX_RATE_LIMIT_BACKOFF_MS)
+        }
+
+        fun clearRateLimit() {
+            runCatching { rateLimitFile.delete() }
+            runCatching { File(dir, "${rateLimitFile.name}.tmp").delete() }
+        }
+    }
+
+    internal fun userAgent(versionName: String = BuildConfig.VERSION_NAME): String {
+        val ver = versionName.trim().ifEmpty { "0" }
+        return "Sleeve/$ver (https://github.com/$REPO)"
+    }
+
+    internal fun sanitizeEtag(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.any { it.code < 0x20 || it.code == 0x7f }) return null
+        return trimmed
+    }
+
+    internal fun shouldShowBanner(state: State, showFailure: Boolean): Boolean =
+        when (state) {
+            is State.Available, is State.Downloading, is State.Ready -> true
+            is State.Failed -> showFailure
+            else -> false
+        }
+
+    fun dismissFailure() {
+        mutableState.update { current -> if (current is State.Failed) State.Idle else current }
+    }
+
+    internal fun setStateForTest(state: State) {
+        mutableState.value = state
+    }
+
+    private fun isRateLimitResponse(
+        code: Int,
+        remaining: String?,
+        waitSeconds: Long?,
+        errorBody: String?,
+    ): Boolean =
+        code == 429 ||
+            (code == 403 &&
+                (remaining?.trim() == "0" ||
+                    waitSeconds != null ||
+                    errorBody?.contains("rate limit", ignoreCase = true) == true ||
+                    errorBody?.contains("too many", ignoreCase = true) == true))
+
+    internal fun formatApiErrorMessage(
+        code: Int,
+        remaining: String? = null,
+        resetEpochSec: String? = null,
+        retryAfter: String? = null,
+        errorBody: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val waitSeconds = parseWaitSeconds(retryAfter, resetEpochSec, nowMs)
+        val isRateLimited = isRateLimitResponse(code, remaining, waitSeconds, errorBody)
+        return when {
+            isRateLimited -> {
+                if (waitSeconds != null && waitSeconds >= 60L) {
+                    val minutes = ((waitSeconds + 59L) / 60L).coerceIn(1L, 60L)
+                    "GitHub rate limit reached. Try again in $minutes min."
+                } else {
+                    "GitHub rate limit reached. Try again shortly."
+                }
+            }
+            code == 403 -> "GitHub blocked the update check (HTTP 403). Try again later."
+            code in 500..599 -> "GitHub is temporarily unavailable (HTTP $code). Try again later."
+            else -> "Could not check for updates (HTTP $code)."
+        }
+    }
+
+    private fun parseWaitSeconds(
+        retryAfter: String?,
+        resetEpochSec: String?,
+        nowMs: Long,
+    ): Long? {
+        val retrySec = retryAfter?.trim()?.toLongOrNull()?.takeIf { it > 0L }
+        if (retrySec != null) return retrySec
+        val resetSec = resetEpochSec?.trim()?.toLongOrNull() ?: return null
+        val diff = resetSec - (nowMs / 1000L)
+        return diff.takeIf { it > 0L }
+    }
+
+    private fun readTextCapped(stream: java.io.InputStream, maxBytes: Int): String {
+        val buf = ByteArray(8 * 1024)
+        val out = java.io.ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+            if (total >= maxBytes) break
+        }
+        return out.toByteArray().decodeToString()
+    }
+
+    internal fun fetchReleases(
+        apiUrl: String,
+        cache: ReleaseCache,
+        versionName: String = BuildConfig.VERSION_NAME,
+        nowMs: Long = System.currentTimeMillis(),
+        allowCorruptCacheRetry: Boolean = true,
+    ): List<JsonObject> {
+        val cached = cache.read()
+        val conn = URL(apiUrl).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("User-Agent", userAgent(versionName))
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            if (cached != null) {
+                conn.setRequestProperty("If-None-Match", cached.etag)
+            }
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                if (cached != null) {
+                    val parsed =
+                        runCatching {
+                            Json.parseToJsonElement(cached.body).jsonArray.map { it.jsonObject }
+                        }
+                    if (parsed.isSuccess) {
+                        cache.clearRateLimit()
+                        val refreshedEtag = sanitizeEtag(conn.getHeaderField("ETag"))
+                        if (refreshedEtag != null && refreshedEtag != cached.etag) {
+                            cache.write(refreshedEtag, cached.body)
+                        }
+                        return parsed.getOrThrow()
+                    }
+                    cache.clear()
+                    if (allowCorruptCacheRetry) {
+                        return fetchReleases(
+                            apiUrl = apiUrl,
+                            cache = cache,
+                            versionName = versionName,
+                            nowMs = nowMs,
+                            allowCorruptCacheRetry = false,
+                        )
+                    }
+                }
+                error(formatApiErrorMessage(code = code, nowMs = nowMs))
+            }
+            if (code !in 200..299) {
+                val remaining = conn.getHeaderField("X-RateLimit-Remaining")
+                val resetEpochSec = conn.getHeaderField("X-RateLimit-Reset")
+                val retryAfter = conn.getHeaderField("Retry-After")
+                val errorBody =
+                    runCatching { conn.errorStream?.use { readTextCapped(it, MAX_ERROR_BYTES) } }
+                        .getOrNull()
+                val waitSeconds = parseWaitSeconds(retryAfter, resetEpochSec, nowMs)
+                if (isRateLimitResponse(code, remaining, waitSeconds, errorBody)) {
+                    val untilMs =
+                        nowMs + ((waitSeconds ?: 15L * 60L) * 1000L).coerceAtMost(MAX_RATE_LIMIT_BACKOFF_MS)
+                    cache.writeRateLimitUntil(untilMs, nowMs)
+                }
+                error(
+                    formatApiErrorMessage(
+                        code = code,
+                        remaining = remaining,
+                        resetEpochSec = resetEpochSec,
+                        retryAfter = retryAfter,
+                        errorBody = errorBody,
+                        nowMs = nowMs,
+                    )
+                )
+            }
+            val body = conn.inputStream.use { readTextCapped(it, MAX_RESPONSE_BYTES) }
+            val releases = Json.parseToJsonElement(body).jsonArray.map { it.jsonObject }
+            cache.clearRateLimit()
+            sanitizeEtag(conn.getHeaderField("ETag"))?.let { etag ->
+                cache.write(etag, body)
+            }
+            return releases
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     /** A transient service (e.g. a duplicate start while the first is still
      * tearing down) must not run — or announce — a second transfer for the
@@ -241,7 +482,13 @@ object AppUpdateManager {
     suspend fun checkIfStale(context: Context) {
         if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
         restoreReadyDownload(context)
-        if (System.currentTimeMillis() - lastCheckAt < CHECK_INTERVAL_MS) return
+        val now = System.currentTimeMillis()
+        if (now - lastCheckAt < CHECK_INTERVAL_MS) return
+        val rateLimited =
+            withContext(Dispatchers.IO) {
+                ReleaseCache(File(context.cacheDir, "app_update")).readRateLimitUntil(now) > now
+            }
+        if (rateLimited) return
         check(context)
     }
 
@@ -310,13 +557,12 @@ object AppUpdateManager {
         mutableState.value = State.Checking
         withContext(Dispatchers.IO) {
             runCatching {
-                val installed =
-                    parseVersionOrNull(
-                        context.packageManager
-                            .getPackageInfo(context.packageName, 0)
-                            .versionName
-                            .orEmpty(),
-                    ) ?: VersionTuple(0, 0, 0, 4, 0)
+                val installedRaw =
+                    context.packageManager
+                        .getPackageInfo(context.packageName, 0)
+                        .versionName
+                        .orEmpty()
+                val installed = parseVersionOrNull(installedRaw) ?: VersionTuple(0, 0, 0, 4, 0)
                 val supportedAbis = Build.SUPPORTED_ABIS.toList()
 
                 // A finished download the installed build already covers is
@@ -331,14 +577,13 @@ object AppUpdateManager {
                     }
                 }
 
-                val conn = URL(API_URL).openConnection() as HttpURLConnection
-                conn.connectTimeout = 15_000
-                conn.readTimeout = 15_000
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                val code = conn.responseCode
-                if (code !in 200..299) error("GitHub API returned $code")
-                val body = conn.inputStream.use { it.readBytes().decodeToString() }
-                val releases = Json.parseToJsonElement(body).jsonArray.map { it.jsonObject }
+                val cache = ReleaseCache(File(context.cacheDir, "app_update"))
+                val releases =
+                    fetchReleases(
+                        apiUrl = API_URL,
+                        cache = cache,
+                        versionName = installedRaw.ifBlank { BuildConfig.VERSION_NAME },
+                    )
 
                 // /releases/latest is a single pointer: a tag that is not a
                 // version (or a release without an installable APK) silently
@@ -450,6 +695,7 @@ object AppUpdateManager {
                             conn.connectTimeout = 15_000
                             conn.readTimeout = 30_000
                             conn.instanceFollowRedirects = true
+                            conn.setRequestProperty("User-Agent", userAgent())
                             val total = conn.contentLengthLong
                             conn.inputStream.use { input ->
                                 part.outputStream().use { output ->

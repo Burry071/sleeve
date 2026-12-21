@@ -88,7 +88,8 @@ fun UpdatePage(onNavigateBack: () -> Unit) {
                 if (BuildConfig.ENABLE_IN_APP_UPDATER) {
                     item {
                         UpdateBanner(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                            showFailure = true,
                         )
                     }
                 }

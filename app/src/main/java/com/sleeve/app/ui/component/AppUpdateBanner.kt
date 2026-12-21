@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,18 +21,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,31 +64,59 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun UpdateBanner(modifier: Modifier = Modifier) {
+fun UpdateBanner(
+    modifier: Modifier = Modifier,
+    showFailure: Boolean = false,
+    onDismissFailure: () -> Unit = AppUpdateManager::dismissFailure,
+) {
     if (!BuildConfig.ENABLE_IN_APP_UPDATER) return
     val state by AppUpdateManager.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val visible =
-        when (val s = state) {
-            is State.Available, is State.Downloading, is State.Ready, is State.Failed -> true
-            else -> false
+    val visible = AppUpdateManager.shouldShowBanner(state, showFailure)
+    var useErrorStyle by remember { mutableStateOf(false) }
+    if (state is State.Failed) {
+        useErrorStyle = true
+    } else if (state !is State.Idle) {
+        useErrorStyle = false
+    }
+
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(state is State.Failed) {
+        if (state !is State.Failed && dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
         }
+    }
+    LaunchedEffect(dismissState.currentValue) {
+        if (state is State.Failed && dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            onDismissFailure()
+        }
+    }
 
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(tween(240)) + fadeIn(tween(240)),
         exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
-        modifier = modifier,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = state is State.Failed,
+            enableDismissFromEndToStart = state is State.Failed,
+            backgroundContent = { Box(Modifier.fillMaxWidth()) },
+            modifier = modifier.fillMaxWidth(),
         ) {
-            AnimatedContent(
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color =
+                    if (useErrorStyle) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.primaryContainer,
+                contentColor =
+                    if (useErrorStyle) MaterialTheme.colorScheme.onErrorContainer
+                    else MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                AnimatedContent(
                 targetState = state,
                 // contentKey on the state class: progress ticks must not re-run
                 // the whole transition, only real state changes should.
@@ -210,15 +248,36 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         Column(
                             modifier =
                                 Modifier.fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(start = 16.dp, top = 6.dp, end = 6.dp, bottom = 10.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.app_update_banner_failed, s.message),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_update_banner_failed, s.message),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                                )
+                                IconButton(
+                                    onClick = onDismissFailure,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.close),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(4.dp))
                             FilledTonalButton(
                                 onClick = { scope.launch { AppUpdateManager.check(context) } },
+                                colors =
+                                    ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError,
+                                    ),
                                 interactionSource = interaction,
                                 modifier = Modifier.pressScale(interaction),
                             ) {
@@ -230,6 +289,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                     else -> {}
                 }
             }
+        }
         }
     }
 }
