@@ -1,13 +1,13 @@
-# Native binaries in git (~30 MB)
+# Native binaries in git (~26 MB)
 
 `app/src/main/jniLibs/` currently vendors:
 
 | ABI | Files (approx) |
 | --- | --- |
-| `arm64-v8a` | `libnm3u8dlre.so`, `libc++_shared.so` |
+| `arm64-v8a` | `libnm3u8dlre.so` |
 | `x86_64` | `libnm3u8dlre.so` |
 
-Together they are roughly 30 MB of checked-in ELF blobs. This PR does **not**
+Together they are roughly 26 MB of checked-in ELF blobs. This PR does **not**
 move or rewrite them (history and clone cost stay as they are). Recommended
 follow-up, in order of preference:
 
@@ -41,3 +41,30 @@ updating `ABI_FILTERS` / Chaquopy / release matrix together.
 
 - No `git filter-repo` / LFS migrate here (would rewrite history).
 - No ABI set changes (would break existing update channels and emulator CI).
+## Why there is no `libc++_shared.so` here
+
+An arm64-only `libc++_shared.so` (NDK r28, unstripped) used to sit beside `libnm3u8dlre.so`. It was
+removed because nothing loads it:
+
+- `libnm3u8dlre.so` has no `libc++_shared.so` in its `DT_NEEDED` (`readelf -d`: `libdl`, `libz`,
+  `liblog`, `libm`, `libc`), on both ABIs.
+- The only shipped library that needs it, `libaria2c.so`, runs as a child process whose search path
+  is youtubedl-android's extracted `usr/lib` directories (`LD_LIBRARY_PATH`), never the app's
+  native library directory. The aria2c and python payloads (`libaria2c.zip.so`,
+  `libpython.zip.so`) each carry their own `usr/lib/libc++_shared.so` for arm64-v8a and x86_64.
+- x86_64 never had a copy and runs the same way.
+
+## `libqjs.so`
+
+The app does not bundle `libqjs.so` (no QuickJS binary is in `jniLibs/` or in the
+youtubedl-android 0.18.0 archives). `JsEngineProbe` runs `libqjs.so --help` once per process if the
+file is ever present in the native library directory. A missing file is "not bundled" and is never
+reported; a file that cannot run is reported when a YouTube read fails.
+
+## 16 KB page alignment
+
+`scripts/check_elf_alignment.py <apk>` exits 1 when a `lib/arm64-v8a` or `lib/x86_64` library in the
+APK has a LOAD segment aligned below `0x4000`. It is not a CI step yet. Today `libnm3u8dlre.so`
+(both ABIs) and `libmmkv.so` (from the MMKV dependency) have LOAD alignment `0x1000` and fail it.
+`libnm3u8dlre.so` has to be rebuilt with `-Wl,-z,max-page-size=16384`; `libmmkv.so` needs a
+dependency release built for 16 KB pages. Add the script to the `build` job once both pass.
