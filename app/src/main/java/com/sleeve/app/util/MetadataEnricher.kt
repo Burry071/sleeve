@@ -1,0 +1,356 @@
+package com.sleeve.app.util
+
+import com.sleeve.app.download.Task
+import com.sleeve.app.download.engine.SsrfFilteringDns
+import com.sleeve.app.download.engine.isSafeRemoteUrl
+import java.net.URLEncoder
+import java.text.Normalizer
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Fail-open catalogue enrichment for non-Audible music tracks before matching.
+ *
+ * Queries public, unauthenticated Deezer Search and iTunes Search endpoints
+ * with a short timeout and zero retries to fill missing matching fields
+ * (`isrc`, `album`, `durationMs`, `cover`) without overwriting existing
+ * catalogue values or holding a track when any network lookup fails.
+ */
+internal object MetadataEnricher {
+
+    internal const val DEEZER_SEARCH_URL = "https://api.deezer.com/search"
+    internal const val ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+    internal const val REQUEST_TIMEOUT_MS = 3_500L
+    private const val MAX_RESULTS = 5
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val defaultHttpClient: OkHttpClient by lazy {
+        buildHttpClient(timeoutMs = REQUEST_TIMEOUT_MS, enforceSsrfDns = true)
+    }
+
+    internal fun buildHttpClient(
+        timeoutMs: Long = REQUEST_TIMEOUT_MS,
+        enforceSsrfDns: Boolean = true,
+    ): OkHttpClient =
+        OkHttpClient.Builder()
+            .apply { if (enforceSsrfDns) dns(SsrfFilteringDns) }
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+
+    internal data class Candidate(
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val durationMs: Long = 0L,
+        val cover: String = "",
+        val isrc: String = "",
+    )
+
+    private val AUDIBLE_PROVIDER = "audible"
+    private val ISRC_FORMAT = Regex("^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
+    private val DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val NON_WORD = Regex("[^\\p{L}\\p{N}\\s]")
+    private val BRACKETED_FEAT =
+        Regex("""[\(\[](?:feat\.?|ft\.?|featuring|with)\b[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE)
+    private val TRAILING_FEAT =
+        Regex("""\s+(?:feat\.?|ft\.?|featuring)\b.*$""", RegexOption.IGNORE_CASE)
+    private val ARTIST_DELIMITERS =
+        Regex("""\s*(?:,|;|&|\bx\b|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b)\s*""", RegexOption.IGNORE_CASE)
+    private val VERSION_MODIFIERS =
+        setOf("remix", "live", "acoustic", "karaoke", "instrumental", "cover", "sped", "slowed", "demo")
+    private val TRIBUTE_MARKERS = setOf("tribute", "karaoke", "cover")
+
+    internal fun needsEnrichment(metadata: Task.TypeInfo.MetadataTrack): Boolean {
+        if (metadata.provider.equals(AUDIBLE_PROVIDER, ignoreCase = true)) return false
+        if (metadata.title.isBlank() || metadata.artist.isBlank()) return false
+        return metadata.isrc.isBlank() || metadata.durationMs <= 0L
+    }
+
+    internal fun enrichIfNeeded(
+        metadata: Task.TypeInfo.MetadataTrack,
+        deezerBaseUrl: String = DEEZER_SEARCH_URL,
+        itunesBaseUrl: String = ITUNES_SEARCH_URL,
+        httpClient: OkHttpClient = defaultHttpClient,
+        enforceSsrfCheck: Boolean = true,
+    ): Task.TypeInfo.MetadataTrack {
+        if (!needsEnrichment(metadata)) return metadata
+
+        val primaryArtist = extractArtists(metadata.artist).firstOrNull().orEmpty()
+        val query = listOf(primaryArtist, metadata.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+        if (query.isBlank()) return metadata
+
+        var current = metadata
+
+        val deezerUrl = buildDeezerUrl(deezerBaseUrl, query)
+        val deezerCandidates =
+            fetchJson(deezerUrl, httpClient, enforceSsrfCheck)?.let(::parseDeezerCandidates).orEmpty()
+        pickBestCandidate(current, deezerCandidates)?.let { match ->
+            current = mergeMissingFields(current, match)
+        }
+
+        if (needsFollowUp(current)) {
+            val itunesUrl = buildItunesUrl(itunesBaseUrl, query)
+            val itunesCandidates =
+                fetchJson(itunesUrl, httpClient, enforceSsrfCheck)?.let(::parseItunesCandidates).orEmpty()
+            pickBestCandidate(current, itunesCandidates)?.let { match ->
+                current = mergeMissingFields(current, match)
+            }
+        }
+
+        return current
+    }
+
+    private fun needsFollowUp(metadata: Task.TypeInfo.MetadataTrack): Boolean =
+        metadata.isrc.isBlank() ||
+            metadata.durationMs <= 0L ||
+            metadata.album.isBlank() ||
+            metadata.cover.isBlank()
+
+    internal fun buildDeezerUrl(baseUrl: String, query: String): String {
+        val separator = if ('?' in baseUrl) '&' else '?'
+        return "$baseUrl${separator}q=${urlEncode(query)}&limit=$MAX_RESULTS"
+    }
+
+    internal fun buildItunesUrl(baseUrl: String, query: String): String {
+        val separator = if ('?' in baseUrl) '&' else '?'
+        return "$baseUrl${separator}term=${urlEncode(query)}&media=music&entity=song&limit=$MAX_RESULTS"
+    }
+
+    private fun urlEncode(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    private fun fetchJson(
+        url: String,
+        httpClient: OkHttpClient,
+        enforceSsrfCheck: Boolean,
+    ): String? {
+        if (enforceSsrfCheck && !isSafeRemoteUrl(url)) return null
+        return runCatching {
+            val request =
+                Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Sleeve/1.0")
+                    .header("Accept", "application/json")
+                    .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null else response.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    internal fun parseDeezerCandidates(body: String): List<Candidate> {
+        val data =
+            runCatching { json.parseToJsonElement(body).jsonObject["data"]?.jsonArray }
+                .getOrNull()
+                ?: return emptyList()
+        return data.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val artistObj = obj["artist"] as? JsonObject
+            val albumObj = obj["album"] as? JsonObject
+            val title =
+                obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    .ifBlank { obj["title_short"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty() }
+            if (title.isBlank()) return@mapNotNull null
+            val artist = artistObj?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val album = albumObj?.get("title")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val durationSec = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+            val durationMs = if (durationSec > 0L) durationSec * 1_000L else 0L
+            val cover =
+                listOf("cover_xl", "cover_big", "cover_medium", "cover")
+                    .firstNotNullOfOrNull { key ->
+                        albumObj?.get(key)?.jsonPrimitive?.contentOrNull?.trim()
+                            ?.takeIf(::isSafeHttpsUrl)
+                    }
+                    .orEmpty()
+            val isrc =
+                normalizeIsrc(obj["isrc"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            Candidate(
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                cover = cover,
+                isrc = isrc,
+            )
+        }
+    }
+
+    internal fun parseItunesCandidates(body: String): List<Candidate> {
+        val results =
+            runCatching { json.parseToJsonElement(body).jsonObject["results"]?.jsonArray }
+                .getOrNull()
+                ?: return emptyList()
+        return results.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val title = obj["trackName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (title.isBlank()) return@mapNotNull null
+            val artist = obj["artistName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val album = obj["collectionName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val durationMs = (obj["trackTimeMillis"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
+            val cover =
+                obj["artworkUrl100"]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf(::isSafeHttpsUrl)
+                    .orEmpty()
+            Candidate(
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                cover = cover,
+                isrc = "",
+            )
+        }
+    }
+
+    internal fun mergeMissingFields(
+        metadata: Task.TypeInfo.MetadataTrack,
+        candidate: Candidate,
+    ): Task.TypeInfo.MetadataTrack =
+        metadata.copy(
+            album = metadata.album.ifBlank { candidate.album },
+            durationMs = if (metadata.durationMs > 0L) metadata.durationMs else candidate.durationMs,
+            cover = metadata.cover.ifBlank { candidate.cover },
+            isrc = metadata.isrc.ifBlank { candidate.isrc },
+        )
+
+    internal fun pickBestCandidate(
+        metadata: Task.TypeInfo.MetadataTrack,
+        candidates: List<Candidate>,
+    ): Candidate? {
+        var bestCandidate: Candidate? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (candidate in candidates) {
+            val score = scoreAcceptableMatch(metadata, candidate) ?: continue
+            if (score > bestScore) {
+                bestScore = score
+                bestCandidate = candidate
+            }
+        }
+        return bestCandidate
+    }
+
+    /**
+     * Returns a ranking score when [candidate] strictly matches title, primary
+     * artist, and duration (when known), or `null` when the candidate is too
+     * uncertain to trust.
+     */
+    internal fun scoreAcceptableMatch(
+        metadata: Task.TypeInfo.MetadataTrack,
+        candidate: Candidate,
+    ): Double? {
+        if (!titlesMatch(metadata.title, candidate.title)) return null
+        if (!artistsMatch(metadata.artist, candidate.artist)) return null
+        if (metadata.durationMs > 0L && candidate.durationMs > 0L) {
+            val toleranceMs = maxOf(6_000L, minOf(15_000L, metadata.durationMs / 10L))
+            if (abs(metadata.durationMs - candidate.durationMs) > toleranceMs) return null
+        }
+
+        var score = 0.0
+        if (normalizeText(metadata.title) == normalizeText(candidate.title)) score += 40.0 else score += 20.0
+        if (candidate.isrc.isNotBlank()) score += 30.0
+        if (candidate.album.isNotBlank()) score += 10.0
+        if (candidate.cover.isNotBlank()) score += 5.0
+        if (metadata.durationMs > 0L && candidate.durationMs > 0L) {
+            val diffSec = abs(metadata.durationMs - candidate.durationMs) / 1000.0
+            score += (15.0 - diffSec).coerceAtLeast(0.0)
+        }
+        return score
+    }
+
+    private fun titlesMatch(expectedTitle: String, candidateTitle: String): Boolean {
+        val expectedAllTokens = tokenize(expectedTitle)
+        val candidateAllTokens = tokenize(candidateTitle)
+        if (expectedAllTokens.isEmpty() || candidateAllTokens.isEmpty()) return false
+
+        // Reject live/remix/cover/instrumental mismatches unless the catalogue track asks for them.
+        val expectedModifiers = expectedAllTokens.intersect(VERSION_MODIFIERS)
+        val candidateModifiers = candidateAllTokens.intersect(VERSION_MODIFIERS)
+        if ((candidateModifiers - expectedModifiers).isNotEmpty()) return false
+
+        val expectedCoreTokens = tokenize(stripFeature(expectedTitle)).ifEmpty { expectedAllTokens }
+        val candidateCoreTokens = tokenize(stripFeature(candidateTitle)).ifEmpty { candidateAllTokens }
+
+        if (expectedCoreTokens == candidateCoreTokens) return true
+
+        val expectedSet = expectedCoreTokens.toSet()
+        val candidateSet = candidateCoreTokens.toSet()
+        val intersection = expectedSet.intersect(candidateSet).size
+        val union = expectedSet.union(candidateSet).size
+        val jaccard = intersection.toDouble() / union.coerceAtLeast(1)
+        if (jaccard >= 0.75) return true
+
+        val minSize = minOf(expectedSet.size, candidateSet.size)
+        val maxSize = maxOf(expectedSet.size, candidateSet.size)
+        val ratio = minSize.toDouble() / maxSize.coerceAtLeast(1)
+        return (expectedSet.all { it in candidateSet } || candidateSet.all { it in expectedSet }) && ratio >= 0.6
+    }
+
+    private fun artistsMatch(expectedArtist: String, candidateArtist: String): Boolean {
+        val expectedArtists = extractArtists(expectedArtist)
+        val candidateArtists = extractArtists(candidateArtist)
+        val primary = expectedArtists.firstOrNull()?.takeIf { it.isNotBlank() } ?: return false
+        if (candidateArtists.isEmpty()) return false
+
+        val expectedAllTokens = tokenize(expectedArtist).toSet()
+        val candidateAllTokens = tokenize(candidateArtist).toSet()
+        if ((candidateAllTokens.intersect(TRIBUTE_MARKERS) - expectedAllTokens.intersect(TRIBUTE_MARKERS)).isNotEmpty()) {
+            return false
+        }
+
+        val primaryTokens = tokenize(primary).toSet()
+        if (primaryTokens.isEmpty()) return false
+
+        return candidateArtists.any { cand ->
+            val candNorm = normalizeText(cand)
+            val primaryNorm = normalizeText(primary)
+            if (candNorm == primaryNorm) return@any true
+            val candTokens = tokenize(cand).toSet()
+            if (candTokens.isEmpty()) return@any false
+            primaryTokens.all { it in candTokens } && candTokens.size <= primaryTokens.size + 2
+        }
+    }
+
+    private fun extractArtists(raw: String): List<String> =
+        raw.split(ARTIST_DELIMITERS)
+            .map { normalizeText(it) }
+            .filter { it.isNotBlank() }
+
+    private fun stripFeature(raw: String): String =
+        raw.replace(BRACKETED_FEAT, " ").replace(TRAILING_FEAT, " ")
+
+    private fun tokenize(raw: String): List<String> =
+        normalizeText(raw).split(' ').filter { it.isNotBlank() }
+
+    private fun normalizeText(raw: String): String {
+        val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFKD)
+        return DIACRITICS.replace(decomposed, "")
+            .lowercase(Locale.ROOT)
+            .let { NON_WORD.replace(it, " ") }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun normalizeIsrc(raw: String): String {
+        val cleaned = raw.trim().replace("-", "").uppercase(Locale.ROOT)
+        return if (ISRC_FORMAT.matches(cleaned)) cleaned else ""
+    }
+
+    private fun isSafeHttpsUrl(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true)
+}
