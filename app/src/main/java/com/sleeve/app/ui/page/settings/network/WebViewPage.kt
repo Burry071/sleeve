@@ -26,6 +26,9 @@ import com.google.accompanist.web.AccompanistWebViewClient
 import com.google.accompanist.web.WebView
 import com.google.accompanist.web.rememberWebViewState
 import com.google.android.material.R
+import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.PreferenceUtil.updateString
+import com.sleeve.app.util.USER_AGENT_STRING
 import com.sleeve.app.util.connectWithDelimiter
 
 private val ALLOWED_WEBVIEW_SCHEMES = setOf("http", "https")
@@ -151,6 +154,9 @@ fun WebViewPage(cookiesViewModel: CookiesViewModel, onDismissRequest: () -> Unit
                         allowContentAccess = false
                     }
                     cookieManager.setAcceptThirdPartyCookies(this, true)
+                    DownloadUtil.sanitizeUserAgentHeader(settings.userAgentString.orEmpty())
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { USER_AGENT_STRING.updateString(it) }
                 }
             },
         )
