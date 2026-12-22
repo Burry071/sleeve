@@ -20,6 +20,7 @@ import com.sleeve.app.util.FileUtil.getSdcardTempDir
 import com.sleeve.app.util.OutputTemplate
 import com.sleeve.app.util.M4bPlan
 import com.sleeve.app.util.isNumberInRange
+import com.sleeve.app.util.sanitizeSegment
 import com.sleeve.app.util.ytdlpEngineGate
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -180,15 +181,22 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOption("-r", "${maxDownloadRate}K")
                         }
 
+                        val playlistSubdir =
+                            playlistSubdirectoryPrefix(
+                                videoInfoPlaylist = videoInfo.playlist,
+                                jobPlaylistTitle = job.playlistTitle,
+                                inPlaylist = job.playlistItem != 0 || job.playlistTrackIndex != 0,
+                                subdirectoryPlaylistTitle = subdirectoryPlaylistTitle,
+                            )
                         if (job.playlistItem != 0) {
                             addOption("--playlist-items", job.playlistItem)
-                            if (subdirectoryPlaylistTitle && !videoInfo.playlist.isNullOrEmpty()) {
-                                outputBuilder.append(PLAYLIST_TITLE_SUBDIRECTORY_PREFIX)
-                            }
                             //                    addOption("--compat-options",
                             // "no-youtube-unavailable-videos")
                         } else {
                             addOption("--no-playlist")
+                        }
+                        if (playlistSubdir.isNotEmpty()) {
+                            outputBuilder.append(playlistSubdir)
                         }
 
                         applyTransferOptions(
@@ -208,6 +216,8 @@ internal object YtDlpTransferEngine : TransferEngine {
                                 id = videoInfo.id,
                                 settings = settings,
                                 playlistUrl = job.playlistUrl,
+                                playlistTrackIndex = job.playlistTrackIndex,
+                                playlistTitle = videoInfo.playlist?.takeIf { it.isNotBlank() } ?: job.playlistTitle,
                             )
                         } else {
                             if (privateDirectory) pathBuilder.append(App.privateDownloadDir)
@@ -458,4 +468,22 @@ internal object YtDlpTransferEngine : TransferEngine {
         }
         return null
     }
+}
+
+internal fun playlistSubdirectoryPrefix(
+    videoInfoPlaylist: String?,
+    jobPlaylistTitle: String,
+    inPlaylist: Boolean,
+    subdirectoryPlaylistTitle: Boolean,
+): String {
+    if (!subdirectoryPlaylistTitle || !inPlaylist) return ""
+    if (!videoInfoPlaylist.isNullOrEmpty()) return PLAYLIST_TITLE_SUBDIRECTORY_PREFIX
+    val safeTitle =
+        sanitizeSegment(
+                jobPlaylistTitle,
+                collapseWhitespace = true,
+                trimWhitespace = true,
+            )
+            .replace("%", "%%")
+    return if (safeTitle.isNotEmpty()) "$safeTitle/" else ""
 }

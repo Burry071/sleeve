@@ -61,6 +61,8 @@ enum class ErrorReason {
 enum class CompletedNote {
     /** The chaptered `.m4b` export failed; the audio file was kept. */
     M4B_NOT_EXPORTED,
+    /** FFmpeg metadata embedding failed; the media file was kept as downloaded. */
+    METADATA_NOT_EMBEDDED,
 }
 
 @Serializable

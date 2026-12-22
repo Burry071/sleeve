@@ -364,21 +364,16 @@ object DownloadUtil {
         onNote: (CompletedNote) -> Unit = {},
         /** Duration of the first published local file, measured before any move. */
         onLocalDurationMs: (Long) -> Unit = {},
+        /** 1-based playlist position even when [playlistItem] is 0 for ownUrl entries. */
+        playlistTrackIndex: Int = playlistItem,
+        /** Playlist title for ownUrl entries whose single-video fetch lacks `videoInfo.playlist`. */
+        playlistTitle: String = "",
     ): Result<List<String>> {
         if (videoInfo == null)
             return Result.failure(Throwable(context.getString(R.string.fetch_info_error_msg)))
 
-        // Direct-media items (gallery/embed/synth CDN links) ARE the final
-        // artifact: yt-dlp's thumbnail postprocessor errors on them
-        // ("Postprocessing: Error opening output files"), and a picture does
-        // not need a thumbnail of itself. Stripping the flags also lets the
-        // ghost handoff accept the task again when the user saves thumbnails.
-        val directItem = downloadPreferences.galleryDirect ||
-            videoInfo.extractorKey == "SleeveDirect"
         val downloadPreferences =
-            if (directItem)
-                downloadPreferences.copy(createThumbnail = false, embedThumbnail = false)
-            else downloadPreferences
+            resolveDirectItemThumbnailPreferences(videoInfo, downloadPreferences)
 
         if (!isActive()) return Result.failure(CancellationException("task canceled"))
 
@@ -408,6 +403,8 @@ object DownloadUtil {
                 m4bTagOverrides = m4bTagOverrides,
                 onNote = onNote,
                 onLocalDurationMs = onLocalDurationMs,
+                playlistTrackIndex = playlistTrackIndex,
+                playlistTitle = playlistTitle,
             )
 
         return TransferLadder.transfer(job)
@@ -454,6 +451,26 @@ object DownloadUtil {
      */
     internal fun directLengthProbe(preferences: DownloadPreferences): Long? =
         if (preferences.galleryDirect) 0L else null
+
+    /**
+     * Direct-image / gallery items ARE the final picture, so yt-dlp's
+     * thumbnail postprocessor fails on them (`Error opening output files`).
+     * Direct videos (`SleeveDirect` with a video URL) keep user thumbnail flags.
+     */
+    internal fun resolveDirectItemThumbnailPreferences(
+        videoInfo: VideoInfo,
+        preferences: DownloadPreferences,
+    ): DownloadPreferences {
+        val resolvedUrl = videoInfo.originalUrl ?: videoInfo.webpageUrl ?: ""
+        val isDirectImage =
+            preferences.galleryDirect ||
+                (videoInfo.extractorKey == "SleeveDirect" && isDirectImageUrl(resolvedUrl))
+        return if (isDirectImage) {
+            preferences.copy(createThumbnail = false, embedThumbnail = false)
+        } else {
+            preferences
+        }
+    }
 
 
     internal fun sanitizeCustomCommandUrls(raw: String): List<String> =

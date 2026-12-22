@@ -403,6 +403,7 @@ object FileUtil {
         sdcardUri: String,
         onCopied: (sourceName: String, destUri: String) -> Unit = { _, _ -> },
         keepImages: Boolean = false,
+        keepSubtitles: Boolean = false,
     ): Result<List<String>> {
         val copied = mutableListOf<String>()
         val failed = mutableListOf<String>()
@@ -437,7 +438,7 @@ object FileUtil {
                     file.length() == 0L ||
                         file.name.matches(SCRATCH_FILE_REGEX) ||
                         file.path.contains(SCRATCH_DIR_REGEX) ||
-                        isSdcardSidecar(file.name, keepImages)
+                        isSdcardSidecar(file.name, keepImages, keepSubtitles)
                 ) {
                     return@forEach
                 }
@@ -749,19 +750,24 @@ private val ILLEGAL_NAME_CHARS = Regex("""[\\/:*?"<>|\u0000-\u001F]""")
 private val WHITESPACE_RUN = Regex("\\s+")
 
 private val SIDECAR_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
-private val SIDECAR_META_EXTENSIONS =
-    setOf("vtt", "srt", "ass", "lrc", "ytdl", "json", "description")
+private val SIDECAR_SUBTITLE_EXTENSIONS = setOf("vtt", "srt", "ass", "lrc")
+private val SIDECAR_META_EXTENSIONS = setOf("ytdl", "json", "description")
 
 /**
  * True when [fileName] is a yt-dlp sidecar (thumbnail, subtitle, or metadata
- * artifact) that must not be published into Room download history as a video row.
+ * artifact) that must not be published into Room download history as a media row.
  */
-internal fun isSdcardSidecar(fileName: String, keepImages: Boolean = false): Boolean {
+internal fun isSdcardSidecar(
+    fileName: String,
+    keepImages: Boolean = false,
+    keepSubtitles: Boolean = false,
+): Boolean {
     val dot = fileName.lastIndexOf('.')
     if (dot < 0 || dot == fileName.lastIndex) return false
     val ext = fileName.substring(dot + 1).lowercase()
     if (ext in SIDECAR_META_EXTENSIONS) return true
     if (!keepImages && ext in SIDECAR_IMAGE_EXTENSIONS) return true
+    if (!keepSubtitles && ext in SIDECAR_SUBTITLE_EXTENSIONS) return true
     return false
 }
 

@@ -1,15 +1,44 @@
 package com.sleeve.app.download.engine
 
+import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.Format
 
 /**
  * Decisions shared by the Ghost and N_m3u8DL-RE rungs. Both write exactly one
  * stream and cannot mux anything themselves, so the handoff must stay away
- * from a silent video strand or an .mkv remux, and the folder must follow the
- * stream that was actually picked rather than the download-type flag.
+ * from a silent video strand, an .mkv remux, or a non-mp4 video when Prefer MP4
+ * is active, and the folder must follow the stream that was actually picked
+ * rather than the download-type flag.
  */
-internal fun singleFormatHandOffAllowed(format: Format?, mergeToMkv: Boolean): Boolean =
-    format != null && !mergeToMkv && !format.isVideoOnly()
+internal fun singleFormatHandOffAllowed(
+    format: Format?,
+    mergeToMkv: Boolean,
+    preferMp4: Boolean = false,
+): Boolean =
+    format != null &&
+        !mergeToMkv &&
+        !format.isVideoOnly() &&
+        !(preferMp4 && format.containsVideo() && !format.ext.equals("mp4", ignoreCase = true))
+
+/**
+ * Ghost and N_m3u8DL-RE do not evaluate yt-dlp output templates, directory
+ * prefixes, or `--restrict-filenames`; leave those jobs on yt-dlp.
+ */
+internal fun hasEngineUnsupportedNaming(preferences: DownloadUtil.DownloadPreferences): Boolean =
+    with(preferences) {
+        subdirectoryPlaylistTitle ||
+            subdirectoryExtractor ||
+            restrictFilenames ||
+            (outputTemplate.isNotBlank() && outputTemplate != DownloadUtil.OUTPUT_TEMPLATE_ID)
+    }
+
+/** Matches an exact format id when chosen, or the lone format on direct items. */
+internal fun selectGhostCandidate(formatIdString: String, formats: List<Format>): Format? =
+    if (formatIdString.isNotEmpty()) {
+        formats.firstOrNull { it.formatId == formatIdString }
+    } else {
+        formats.singleOrNull()
+    }
 
 internal fun selectedFormats(formatIdString: String, formats: List<Format>): List<Format> {
     val wanted =

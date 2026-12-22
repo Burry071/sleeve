@@ -57,6 +57,8 @@ internal data class TransferJob(
     val onNote: (com.sleeve.app.download.CompletedNote) -> Unit,
     val onLocalDurationMs: (Long) -> Unit,
     val failoverReason: String = "",
+    val playlistTrackIndex: Int = playlistItem,
+    val playlistTitle: String = "",
 ) {
     val preferences: DownloadUtil.DownloadPreferences
         get() = settings.preferences

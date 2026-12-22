@@ -3,6 +3,7 @@ package com.sleeve.app.download.engine
 import android.os.Build
 import android.util.Log
 import com.sleeve.app.App
+import com.sleeve.app.util.DirectMediaRules
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FileIdentity
 import com.sleeve.app.util.VideoInfo
@@ -576,17 +577,43 @@ internal fun uniqueFileName(dir: String, name: String): String {
  * Stream-copies (-c copy) so the transfer bytes are untouched; any ffmpeg
  * failure keeps the original file.
  */
+internal fun shouldEmbedMetadataForFile(fileName: String): Boolean =
+    !DirectMediaRules.isDirectImageUrl(fileName)
+
 internal fun embedMetadataWithFfmpeg(
     filePath: String,
     videoInfo: VideoInfo,
     preferences: DownloadUtil.DownloadPreferences,
-) {
-    val ffmpeg =
-        File(App.context.applicationInfo.nativeLibraryDir ?: return, "libffmpeg.so")
-            .takeIf { it.exists() } ?: return
+): Boolean =
+    embedMetadataWithFfmpegImpl(
+        filePath = filePath,
+        videoInfo = videoInfo,
+        preferences = preferences,
+        nativeLibDir = App.context.applicationInfo.nativeLibraryDir?.let(::File),
+        libraryPath = ffmpegLibraryPath(App.context.noBackupFilesDir),
+        logWarn = { msg -> Log.w(TRANSFER_TAG, msg) },
+        logInfo = { msg -> Log.i(TRANSFER_TAG, msg) },
+    )
+
+internal fun embedMetadataWithFfmpegImpl(
+    filePath: String,
+    videoInfo: VideoInfo,
+    preferences: DownloadUtil.DownloadPreferences,
+    nativeLibDir: File?,
+    libraryPath: String,
+    logWarn: (String) -> Unit = {},
+    logInfo: (String) -> Unit = {},
+): Boolean {
     val inFile = File(filePath)
+    if (!shouldEmbedMetadataForFile(inFile.name)) return true
+    val ffmpeg =
+        nativeLibDir?.let { File(it, "libffmpeg.so") }?.takeIf { it.exists() }
+            ?: run {
+                logWarn("ffmpeg: libffmpeg.so unavailable for metadata embedding")
+                return false
+            }
     // Without a readable original there is nothing safe to replace.
-    val original = FileIdentity.capture(inFile) ?: return
+    val original = FileIdentity.capture(inFile) ?: return false
     // Keep the real extension on the temp file so ffmpeg can pick the muxer.
     val tmpOut =
         File(
@@ -616,12 +643,11 @@ internal fun embedMetadataWithFfmpeg(
             "comment=Sleeve",
             tmpOut.absolutePath,
         )
-    runCatching {
+    return runCatching {
         val proc =
             ProcessBuilder(args)
                 .apply {
-                    environment()["LD_LIBRARY_PATH"] =
-                        ffmpegLibraryPath(App.context.noBackupFilesDir)
+                    environment()["LD_LIBRARY_PATH"] = libraryPath
                     redirectErrorStream(true)
                 }
                 .start()
@@ -631,21 +657,26 @@ internal fun embedMetadataWithFfmpeg(
             // The copy was made from the file as it was when ffmpeg started; replacing a file that
             // changed since would silently discard that change.
             if (!original.matches(inFile)) {
-                Log.w(TRANSFER_TAG, "ffmpeg: ${inFile.name} changed during embedding; kept as is")
+                logWarn("ffmpeg: ${inFile.name} changed during embedding; kept as is")
                 tmpOut.delete()
+                false
             } else if (replaceFileSafely(tmpOut, inFile)) {
-                Log.i(TRANSFER_TAG, "ffmpeg: metadata embedded into ${inFile.name}")
+                logInfo("ffmpeg: metadata embedded into ${inFile.name}")
+                true
             } else {
-                Log.w(TRANSFER_TAG, "ffmpeg: could not replace original")
+                logWarn("ffmpeg: could not replace original")
                 tmpOut.delete()
+                false
             }
         } else {
-            Log.w(TRANSFER_TAG, "ffmpeg: exit $code ${output.takeLast(300)}")
+            logWarn("ffmpeg: exit $code ${output.takeLast(300)}")
             tmpOut.delete()
+            false
         }
-    }.onFailure {
-        Log.w(TRANSFER_TAG, "ffmpeg: embed failed: ${redactUrls(it.message)}")
+    }.getOrElse {
+        logWarn("ffmpeg: embed failed: ${redactUrls(it.message)}")
         tmpOut.delete()
+        false
     }
 }
 

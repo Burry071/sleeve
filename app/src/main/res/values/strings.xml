@@ -654,6 +654,7 @@
     <string name="export_m4b">Export audiobooks as .m4b</string>
     <string name="export_m4b_desc">When the source has chapters, save one chaptered audiobook file. The downloaded audio is kept if the export fails.</string>
     <string name="m4b_not_exported">Audiobook export failed; the audio file was kept</string>
+    <string name="metadata_not_embedded">Metadata could not be embedded; the file was saved</string>
     <string name="merge_space_hint">About %1$s of free space is needed while the container is rewritten</string>
     <string name="output_template_preview">Preview</string>
     <string name="output_template_issue_basename">The template must include %1$s</string>
