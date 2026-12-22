@@ -200,8 +200,44 @@ object DownloadPreferencesFactory {
                     embedSubtitle = embedSubtitle,
                     mergeOutputMkv = MERGE_OUTPUT_MKV.getBoolean(),
                 ),
+            mergeOutputMkv = MERGE_OUTPUT_MKV.getBoolean(),
             galleryDirect = false,
             exportM4b = EXPORT_M4B.getBoolean(),
         )
     }
+
+    internal fun withSubtitleState(
+        preferences: DownloadPreferences,
+        downloadSubtitle: Boolean,
+        autoSubtitle: Boolean = preferences.autoSubtitle,
+        subtitleLanguage: String = preferences.subtitleLanguage,
+    ): DownloadPreferences {
+        val explicitMkv =
+            preferences.mergeOutputMkv ||
+                (preferences.mergeToMkv && !(preferences.downloadSubtitle && preferences.embedSubtitle))
+        return preferences.copy(
+            downloadSubtitle = downloadSubtitle,
+            autoSubtitle = autoSubtitle,
+            subtitleLanguage = subtitleLanguage,
+            mergeOutputMkv = explicitMkv,
+            mergeToMkv =
+                shouldMergeToMkv(
+                    downloadSubtitle = downloadSubtitle,
+                    embedSubtitle = preferences.embedSubtitle,
+                    mergeOutputMkv = explicitMkv,
+                ),
+        )
+    }
 }
+
+internal fun DownloadPreferences.withSubtitleState(
+    downloadSubtitle: Boolean,
+    autoSubtitle: Boolean = this.autoSubtitle,
+    subtitleLanguage: String = this.subtitleLanguage,
+): DownloadPreferences =
+    DownloadPreferencesFactory.withSubtitleState(
+        preferences = this,
+        downloadSubtitle = downloadSubtitle,
+        autoSubtitle = autoSubtitle,
+        subtitleLanguage = subtitleLanguage,
+    )

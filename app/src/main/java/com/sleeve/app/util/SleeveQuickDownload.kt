@@ -29,7 +29,18 @@ object SleeveQuickDownload {
     private const val TAG = "SleeveQuickDownload"
 
     private val INSTAGRAM_VIDEO_URL = Regex("instagram\\.com/(?:reel|reels|tv)/")
-    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "avif")
+
+    internal fun isDirectImageItem(item: GalleryItem): Boolean {
+        if (item.category.equals("image", ignoreCase = true)) return true
+        val ext =
+            item.filename.substringAfterLast('.', "")
+                .ifBlank {
+                    item.url.substringBefore('#').substringBefore('?').substringAfterLast('.', "")
+                }
+                .lowercase()
+        return ext in IMAGE_EXTENSIONS
+    }
 
     data class Outcome(val queued: Int, val source: String)
 
@@ -64,20 +75,20 @@ object SleeveQuickDownload {
     internal fun applyDirectPreferences(
         base: DownloadUtil.DownloadPreferences,
         item: GalleryItem,
-    ): DownloadUtil.DownloadPreferences =
-        base.copy(
+    ): DownloadUtil.DownloadPreferences {
+        val isImage = isDirectImageItem(item)
+        return base.copy(
             galleryDirect = true,
-            // A direct item is the final artifact: no audio extraction and no
-            // conversion postprocessors on a file that is already what was
-            // asked for.
-            extractAudio = false,
-            convertAudio = false,
+            // Only images skip audio extraction; video/manifest items keep the caller's audio choice.
+            extractAudio = !isImage && base.extractAudio,
+            convertAudio = !isImage && base.extractAudio && base.convertAudio,
             newTitle = item.filename.substringBeforeLast('.').ifBlank {
                 item.url.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
             },
             formatIdString = "direct",
             referer = item.referer.trim(),
         )
+    }
 
     private fun directPreferences(
         item: GalleryItem,

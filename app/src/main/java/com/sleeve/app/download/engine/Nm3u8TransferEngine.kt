@@ -9,6 +9,7 @@ import com.sleeve.app.download.isLowRamProfile
 import com.sleeve.app.download.ramInfo
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.Format
 import com.sleeve.app.util.ProcessCompat
 import com.sleeve.app.util.RedditResolver
 import com.sleeve.app.util.sanitizeSegment
@@ -247,6 +248,18 @@ internal object Nm3u8TransferEngine : TransferEngine {
         }
 
     /**
+     * N_m3u8DL-RE can mux to MKV via ffmpeg and select all audio tracks from a
+     * multi-track manifest, but a video-only strand must be declined unless
+     * [keepAllAudioTracks] is active and audio streams exist on the source.
+     */
+    internal fun canHandOffManifestPick(
+        pick: Format,
+        formats: List<Format>,
+        keepAllAudioTracks: Boolean,
+    ): Boolean =
+        !pick.isVideoOnly() || (keepAllAudioTracks && formats.any { it.containsAudio() })
+
+    /**
      * Preference-level eligibility for N_m3u8DL-RE. Anything requiring yt-dlp
      * post-processing or network routing (proxy / Force IPv4) stays on yt-dlp.
      * The aria2c switch does not count: aria2c only takes plain files.
@@ -301,8 +314,10 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 }
                 if (formatIdString.contains('+')) return null
 
+                val allFormats =
+                    videoInfo.requestedFormats.orEmpty() + videoInfo.formats.orEmpty()
                 val manifestish =
-                    (videoInfo.requestedFormats.orEmpty() + videoInfo.formats.orEmpty())
+                    allFormats
                         .filter { !it.url.isNullOrBlank() }
                         .filter {
                             val lower = it.url!!.lowercase()
@@ -316,10 +331,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     else
                         manifestish.maxByOrNull { it.tbr ?: it.fileSizeApprox ?: 0.0 }
                 if (pick == null) return null
-                // N_m3u8DL-RE can mux to MKV via ffmpeg and select all audio tracks
-                // from a multi-track manifest; reject silent video strands unless
-                // multi-track audio selection is requested.
-                if (pick.isVideoOnly() && !keepAllAudioTracks) {
+                if (!canHandOffManifestPick(pick, allFormats, keepAllAudioTracks)) {
                     Log.d(TRANSFER_TAG, "N_m3u8DL-RE skipped: silent video strand")
                     return null
                 }

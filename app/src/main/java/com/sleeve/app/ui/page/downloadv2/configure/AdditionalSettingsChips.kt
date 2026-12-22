@@ -156,7 +156,13 @@ internal fun AdditionalSettings(
                 VideoFilterChip(
                     selected = convertAudio,
                     onClick = { onConvertAudioChange(true) },
-                    label = stringResource(R.string.audio_source_mp3),
+                    label =
+                        stringResource(
+                            FormatSelectionPolicy.audioConvertChipLabelRes(
+                                convertAudio = convertAudio,
+                                audioConvertFormat = audioConvertFormat,
+                            )
+                        ),
                 )
             }
         }

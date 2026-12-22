@@ -115,6 +115,7 @@
     <string name="convert_audio">Convert</string>
     <string name="audio_source_original">Original</string>
     <string name="audio_source_mp3">MP3</string>
+    <string name="audio_source_m4a">M4A</string>
     <string name="video_fallback_extracts_audio">Fallback (extracts audio)</string>
     <string name="split_chapters_toggle">Split chapters into separate tracks</string>
     <string name="split_by_chapters_toggle">Split by chapters</string>

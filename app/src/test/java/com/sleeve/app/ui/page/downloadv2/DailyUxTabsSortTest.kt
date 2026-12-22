@@ -510,4 +510,24 @@ class DailyUxTabsSortTest {
         assertFalse(batchResumeActionIsRetry(listOf(errorEntry, canceledEntry)))
         assertFalse(batchResumeActionIsRetry(listOf(doneEntry)))
     }
+
+    @Test
+    fun downloadingTabAndRetryableCanceledTasks_excludeBatchedCanceledAndErroredEntries() {
+        val batch = BatchInfo(id = "b-mix", title = "Mix", provider = "YouTube")
+        val topCanceled = taskWithDistinctTime("top-c")
+        val batchCanceled = taskWithDistinctTime("batch-c", batch = batch)
+        val batchError = taskWithDistinctTime("batch-e", batch = batch)
+
+        val entries =
+            linkedMapOf(
+                topCanceled to state(Canceled(RestartableAction.Download)),
+                batchCanceled to state(Canceled(RestartableAction.Download)),
+                batchError to state(Error(RuntimeException("boom"), RestartableAction.Download)),
+            )
+
+        assertTrue(tabShows(Filter.Downloading, topCanceled to entries.getValue(topCanceled)))
+        assertFalse(tabShows(Filter.Downloading, batchCanceled to entries.getValue(batchCanceled)))
+        assertFalse(tabShows(Filter.Downloading, batchError to entries.getValue(batchError)))
+        assertEquals(listOf(topCanceled), retryableCanceledTasks(entries))
+    }
 }

@@ -178,6 +178,11 @@ data class FormatPickerState(
     fun toggleAudioOnly(index: Int): FormatPickerState {
         if (index !in audioOnlyFormats.indices) return this
         if (index in selectedAudioOnlyFormats) {
+            // While a silent video-only format is active, keep at least one paired audio track
+            // selected so Custom selection cannot emit a video-only download without audio.
+            if (selectedVideoOnlyFormat != NOT_SELECTED && selectedAudioOnlyFormats.size <= 1) {
+                return this
+            }
             return copy(selectedAudioOnlyFormats = selectedAudioOnlyFormats - index)
         }
         val nextAudio =
@@ -196,27 +201,58 @@ data class FormatPickerState(
         if (selectedVideoOnlyFormat == index) {
             return copy(selectedVideoOnlyFormat = NOT_SELECTED)
         }
-        // A silent video needs an audio track; pair one so the task cannot
-        // silently save as video-only.
-        val pairIndex =
-            FormatSelectionPolicy.audioPairIndex(
-                selected = selectedAudioOnlyFormats,
-                audioOnlyFormats = audioOnlyFormats,
-                video = videoOnlyFormats[index],
-                mp4Output = mp4Output,
+        // In Audio -> Custom fallback for extractable single files (e.g., direct .mp4 without
+        // acodec), keep the chosen video container directly so yt-dlp -x can extract its audio.
+        if (audioOnly) {
+            return copy(
+                selectedVideoOnlyFormat = index,
+                selectedVideoAudioFormat = NOT_SELECTED,
+                selectedAudioOnlyFormats = emptyList(),
+                isSuggestedFormatSelected = false,
             )
-        val nextAudio =
-            if (pairIndex != NOT_SELECTED && pairIndex !in selectedAudioOnlyFormats) {
-                if (mergeAudioStream) selectedAudioOnlyFormats + pairIndex else listOf(pairIndex)
-            } else {
-                selectedAudioOnlyFormats
+        }
+        // A silent video needs an audio track; pair one (or fall back to an audio-bearing muxed
+        // format when no audio-only track exists) so the task cannot silently save video-only.
+        return when (
+            val pair =
+                FormatSelectionPolicy.resolveAudioPair(
+                    selected = selectedAudioOnlyFormats,
+                    audioOnlyFormats = audioOnlyFormats,
+                    videoAudioFormats = videoAudioFormats,
+                    video = videoOnlyFormats[index],
+                    mp4Output = mp4Output,
+                )
+        ) {
+            is FormatSelectionPolicy.VideoOnlyAudioPair.AudioOnly -> {
+                val nextAudio =
+                    if (pair.index !in selectedAudioOnlyFormats) {
+                        if (mergeAudioStream) selectedAudioOnlyFormats + pair.index
+                        else listOf(pair.index)
+                    } else {
+                        selectedAudioOnlyFormats
+                    }
+                copy(
+                    selectedVideoOnlyFormat = index,
+                    selectedVideoAudioFormat = NOT_SELECTED,
+                    isSuggestedFormatSelected = false,
+                    selectedAudioOnlyFormats = nextAudio,
+                )
             }
-        return copy(
-            selectedVideoOnlyFormat = index,
-            selectedVideoAudioFormat = NOT_SELECTED,
-            isSuggestedFormatSelected = false,
-            selectedAudioOnlyFormats = nextAudio,
-        )
+            is FormatSelectionPolicy.VideoOnlyAudioPair.MuxedVideo ->
+                copy(
+                    selectedVideoAudioFormat = pair.index,
+                    selectedVideoOnlyFormat = NOT_SELECTED,
+                    selectedAudioOnlyFormats = emptyList(),
+                    isSuggestedFormatSelected = false,
+                )
+            FormatSelectionPolicy.VideoOnlyAudioPair.None ->
+                copy(
+                    selectedVideoOnlyFormat = index,
+                    selectedVideoAudioFormat = NOT_SELECTED,
+                    isSuggestedFormatSelected = false,
+                    selectedAudioOnlyFormats = emptyList(),
+                )
+        }
     }
 
     fun toggleVideoAudio(index: Int): FormatPickerState {
@@ -388,6 +424,27 @@ data class FormatPickerState(
                 } else {
                     emptyList()
                 }
+            val initialFallbackVideoAudio =
+                if (audioOnly && initialAudioSelection.isEmpty() && partitioned.videoAudio.isNotEmpty()) {
+                    partitioned.videoAudio.indices.maxByOrNull {
+                        partitioned.videoAudio[it].tbr ?: partitioned.videoAudio[it].height ?: 0.0
+                    } ?: 0
+                } else {
+                    NOT_SELECTED
+                }
+            val initialFallbackVideoOnly =
+                if (
+                    audioOnly &&
+                        initialAudioSelection.isEmpty() &&
+                        initialFallbackVideoAudio == NOT_SELECTED &&
+                        partitioned.videoOnly.isNotEmpty()
+                ) {
+                    partitioned.videoOnly.indices.maxByOrNull {
+                        partitioned.videoOnly[it].tbr ?: partitioned.videoOnly[it].height ?: 0.0
+                    } ?: 0
+                } else {
+                    NOT_SELECTED
+                }
             val initialSubtitles =
                 SubtitleSelectionPolicy.initialSelection(
                     subtitles = videoInfo.subtitles,
@@ -408,8 +465,8 @@ data class FormatPickerState(
                 // Starts on the suggested set whenever the suggested card is actually shown,
                 // never in Audio -> Custom mode where the audio list owns the initial pick.
                 isSuggestedFormatSelected = isSuggestedAvailable,
-                selectedVideoAudioFormat = NOT_SELECTED,
-                selectedVideoOnlyFormat = NOT_SELECTED,
+                selectedVideoAudioFormat = initialFallbackVideoAudio,
+                selectedVideoOnlyFormat = initialFallbackVideoOnly,
                 selectedAudioOnlyFormats = initialAudioSelection,
                 selectedSubtitles = initialSubtitles.subtitles,
                 selectedAutoCaptions = initialSubtitles.autoCaptions,

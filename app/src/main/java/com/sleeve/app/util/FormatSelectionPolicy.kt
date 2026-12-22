@@ -40,6 +40,14 @@ object FormatSelectionPolicy {
         if (audioOnly(selectedType)) R.string.split_chapters_toggle
         else R.string.split_by_chapters_toggle
 
+    sealed interface VideoOnlyAudioPair {
+        data class AudioOnly(val index: Int) : VideoOnlyAudioPair
+
+        data class MuxedVideo(val index: Int) : VideoOnlyAudioPair
+
+        data object None : VideoOnlyAudioPair
+    }
+
     fun sectionOrder(
         audioOnly: Boolean,
         hasVideoAudio: Boolean,
@@ -50,6 +58,7 @@ object FormatSelectionPolicy {
             when {
                 hasAudioOnly -> listOf(Section.Audio)
                 hasVideoAudio -> listOf(Section.Video)
+                hasVideoOnly -> listOf(Section.VideoWithoutAudio)
                 else -> emptyList()
             }
         } else {
@@ -69,6 +78,48 @@ object FormatSelectionPolicy {
     ): Int =
         selected.firstOrNull { it in audioOnlyFormats.indices }
             ?: bestAudioIndex(audioOnlyFormats, mp4Output || video?.ext.equals("mp4", true))
+
+    /**
+     * Resolves how a video-only selection obtains audio: prefers an audio-only track, falls
+     * back to an audio-bearing muxed format from [videoAudioFormats] when no audio-only track
+     * exists, and returns [VideoOnlyAudioPair.None] only when no stream carries audio.
+     */
+    fun resolveAudioPair(
+        selected: List<Int>,
+        audioOnlyFormats: List<Format>,
+        videoAudioFormats: List<Format>,
+        video: Format? = null,
+        mp4Output: Boolean = false,
+    ): VideoOnlyAudioPair {
+        val audioIndex = audioPairIndex(selected, audioOnlyFormats, video, mp4Output)
+        if (audioIndex != NOT_SELECTED) return VideoOnlyAudioPair.AudioOnly(audioIndex)
+        val audioBearingMuxed =
+            videoAudioFormats.withIndex()
+                .filter { it.value.containsAudio() }
+                .takeIf { it.isNotEmpty() }
+                ?.let { candidates ->
+                    val preferMp4 = mp4Output || video?.ext.equals("mp4", true)
+                    val matching =
+                        if (preferMp4) {
+                            candidates.filter { it.value.ext.equals("mp4", true) }.ifEmpty { candidates }
+                        } else {
+                            candidates
+                        }
+                    matching.maxWithOrNull(compareBy { bitrateOf(it.value) })?.index
+                }
+        return if (audioBearingMuxed != null) {
+            VideoOnlyAudioPair.MuxedVideo(audioBearingMuxed)
+        } else {
+            VideoOnlyAudioPair.None
+        }
+    }
+
+    fun audioConvertChipLabelRes(convertAudio: Boolean, audioConvertFormat: Int): Int =
+        if (convertAudio && audioConvertFormat == CONVERT_M4A) {
+            R.string.audio_source_m4a
+        } else {
+            R.string.audio_source_mp3
+        }
 
     /**
      * The highest-bitrate audio track. When the result is an MP4 (an MP4 video, or the
@@ -142,6 +193,7 @@ object FormatSelectionPolicy {
             return listOfNotNull(
                 bestAudio,
                 bestVideo(formats.filter { it.containsVideo() && it.containsAudio() }),
+                bestVideo(formats.filter { it.containsVideo() }),
             )
                 .take(1)
         }

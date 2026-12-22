@@ -143,6 +143,7 @@ internal fun retryableCanceledTasks(
     canRetryError: (Task.DownloadState) -> Boolean = { true },
 ): List<Task> =
     entries.entries.mapNotNull { (task, state) ->
+        if (task.batch != null) return@mapNotNull null
         when (state.downloadState) {
             is Task.DownloadState.Canceled ->
                 task.takeIf { state.match.phase != MatchPhase.Held }

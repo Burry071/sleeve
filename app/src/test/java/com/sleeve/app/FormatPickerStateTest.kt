@@ -347,4 +347,95 @@ class FormatPickerStateTest {
         assertTrue(merged.sessionPreferences.cookies)
         assertEquals(CONVERT_MP3, merged.sessionPreferences.audioConvertFormat)
     }
+
+    @Test
+    fun audioCustomDirectMp4PreselectsExtractableVideoAndEnablesDownload() {
+        val directMp4 = Format(formatId = "http-mp4", vcodec = null, acodec = null, ext = "mp4")
+        val info =
+            VideoInfo(
+                id = "direct-mp4",
+                title = "Clip",
+                originalUrl = "https://cdn.example.com/clip.mp4",
+                formats = listOf(directMp4),
+            )
+
+        val state = FormatPickerState.create(videoInfo = info, audioOnly = true)
+        assertTrue(state.audioFallback)
+        assertTrue(state.audioOnlyFormats.isEmpty())
+        assertTrue(state.videoAudioFormats.isEmpty())
+        assertEquals(listOf("http-mp4"), state.videoOnlyFormats.map { it.formatId })
+        assertEquals(0, state.selectedVideoOnlyFormat)
+        assertTrue(state.canDownload)
+
+        val task = state.buildDownloadConfig().toTaskWithState().task
+        assertTrue(task.preferences.extractAudio)
+        assertEquals("http-mp4", task.preferences.formatIdString)
+    }
+
+    @Test
+    fun videoCustomGuardsAgainstSilentVideoWhenUnselectingAudioOrMissingAudioOnly() {
+        val v1080 = Format(formatId = "137", acodec = "none", vcodec = "avc1", ext = "mp4", height = 1080.0)
+        val a128 = audio("140", abr = 128.0)
+        val infoWithDash = VideoInfo(id = "v-guard", formats = listOf(v1080, a128), duration = 60.0)
+
+        val withVideoOnly = FormatPickerState.create(infoWithDash, audioOnly = false).toggleVideoOnly(0)
+        assertEquals(0, withVideoOnly.selectedVideoOnlyFormat)
+        assertEquals(listOf(0), withVideoOnly.selectedAudioOnlyFormats)
+
+        // Cannot deselect the sole paired audio track while a silent video track is active.
+        val afterBlockedDeselect = withVideoOnly.toggleAudioOnly(0)
+        assertEquals(listOf(0), afterBlockedDeselect.selectedAudioOnlyFormats)
+
+        // When audioOnlyFormats is empty and muxed formats have audio, fallback keeps audio.
+        val muxed720 = muxed("22", height = 720.0)
+        val infoNoAudioOnly =
+            VideoInfo(id = "v-muxed-fallback", formats = listOf(v1080, muxed720), duration = 60.0)
+        val pickedFallback =
+            FormatPickerState.create(infoNoAudioOnly, audioOnly = false).toggleVideoOnly(0)
+        assertEquals(FormatPickerState.NOT_SELECTED, pickedFallback.selectedVideoOnlyFormat)
+        assertEquals(0, pickedFallback.selectedVideoAudioFormat)
+        assertEquals(listOf("22"), pickedFallback.selectedFormats.map { it.formatId })
+    }
+
+    @Test
+    fun configureSessionPreservesEmbedThumbnailAndRecomputesMergeToMkvOnSubtitleToggle() {
+        val base =
+            DownloadUtil.DownloadPreferences.EMPTY.copy(
+                downloadSubtitle = true,
+                embedSubtitle = true,
+                mergeOutputMkv = false,
+                mergeToMkv = true,
+                embedThumbnail = false,
+            )
+        val toggled =
+            ConfigureSessionState(
+                    basePreferences = base,
+                    selectedType = DownloadType.Video,
+                    sessionPreferences = base,
+                )
+                .toggleDownloadSubtitle(false)
+                .copy(
+                    sessionPreferences =
+                        ConfigureSessionState(
+                                basePreferences = base,
+                                selectedType = DownloadType.Video,
+                                sessionPreferences = base,
+                            )
+                            .toggleDownloadSubtitle(false)
+                            .sessionPreferences
+                            .copy(embedThumbnail = true)
+                )
+
+        assertFalse(toggled.sessionPreferences.downloadSubtitle)
+        assertFalse(toggled.sessionPreferences.mergeToMkv)
+
+        val merged = toggled.withBasePreferences(base.copy(videoResolution = 4))
+        assertTrue(merged.sessionPreferences.embedThumbnail)
+        assertFalse(merged.sessionPreferences.downloadSubtitle)
+        assertFalse(merged.sessionPreferences.mergeToMkv)
+
+        val turnedOn = merged.toggleDownloadSubtitle(true)
+        assertTrue(turnedOn.sessionPreferences.downloadSubtitle)
+        assertTrue(turnedOn.sessionPreferences.mergeToMkv)
+    }
 }

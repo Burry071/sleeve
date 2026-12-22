@@ -265,6 +265,9 @@ object DownloadUtil {
         // through GuardProxy. Internal rollback flag, default on; not in
         // settings UI. Defaulted so older backups still decode.
         val guardKnownExtractorHosts: Boolean = true,
+        // Preserves explicit MERGE_OUTPUT_MKV when toggling downloadSubtitle
+        // recomputes mergeToMkv. Defaulted so older backups still decode.
+        val mergeOutputMkv: Boolean = false,
     ) {
         companion object {
             // A getter, not a stored field: DownloadPreferencesFactory.EMPTY builds a

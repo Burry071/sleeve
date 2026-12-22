@@ -657,7 +657,7 @@ fun DownloadPageImplV2(
                             columns = GridCells.Adaptive(240.dp),
                             contentPadding =
                                 windowInsetsPadding +
-                                    PaddingValues(start = 20.dp, end = 20.dp, bottom = 104.dp),
+                                    PaddingValues(start = 20.dp, end = 20.dp, bottom = 132.dp),
                             horizontalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
                             // Restored as cancelled, not by the user: something stopped
