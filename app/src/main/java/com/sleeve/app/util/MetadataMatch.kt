@@ -12,8 +12,10 @@ import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.pythonbridge.SpotifyBridge
 import com.sleeve.app.util.PreferenceUtil.getInt
+import com.yausername.youtubedl_android.YoutubeDL
 import java.net.URLEncoder
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
@@ -87,6 +89,34 @@ internal object MetadataMatch {
      */
     /** Candidates taken from YouTube Music's search page before the wide pool is consulted. */
     internal const val MUSIC_POOL_SIZE = 5
+
+    /** Candidates fetched from SoundCloud when YouTube Music / YouTube misses or hits a bot wall. */
+    internal const val SOUNDCLOUD_POOL_SIZE = 5
+
+    internal fun soundCloudSearchTarget(query: String): String =
+        "scsearch$SOUNDCLOUD_POOL_SIZE:$query"
+
+    internal fun filterSoundCloudEntries(
+        entries: List<PlaylistEntry>,
+        expectedDurationMs: Long,
+    ): List<PlaylistEntry> =
+        entries.filter { entry ->
+            val url = entry.url?.trim().orEmpty()
+            val hasHttpUrl =
+                url.startsWith("https://", ignoreCase = true) ||
+                    url.startsWith("http://", ignoreCase = true)
+            if (!hasHttpUrl) return@filter false
+            val durationSec = entry.duration ?: 0.0
+            val looksLikePreview = expectedDurationMs >= 60_000L && durationSec in 1.0..35.0
+            !looksLikePreview
+        }
+
+    internal fun isSoundCloudFallbackError(throwable: Throwable): Boolean {
+        if (throwable is DownloadErrorMessages.LoginRequiredError) return true
+        val family = DownloadErrorMessages.classify(throwable.message.orEmpty())
+        return family == DownloadErrorMessages.ErrorFamily.BOT_CHECK ||
+            family == DownloadErrorMessages.ErrorFamily.LOGIN_REQUIRED
+    }
 
     /**
      * YouTube Music search page for [query]. yt-dlp has no `ytmsearch` key (it fails with
@@ -423,81 +453,94 @@ internal object MetadataMatch {
             // extraction spawns a process no later cancel can reach.
             if (!isActive()) return matchCanceled()
 
-            if (ranked.isNullOrEmpty()) {
-                // Nothing to rank is a reviewable hold, not a terminal error:
-                // the review sheet offers paste-link, search-again and the
-                // catalogue page for exactly this case.
-                // A song with no exact match is skipped so the playlist carries on;
-                // the review sheet can still take a pasted link for it.
-                val skip = !audible && RANKING_STRICTNESS.getInt() >= 2
-                val reason =
-                    if (skip) "no exact match"
-                    else
-                        "no confident match for \"${track.title}\" by \"${track.artist}\"" +
-                            (rankError?.message?.let { ": $it" } ?: "")
-                Log.i(TAG, "${taskIdForLog(taskKey)} gate: no_source: ${redactUrls(reason)}")
-                TaskAuditLog.append(taskKey, "gate: no_source: $reason")
-                return@runCatching noSourceResolution(effectiveMetadata, reason, skipped = skip)
-            }
-
-            val best = ranked.first()
-
-            // Precision gate: an Audible book must prove its identity and its
-            // full length before any media request. Other providers keep the
-            // ranker-only path exactly as before. A gate failure falls back to
-            // the ranker and leaves a warning in the audit log.
-            val gate =
-                if (metadata.provider.equals("audible", ignoreCase = true)) {
-                    audibleGate(taskKey, track, ranked)
-                } else {
-                    null
-                }
-            var decision = gate?.let { DownloadUtil.decideGatePick(it, ranked) }
-            var pick = decision?.pick ?: best
-            var pickUrl = pick.url.ifBlank { "https://www.youtube.com/watch?v=" + pick.id }
-
-            // A held book still fetches the closest candidate's metadata (for
-            // display and the review sheet), but the caller must not write
-            // ReadyWithInfo, so no media bytes are requested.
-            var resolved =
-                DownloadUtil.fetchVideoInfoFromUrl(
-                        url = pickUrl,
+            // The flat search pool carries no track language; only the full extraction runs for picks.
+            return resolveTrackCandidatesWithFallback(
+                metadata = metadata,
+                effectiveMetadata = effectiveMetadata,
+                track = track,
+                scQuery = queryOverride.trim().ifBlank { buildMusicQuery(track) },
+                strictness =
+                    if (audible) minOf(RANKING_STRICTNESS.getInt(), 1)
+                    else RANKING_STRICTNESS.getInt(),
+                poolLimit = poolLimit,
+                isActive = isActive,
+                initialRanked = ranked,
+                rankError = rankError,
+                searchSoundCloud = { target -> search(target) },
+                rankSoundCloud = { entries -> ranked { entries } },
+                fetchInfo = { url ->
+                    DownloadUtil.fetchVideoInfoFromUrl(
+                        url = url,
                         preferences = preferences,
                         taskKey = taskKey,
                     )
-                    .getOrThrow()
+                },
+                audibleGate = { candidates -> audibleGate(taskKey, track, candidates) },
+                decideGatePick = { g, candidates -> DownloadUtil.decideGatePick(g, candidates) },
+                toMatchCandidate = { c -> with(DownloadUtil) { c.toMatchCandidate() } },
+                onLogNoSource = { reason, _ ->
+                    Log.i(TAG, "${taskIdForLog(taskKey)} gate: no_source: ${redactUrls(reason)}")
+                    TaskAuditLog.append(taskKey, "gate: no_source: $reason")
+                },
+                onLogMatch = { candidates, flagged -> logMatch(taskKey, track, candidates, flagged) },
+            )
+        }
+
+    internal fun resolveTrackCandidatesWithFallback(
+        metadata: Task.TypeInfo.MetadataTrack,
+        effectiveMetadata: Task.TypeInfo.MetadataTrack,
+        track: GhostEngine.SpotifyTrack,
+        scQuery: String,
+        strictness: Int,
+        poolLimit: Int,
+        isActive: () -> Boolean,
+        initialRanked: List<GhostEngine.RankedCandidate>?,
+        rankError: Throwable?,
+        searchSoundCloud: (String) -> List<PlaylistEntry>,
+        rankSoundCloud: (List<PlaylistEntry>) -> List<GhostEngine.RankedCandidate>,
+        fetchInfo: (String) -> Result<VideoInfo>,
+        audibleGate: (List<GhostEngine.RankedCandidate>) -> GhostEngine.AudibleGateResult?,
+        decideGatePick: (GhostEngine.AudibleGateResult, List<GhostEngine.RankedCandidate>) -> DownloadUtil.GateDecision,
+        toMatchCandidate: (GhostEngine.RankedCandidate) -> MatchCandidate,
+        toPartCandidate: (GhostEngine.AudiblePart) -> MatchCandidate = { p -> with(DownloadUtil) { p.toMatchCandidate() } },
+        onLogNoSource: (String, Boolean) -> Unit,
+        onLogMatch: (List<MatchCandidate>, Boolean) -> Unit,
+    ): Result<DownloadUtil.MetadataResolution> {
+        val audible = metadata.provider.equals(AUDIBLE_PROVIDER, ignoreCase = true)
+
+        fun resolvePickedCandidates(
+            candidates: List<GhostEngine.RankedCandidate>
+        ): Result<DownloadUtil.MetadataResolution> {
+            if (!isActive()) return matchCanceled()
+            val best = candidates.first()
+            val gate = if (audible) audibleGate(candidates) else null
+            var decision = gate?.let { decideGatePick(it, candidates) }
+            var pick = decision?.pick ?: best
+            var pickUrl = pick.url.ifBlank { "https://www.youtube.com/watch?v=" + pick.id }
+
+            var resolved = fetchInfo(pickUrl).getOrElse { return Result.failure(it) }
             if (!isActive()) return matchCanceled()
 
-            // The flat search pool carries no track language; only the full
-            // extraction of the pick names one. An English book matched to a
-            // German dub must hold here, before the download stage is told to
-            // start, even though the first gate could not see the difference.
             if (gate?.passed == true) {
                 val audioLanguage = resolved.audioLanguage()
                 if (audioLanguage.isNotBlank()) {
                     val enriched =
-                        ranked.map { candidate ->
+                        candidates.map { candidate ->
                             if (candidate.id == pick.id) {
                                 candidate.copy(audioLanguage = audioLanguage)
                             } else {
                                 candidate
                             }
                         }
-                    val second = audibleGate(taskKey, track, enriched)
+                    val second = audibleGate(enriched)
                     if (second != null && !second.passed) {
-                        val held2 = DownloadUtil.decideGatePick(second, enriched)
+                        val held2 = decideGatePick(second, enriched)
                         decision = held2
                         if (held2.pick.id != pick.id) {
                             pick = held2.pick
                             pickUrl =
                                 pick.url.ifBlank { "https://www.youtube.com/watch?v=" + pick.id }
-                            resolved =
-                                DownloadUtil.fetchVideoInfoFromUrl(
-                                        url = pickUrl,
-                                        preferences = preferences,
-                                        taskKey = taskKey,
-                                    )
-                                    .getOrThrow()
+                            resolved = fetchInfo(pickUrl).getOrElse { return Result.failure(it) }
                             if (!isActive()) return matchCanceled()
                         } else {
                             pick = held2.pick
@@ -507,28 +550,17 @@ internal object MetadataMatch {
             }
 
             val held = decision?.held == true
-            // Keep the passing pick visible even when it was below rank 3.
             val displayed =
-                (listOf(pick) + ranked)
+                (listOf(pick) + candidates)
                     .distinctBy { it.url.ifBlank { it.id } }
                     .take(3)
-            val matchCandidates = displayed.map { with(DownloadUtil) { it.toMatchCandidate() } }
+            val matchCandidates = displayed.map(toMatchCandidate)
             val flagged = MatchOps.isLowConfidence(matchCandidates)
-            logMatch(taskKey, track, matchCandidates, flagged)
-            // The split plan the gate verified. Top-3 display above stays the
-            // same; these are the uploads that together are the book, so they
-            // are kept apart from the ranked rows instead of competing with
-            // them for a slot.
-            val partPlan =
-                if (held) decision?.parts.orEmpty().map { with(DownloadUtil) { it.toMatchCandidate() } } else emptyList()
+            onLogMatch(matchCandidates, flagged)
+            val partPlan = if (held) decision?.parts.orEmpty().map(toPartCandidate) else emptyList()
             val match =
                 MatchResult(
                         candidates = matchCandidates,
-                        // A held book has no pick yet. The review sheet reads
-                        // `selectedUrl` as "already chosen" and disables Apply
-                        // for that row, so preselecting the displayed candidate
-                        // would make the only sensible override impossible.
-                        // Any row the user taps is then an explicit choice.
                         selectedUrl = if (held) "" else pickUrl,
                         selectedScore = if (held) 0.0 else pick.score,
                         flagged = flagged,
@@ -545,6 +577,52 @@ internal object MetadataMatch {
                             )
                         }
                     }
-            DownloadUtil.MetadataResolution(resolved, match)
+            return Result.success(DownloadUtil.MetadataResolution(resolved, match))
         }
+
+        fun trySoundCloudFallback(): Result<DownloadUtil.MetadataResolution>? {
+            if (audible || scQuery.isBlank() || !isActive()) return null
+            val entries =
+                runCatching { searchSoundCloud(soundCloudSearchTarget(scQuery)) }
+                    .getOrDefault(emptyList())
+            if (!isActive()) return matchCanceled()
+            val filtered = filterSoundCloudEntries(entries, effectiveMetadata.durationMs)
+            if (filtered.isEmpty()) return null
+            val scRanked =
+                runCatching { rankSoundCloud(filtered) }
+                    .getOrDefault(emptyList())
+                    .sortedByDescending { it.score }
+                    .take(poolLimit)
+            if (!isActive()) return matchCanceled()
+            if (scRanked.isEmpty()) return null
+            return resolvePickedCandidates(scRanked)
+        }
+
+        if (initialRanked.isNullOrEmpty()) {
+            val scResult = trySoundCloudFallback()
+            if (scResult != null && scResult.isSuccess) return scResult
+            if (!isActive()) return matchCanceled()
+            val skip = !audible && strictness >= 2
+            val reason =
+                if (skip) "no exact match"
+                else
+                    "no confident match for \"${track.title}\" by \"${track.artist}\"" +
+                        (rankError?.message?.let { ": $it" } ?: "")
+            onLogNoSource(reason, skip)
+            return Result.success(noSourceResolution(effectiveMetadata, reason, skipped = skip))
+        }
+
+        val ytResult = resolvePickedCandidates(initialRanked)
+        if (ytResult.isSuccess) return ytResult
+        val ytError = ytResult.exceptionOrNull()!!
+        if (ytError is YoutubeDL.CanceledException || ytError is CancellationException || !isActive()) {
+            return ytResult
+        }
+        if (!audible && isSoundCloudFallbackError(ytError)) {
+            val scResult = trySoundCloudFallback()
+            if (scResult != null && scResult.isSuccess) return scResult
+            if (!isActive()) return matchCanceled()
+        }
+        return Result.failure(ytError)
+    }
 }
