@@ -29,10 +29,12 @@ import com.sleeve.app.download.Task
 @Composable
 internal fun PlaylistDetailOverlay(
     openGroup: BatchGroup?,
+    botCheckPaused: Boolean = false,
     reducedMotion: Boolean,
     onBack: () -> Unit,
     onStop: (String) -> Unit,
     onResume: (String) -> Unit,
+    onOpenCookies: () -> Unit = {},
     onSongClick: (Task) -> Unit,
     onSongAction: (Task, UiAction) -> Unit,
 ) {
@@ -59,9 +61,11 @@ internal fun PlaylistDetailOverlay(
             ) {
                 PlaylistDetailPage(
                     group = group,
+                    botCheckPaused = botCheckPaused,
                     onBack = onBack,
                     onStop = { onStop(group.batch.id) },
                     onResume = { onResume(group.batch.id) },
+                    onOpenCookies = onOpenCookies,
                     onSongClick = onSongClick,
                     onSongAction = onSongAction,
                 )

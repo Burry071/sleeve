@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -170,11 +172,13 @@ fun PlaylistBatchCard(
     batch: BatchInfo,
     entries: List<Pair<Task, Task.State>>,
     expanded: Boolean,
+    botCheckPaused: Boolean = false,
     onToggleExpanded: () -> Unit,
     onStop: () -> Unit,
     onResume: () -> Unit,
     onDismiss: () -> Unit,
     onReview: () -> Unit,
+    onOpenCookies: () -> Unit = {},
     onAllowMetered: (Set<String>) -> Unit = {},
     onSongClick: (Task) -> Unit,
     onSongAction: (Task, UiAction) -> Unit,
@@ -452,39 +456,56 @@ fun PlaylistBatchCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // One button that follows the batch: pause while it runs, then
-                // resume or retry what failed, then open the folder.
-                val folder = remember(entries) { batchFolder(entries) }
-                BatchActionButton(
-                    action =
-                        batchPrimaryAction(
-                            summary = summary,
-                            canResume = canResume,
-                            onlyFailuresLeft = useRetryLabel,
-                            hasFolder = folder != null,
-                        ),
-                    failed = summary.failed,
-                    folder = folder,
-                    onStop = onStop,
+            if (botCheckPaused) {
+                PlaylistBotCheckBanner(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    onOpenCookies = onOpenCookies,
                     onResume = onResume,
                 )
-                // The single review entry: only after the batch finishes and
-                // only while at least one flagged pick is still unacknowledged.
-                if (MatchOps.reviewVisible(entries)) {
-                    FilledTonalButton(onClick = onReview) {
-                        Text(stringResource(R.string.review_matches, reviewCount))
+            }
+
+            val folder = remember(entries) { batchFolder(entries) }
+            val primaryAction =
+                if (botCheckPaused) BatchPrimaryAction.None
+                else
+                    batchPrimaryAction(
+                        summary = summary,
+                        canResume = canResume,
+                        onlyFailuresLeft = useRetryLabel,
+                        hasFolder = folder != null,
+                    )
+            if (
+                primaryAction != BatchPrimaryAction.None ||
+                    MatchOps.reviewVisible(entries) ||
+                    parkedIds.isNotEmpty()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // One button that follows the batch: pause while it runs, then
+                    // resume or retry what failed, then open the folder.
+                    BatchActionButton(
+                        action = primaryAction,
+                        failed = summary.failed,
+                        folder = folder,
+                        onStop = onStop,
+                        onResume = onResume,
+                    )
+                    // The single review entry: only after the batch finishes and
+                    // only while at least one flagged pick is still unacknowledged.
+                    if (MatchOps.reviewVisible(entries)) {
+                        FilledTonalButton(onClick = onReview) {
+                            Text(stringResource(R.string.review_matches, reviewCount))
+                        }
                     }
-                }
-                // The batch is parked on a metered network: one tap approves
-                // exactly these songs, not whatever starts next.
-                if (parkedIds.isNotEmpty()) {
-                    TextButton(onClick = { onAllowMetered(parkedIds) }) {
-                        Text(stringResource(R.string.download_anyway))
+                    // The batch is parked on a metered network: one tap approves
+                    // exactly these songs, not whatever starts next.
+                    if (parkedIds.isNotEmpty()) {
+                        TextButton(onClick = { onAllowMetered(parkedIds) }) {
+                            Text(stringResource(R.string.download_anyway))
+                        }
                     }
                 }
             }
@@ -803,9 +824,11 @@ private fun PlaylistCover(entries: List<Pair<Task, Task.State>>, modifier: Modif
 @Composable
 fun PlaylistDetailPage(
     group: BatchGroup,
+    botCheckPaused: Boolean = false,
     onBack: () -> Unit,
     onStop: () -> Unit,
     onResume: () -> Unit,
+    onOpenCookies: () -> Unit = {},
     onSongClick: (Task) -> Unit,
     onSongAction: (Task, UiAction) -> Unit,
 ) {
@@ -849,20 +872,29 @@ fun PlaylistDetailPage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.size(8.dp))
-                        BatchActionButton(
-                            action =
-                                batchPrimaryAction(
-                                    summary = summary,
-                                    canResume = canResume,
-                                    onlyFailuresLeft = onlyFailures,
-                                    hasFolder = folder != null,
-                                ),
-                            failed = summary.failed,
-                            folder = folder,
-                            onStop = onStop,
-                            onResume = onResume,
-                        )
+                        if (!botCheckPaused) {
+                            BatchActionButton(
+                                action =
+                                    batchPrimaryAction(
+                                        summary = summary,
+                                        canResume = canResume,
+                                        onlyFailuresLeft = onlyFailures,
+                                        hasFolder = folder != null,
+                                    ),
+                                failed = summary.failed,
+                                folder = folder,
+                                onStop = onStop,
+                                onResume = onResume,
+                            )
+                        }
                     }
+                }
+                if (botCheckPaused) {
+                    PlaylistBotCheckBanner(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        onOpenCookies = onOpenCookies,
+                        onResume = onResume,
+                    )
                 }
             }
             items(items = entries, key = { it.first.uiKey }) { (task, state) ->
@@ -917,6 +949,54 @@ internal fun BatchActionButton(
                 Text(stringResource(R.string.open_folder))
             }
         BatchPrimaryAction.None -> Unit
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaylistBotCheckBanner(
+    modifier: Modifier = Modifier,
+    onOpenCookies: () -> Unit,
+    onResume: () -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text = stringResource(R.string.playlist_bot_check_paused_banner),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                FilledTonalButton(onClick = onOpenCookies) {
+                    Text(stringResource(R.string.cookies_and_profiles_action))
+                }
+                TextButton(onClick = onResume) {
+                    Text(stringResource(R.string.resume_remaining))
+                }
+            }
+        }
     }
 }
 

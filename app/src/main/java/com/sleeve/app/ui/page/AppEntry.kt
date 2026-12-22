@@ -165,6 +165,9 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
                         onOpenLibrary = {
                             navController.navigate(Route.DOWNLOADS) { launchSingleTop = true }
                         },
+                        onOpenCookies = {
+                            navController.navigate(Route.COOKIE_PROFILE) { launchSingleTop = true }
+                        },
                     )
                 }
                 animatedComposable(Route.SNIFF_BROWSER) {

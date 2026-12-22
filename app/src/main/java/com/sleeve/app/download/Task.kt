@@ -48,6 +48,7 @@ enum class ErrorReason {
     PLAYLIST_SHIFTED,
     ALREADY_DOWNLOADED,
     LOGIN_REQUIRED,
+    BOT_CHECK,
     STREAM_ENDED,
     STREAM_UPCOMING,
 }

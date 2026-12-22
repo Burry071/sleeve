@@ -31,6 +31,7 @@ fun statusLine(state: DownloadState): Int? {
         ErrorReason.PLAYLIST_SHIFTED -> R.string.status_playlist_shifted
         ErrorReason.ALREADY_DOWNLOADED -> R.string.status_already_downloaded
         ErrorReason.LOGIN_REQUIRED -> R.string.status_login_required
+        ErrorReason.BOT_CHECK -> R.string.card_error_bot_check
         ErrorReason.STREAM_ENDED -> R.string.error_stream_just_ended
         ErrorReason.STREAM_UPCOMING -> R.string.error_stream_upcoming
         null -> null
@@ -95,6 +96,7 @@ fun completedNoteLine(state: DownloadState): String? {
 fun hasCookieAction(state: DownloadState): Boolean =
     state is Error &&
         (state.reason == ErrorReason.LOGIN_REQUIRED ||
+            state.reason == ErrorReason.BOT_CHECK ||
             state.throwable is DownloadErrorMessages.LoginRequiredError)
 
 /**
@@ -422,7 +424,11 @@ internal fun classifyCardError(state: DownloadState): CardErrorCategory? {
     // One matcher decides bot walls and rate limits: DownloadErrorMessages.classify. A bot wall
     // is cured with cookies, a rate limit with waiting, so the two must never share a state.
     val family = DownloadErrorMessages.classify(combined)
-    if (family == DownloadErrorMessages.ErrorFamily.BOT_CHECK) {
+    if (
+        error.reason == ErrorReason.BOT_CHECK ||
+            error.throwable is DownloadErrorMessages.BotCheckError ||
+            family == DownloadErrorMessages.ErrorFamily.BOT_CHECK
+    ) {
         return CardErrorCategory.BOT_CHECK
     }
     if (family == DownloadErrorMessages.ErrorFamily.RATE_LIMITED) {

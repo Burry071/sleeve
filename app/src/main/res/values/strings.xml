@@ -689,6 +689,9 @@
     <string name="card_error_network">Connection lost — check network and retry</string>
     <string name="card_error_rate_limited">Site temporarily rate-limited — try again shortly</string>
     <string name="card_error_bot_check">The site wants a signed-in session. Retry with cookies.</string>
+    <string name="playlist_bot_check_paused_banner">YouTube requested verification; remaining tracks paused.</string>
+    <string name="cookies_and_profiles_action">Cookies &amp; profiles</string>
+    <string name="resume_remaining">Resume remaining</string>
     <string name="card_error_low_storage">Not enough storage space</string>
     <string name="browse_and_grab">Browse &amp; grab</string>
     <string name="browser_url_placeholder">Search or enter website URL</string>
