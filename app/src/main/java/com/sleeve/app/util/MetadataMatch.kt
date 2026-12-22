@@ -326,18 +326,24 @@ internal object MetadataMatch {
         queryOverride: String = "",
     ): Result<DownloadUtil.MetadataResolution> =
         runCatching {
+            val effectiveMetadata = MetadataEnricher.enrichIfNeeded(metadata)
+            if (!isActive()) return matchCanceled()
             val track =
                 GhostEngine.SpotifyTrack(
-                    title = metadata.title,
-                    artist = metadata.artist,
-                    album = metadata.album,
-                    durationMs = metadata.durationMs,
-                    authors = metadata.authors,
-                    language = metadata.language,
+                    title = effectiveMetadata.title,
+                    artist = effectiveMetadata.artist,
+                    album = effectiveMetadata.album,
+                    durationMs = effectiveMetadata.durationMs,
+                    authors = effectiveMetadata.authors,
+                    language = effectiveMetadata.language,
+                    isrc = effectiveMetadata.isrc,
+                    cover = effectiveMetadata.cover,
+                    trackNumber = effectiveMetadata.trackNumber,
+                    trackId = effectiveMetadata.trackId,
                 )
             val query =
                 queryOverride.trim().takeIf { it.isNotBlank() }
-                    ?: buildMetadataQuery(track, metadata.provider)
+                    ?: buildMetadataQuery(track, effectiveMetadata.provider)
             Log.i(TAG, "match query: $query")
 
             fun search(target: String, playlistEnd: Int? = null): List<PlaylistEntry> =
@@ -383,7 +389,7 @@ internal object MetadataMatch {
             // The recording code finds the exact release when YouTube Music has
             // it; the ranker still checks title, artist and duration.
             val byIsrc =
-                isrcQuery(metadata, queryOverride)?.let { isrc ->
+                isrcQuery(effectiveMetadata, queryOverride)?.let { isrc ->
                     ranked {
                         musicSongEntries(isrc, songsSearch) {
                             musicVideoEntries(search(musicSongsUrl(isrc), playlistEnd = MUSIC_POOL_SIZE))
@@ -431,7 +437,7 @@ internal object MetadataMatch {
                             (rankError?.message?.let { ": $it" } ?: "")
                 Log.i(TAG, "${taskIdForLog(taskKey)} gate: no_source: ${redactUrls(reason)}")
                 TaskAuditLog.append(taskKey, "gate: no_source: $reason")
-                return@runCatching noSourceResolution(metadata, reason, skipped = skip)
+                return@runCatching noSourceResolution(effectiveMetadata, reason, skipped = skip)
             }
 
             val best = ranked.first()
@@ -533,7 +539,7 @@ internal object MetadataMatch {
                         } else {
                             base.copy(
                                 held = true,
-                                expectedDurationMs = metadata.durationMs,
+                                expectedDurationMs = effectiveMetadata.durationMs,
                                 gateReason = decision?.reason.orEmpty(),
                                 parts = partPlan,
                             )

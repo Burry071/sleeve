@@ -111,11 +111,17 @@ object SpotifyBridge {
         clientSecret: String,
     ): Result<Pair<String, List<GhostEngine.SpotifyTrack>>> =
         runCatching {
-            ChaquopyGateway.ensureStarted()
-            val reply =
+                ChaquopyGateway.ensureStarted()
                 ChaquopyGateway.module(ChaquopyGateway.SPOTIFY_MODULE)
                     .callAttr("resolve", url, clientId, clientSecret)
                     .toString()
+            }
+            .mapCatching { reply -> decodeSpotifyResolveReply(reply).getOrThrow() }
+
+    internal fun decodeSpotifyResolveReply(
+        reply: String
+    ): Result<Pair<String, List<GhostEngine.SpotifyTrack>>> =
+        runCatching {
             val obj = ChaquopyGateway.json.parseToJsonElement(reply).jsonObject
             if (obj["ok"]?.jsonPrimitive?.content != "true") {
                 error(obj["error"]?.jsonPrimitive?.content ?: "spotify resolve failed")
@@ -129,6 +135,7 @@ object SpotifyBridge {
                             artist = t["artist"]?.jsonPrimitive?.content ?: "",
                             album = t["album"]?.jsonPrimitive?.content ?: "",
                             durationMs = t["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            isrc = t["isrc"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                             cover = t["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                             trackNumber = t["trackNumber"]?.jsonPrimitive?.intOrNull ?: 0,
                             trackId = t["trackId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
