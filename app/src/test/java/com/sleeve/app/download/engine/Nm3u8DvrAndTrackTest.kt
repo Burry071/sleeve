@@ -5,6 +5,7 @@ import com.sleeve.app.ui.page.downloadv2.configure.LIVE_RECORD_LIMIT_OPTIONS
 import com.sleeve.app.ui.page.downloadv2.configure.isLiveOrManifestUrl
 import com.sleeve.app.util.DownloadType
 import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.Format
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
@@ -307,5 +308,62 @@ class Nm3u8DvrAndTrackTest {
         assertEquals(1, merged.sessionPreferences.videoFormat)
         assertEquals(3600, merged.sessionPreferences.liveRecordLimitSeconds)
         assertTrue(merged.sessionPreferences.keepAllAudioTracks)
+    }
+
+    @Test
+    fun `canHandOffManifestPick allows videoOnly only when keepAllAudioTracks and audio exist`() {
+        val videoOnlyPick =
+            Format(
+                formatId = "hls-v",
+                url = "https://cdn.example.com/v.m3u8",
+                ext = "m3u8",
+                vcodec = "avc1",
+                acodec = "none",
+            )
+        val audioStream =
+            Format(
+                formatId = "hls-a",
+                url = "https://cdn.example.com/a.m3u8",
+                ext = "m3u8",
+                vcodec = "none",
+                acodec = "mp4a.40.2",
+            )
+        val muxedManifest =
+            Format(
+                formatId = "manifest",
+                url = "https://cdn.example.com/master.m3u8",
+                ext = "m3u8",
+                vcodec = "avc1",
+                acodec = "aac",
+            )
+
+        assertFalse(
+            Nm3u8TransferEngine.canHandOffManifestPick(
+                pick = videoOnlyPick,
+                formats = listOf(videoOnlyPick),
+                keepAllAudioTracks = true,
+            )
+        )
+        assertFalse(
+            Nm3u8TransferEngine.canHandOffManifestPick(
+                pick = videoOnlyPick,
+                formats = listOf(videoOnlyPick, audioStream),
+                keepAllAudioTracks = false,
+            )
+        )
+        assertTrue(
+            Nm3u8TransferEngine.canHandOffManifestPick(
+                pick = videoOnlyPick,
+                formats = listOf(videoOnlyPick, audioStream),
+                keepAllAudioTracks = true,
+            )
+        )
+        assertTrue(
+            Nm3u8TransferEngine.canHandOffManifestPick(
+                pick = muxedManifest,
+                formats = listOf(muxedManifest),
+                keepAllAudioTracks = false,
+            )
+        )
     }
 }

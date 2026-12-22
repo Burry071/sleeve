@@ -4,6 +4,7 @@ import androidx.annotation.CheckResult
 import com.sleeve.app.database.objects.CommandTemplate
 import com.sleeve.app.download.Task.DownloadState.Idle
 import com.sleeve.app.download.Task.DownloadState.ReadyWithInfo
+import com.sleeve.app.download.model.withSubtitleState
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.FormatSelectionPolicy
@@ -78,7 +79,7 @@ object TaskFactory {
                 }
                 .run {
                     if (subtitleLanguage.isNotEmpty()) {
-                        copy(
+                        withSubtitleState(
                             downloadSubtitle = true,
                             autoSubtitle = autoSubtitle,
                             subtitleLanguage = subtitleLanguage,
@@ -86,7 +87,7 @@ object TaskFactory {
                     } else {
                         // The sheet's empty lists mean "no subtitles", not "keep
                         // whatever the global settings say".
-                        copy(
+                        withSubtitleState(
                             downloadSubtitle = false,
                             autoSubtitle = false,
                             subtitleLanguage = "",

@@ -346,4 +346,34 @@ class DirectVideoInfoTest {
         assertFalse(audioFormat.containsVideo())
         assertTrue(singleFormatHandOffAllowed(audioFormat, mergeToMkv = false))
     }
+
+    @Test
+    fun `SleeveQuickDownload preserves extractAudio for video or manifest items and disables it for images`() {
+        val audioBase =
+            DownloadUtil.DownloadPreferences.EMPTY.copy(
+                extractAudio = true,
+                convertAudio = true,
+            )
+        val mp4Item =
+            GalleryItem(
+                url = "https://cdn.example/video.mp4",
+                filename = "video.mp4",
+                referer = "https://example.com/",
+                category = "sniff",
+            )
+        val mp4Prefs = SleeveQuickDownload.applyDirectPreferences(audioBase, mp4Item)
+        assertTrue(mp4Prefs.extractAudio)
+        assertTrue(mp4Prefs.convertAudio)
+
+        val jpgItem =
+            GalleryItem(
+                url = "https://cdn.example/photo.jpg",
+                filename = "photo.jpg",
+                referer = "https://example.com/",
+                category = "pixiv",
+            )
+        val jpgPrefs = SleeveQuickDownload.applyDirectPreferences(audioBase, jpgItem)
+        assertFalse(jpgPrefs.extractAudio)
+        assertFalse(jpgPrefs.convertAudio)
+    }
 }

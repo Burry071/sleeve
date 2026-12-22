@@ -126,4 +126,49 @@ class TaskFactoryConfigTest {
         assertFalse(create(formatList = listOf(silent, audio)).task.preferences.mergeAudioStream)
         assertTrue(create(formatList = listOf(audio, audio.copy(formatId = "140"))).task.preferences.mergeAudioStream)
     }
+
+    @Test
+    fun `subtitle overrides recompute mergeToMkv while preserving explicit mergeOutputMkv`() {
+        val embedSubBase =
+            base.copy(
+                downloadSubtitle = true,
+                embedSubtitle = true,
+                mergeOutputMkv = false,
+                mergeToMkv = true,
+            )
+        val noSubsTask =
+            TaskFactory.createWithConfigurations(
+                videoInfo = info,
+                formatList = listOf(muxed),
+                videoClips = emptyList(),
+                splitByChapter = false,
+                convertAudio = false,
+                newTitle = "",
+                selectedSubtitles = emptyList(),
+                selectedAutoCaptions = emptyList(),
+                audioOnly = false,
+                suggested = false,
+                basePreferences = embedSubBase,
+            ).task
+        assertFalse(noSubsTask.preferences.downloadSubtitle)
+        assertFalse(noSubsTask.preferences.mergeToMkv)
+
+        val explicitMkvBase = embedSubBase.copy(mergeOutputMkv = true, mergeToMkv = true)
+        val explicitMkvNoSubs =
+            TaskFactory.createWithConfigurations(
+                videoInfo = info,
+                formatList = listOf(muxed),
+                videoClips = emptyList(),
+                splitByChapter = false,
+                convertAudio = false,
+                newTitle = "",
+                selectedSubtitles = emptyList(),
+                selectedAutoCaptions = emptyList(),
+                audioOnly = false,
+                suggested = false,
+                basePreferences = explicitMkvBase,
+            ).task
+        assertFalse(explicitMkvNoSubs.preferences.downloadSubtitle)
+        assertTrue(explicitMkvNoSubs.preferences.mergeToMkv)
+    }
 }

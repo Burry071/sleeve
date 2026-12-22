@@ -70,19 +70,17 @@ import com.sleeve.app.ui.component.VideoFilterChip
 import com.sleeve.app.ui.page.download.VideoClipDialog
 import com.sleeve.app.ui.page.download.VideoSelectionSlider
 import com.sleeve.app.ui.theme.SealTheme
+import com.sleeve.app.util.CONVERT_MP3
 import com.sleeve.app.util.DownloadUtil
-import com.sleeve.app.util.EMBED_SUBTITLE
 import com.sleeve.app.util.Format
 import com.sleeve.app.util.FormatLabels
 import com.sleeve.app.util.FormatSelectionPolicy
 import com.sleeve.app.util.MERGE_MULTI_AUDIO_STREAM
-import com.sleeve.app.util.MERGE_OUTPUT_MKV
 import com.sleeve.app.util.PREFER_MP4
 import com.sleeve.app.util.SpeedMode
 import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.PreferenceUtil.getString
 import com.sleeve.app.util.PreferenceUtil.updateString
-import com.sleeve.app.util.SUBTITLE
 import com.sleeve.app.util.SUBTITLE_LANGUAGE
 import com.sleeve.app.util.SubtitleFormat
 import com.sleeve.app.util.SubtitleSelectionPolicy
@@ -114,8 +112,9 @@ fun FormatPage(
         FormatSelectionPolicy.clippingAvailable(VIDEO_CLIP.getBoolean(), videoInfo.duration)
     val remuxRequired =
         !audioOnly &&
-            ((SUBTITLE.getBoolean() && EMBED_SUBTITLE.getBoolean()) ||
-                MERGE_OUTPUT_MKV.getBoolean() ||
+            ((basePreferences.downloadSubtitle && basePreferences.embedSubtitle) ||
+                basePreferences.mergeOutputMkv ||
+                basePreferences.mergeToMkv ||
                 PREFER_MP4.getBoolean())
 
     var pickerState by
@@ -605,6 +604,12 @@ private fun FormatPageImpl(
                                 },
                                 label = stringResource(R.string.audio_source_original),
                             )
+                            val chipConvertFormat =
+                                if (pickerState.convertAudio && pickerState.mp3ChipTapped) {
+                                    CONVERT_MP3
+                                } else {
+                                    pickerState.basePreferences.audioConvertFormat
+                                }
                             VideoFilterChip(
                                 selected = pickerState.convertAudio,
                                 onClick = {
@@ -615,7 +620,13 @@ private fun FormatPageImpl(
                                         )
                                     )
                                 },
-                                label = stringResource(R.string.audio_source_mp3),
+                                label =
+                                    stringResource(
+                                        FormatSelectionPolicy.audioConvertChipLabelRes(
+                                            convertAudio = pickerState.convertAudio,
+                                            audioConvertFormat = chipConvertFormat,
+                                        )
+                                    ),
                             )
                         }
                     }
@@ -649,7 +660,10 @@ private fun FormatPageImpl(
                         modifier = Modifier.padding(top = 16.dp).padding(horizontal = 12.dp),
                     ) {
                         FormatSubtitle(
-                            text = stringResource(R.string.video_best_audio),
+                            text =
+                                if (pickerState.audioFallback)
+                                    stringResource(R.string.video_fallback_extracts_audio)
+                                else stringResource(R.string.video_best_audio),
                             color = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.weight(1f).padding(vertical = 4.dp),
                         )

@@ -16,6 +16,7 @@ import com.sleeve.app.download.engine.StreamClassifier
 import com.sleeve.app.download.engine.hostForLog
 import com.sleeve.app.download.engine.linkSheetType
 import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.model.withSubtitleState
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ghostengine.GhostEngine.SpotifyTrack
 import com.sleeve.app.util.CONVERT_MP3
@@ -406,7 +407,11 @@ class DownloadDialogViewModel(
                                     mSelectionStateFlow.update {
                                         SelectionState.FormatSelection(
                                             info = info,
+                                            audioOnly = preferences.extractAudio,
                                             splitByChapter = preferences.splitByChapter,
+                                            convertAudio =
+                                                preferences.extractAudio &&
+                                                    preferences.convertAudio,
                                             preferences = preferences,
                                         )
                                     }
@@ -872,7 +877,7 @@ data class ConfigureSessionState(
     fun toggleDownloadSubtitle(
         enabled: Boolean = !sessionPreferences.downloadSubtitle
     ): ConfigureSessionState =
-        copy(sessionPreferences = sessionPreferences.copy(downloadSubtitle = enabled))
+        copy(sessionPreferences = sessionPreferences.withSubtitleState(downloadSubtitle = enabled))
 
     fun toggleCreateThumbnail(
         enabled: Boolean = !sessionPreferences.createThumbnail
@@ -914,51 +919,59 @@ data class ConfigureSessionState(
     fun withBasePreferences(
         newBasePreferences: DownloadUtil.DownloadPreferences
     ): ConfigureSessionState {
+        val subtitleEnabled =
+            if (sessionPreferences.downloadSubtitle != basePreferences.downloadSubtitle) {
+                sessionPreferences.downloadSubtitle
+            } else {
+                newBasePreferences.downloadSubtitle
+            }
         val mergedSession =
-            newBasePreferences.copy(
-                cookies =
-                    if (sessionPreferences.cookies != basePreferences.cookies) {
-                        sessionPreferences.cookies
-                    } else {
-                        newBasePreferences.cookies
-                    },
-                downloadSubtitle =
-                    if (sessionPreferences.downloadSubtitle != basePreferences.downloadSubtitle) {
-                        sessionPreferences.downloadSubtitle
-                    } else {
-                        newBasePreferences.downloadSubtitle
-                    },
-                createThumbnail =
-                    if (sessionPreferences.createThumbnail != basePreferences.createThumbnail) {
-                        sessionPreferences.createThumbnail
-                    } else {
-                        newBasePreferences.createThumbnail
-                    },
-                audioConvertFormat =
-                    if (convertAudioOverride == true && selectedType == DownloadType.Audio) {
-                        CONVERT_MP3
-                    } else {
-                        newBasePreferences.audioConvertFormat
-                    },
-                liveRecordLimitSeconds =
-                    if (
-                        sessionPreferences.liveRecordLimitSeconds !=
-                            basePreferences.liveRecordLimitSeconds
-                    ) {
-                        sessionPreferences.liveRecordLimitSeconds
-                    } else {
-                        newBasePreferences.liveRecordLimitSeconds
-                    },
-                keepAllAudioTracks =
-                    if (
-                        sessionPreferences.keepAllAudioTracks !=
-                            basePreferences.keepAllAudioTracks
-                    ) {
-                        sessionPreferences.keepAllAudioTracks
-                    } else {
-                        newBasePreferences.keepAllAudioTracks
-                    },
-            )
+            newBasePreferences
+                .copy(
+                    cookies =
+                        if (sessionPreferences.cookies != basePreferences.cookies) {
+                            sessionPreferences.cookies
+                        } else {
+                            newBasePreferences.cookies
+                        },
+                    createThumbnail =
+                        if (sessionPreferences.createThumbnail != basePreferences.createThumbnail) {
+                            sessionPreferences.createThumbnail
+                        } else {
+                            newBasePreferences.createThumbnail
+                        },
+                    embedThumbnail =
+                        if (sessionPreferences.embedThumbnail != basePreferences.embedThumbnail) {
+                            sessionPreferences.embedThumbnail
+                        } else {
+                            newBasePreferences.embedThumbnail
+                        },
+                    audioConvertFormat =
+                        if (convertAudioOverride == true && selectedType == DownloadType.Audio) {
+                            CONVERT_MP3
+                        } else {
+                            newBasePreferences.audioConvertFormat
+                        },
+                    liveRecordLimitSeconds =
+                        if (
+                            sessionPreferences.liveRecordLimitSeconds !=
+                                basePreferences.liveRecordLimitSeconds
+                        ) {
+                            sessionPreferences.liveRecordLimitSeconds
+                        } else {
+                            newBasePreferences.liveRecordLimitSeconds
+                        },
+                    keepAllAudioTracks =
+                        if (
+                            sessionPreferences.keepAllAudioTracks !=
+                                basePreferences.keepAllAudioTracks
+                        ) {
+                            sessionPreferences.keepAllAudioTracks
+                        } else {
+                            newBasePreferences.keepAllAudioTracks
+                        },
+                )
+                .withSubtitleState(downloadSubtitle = subtitleEnabled)
         return copy(
             basePreferences = newBasePreferences,
             sessionPreferences = mergedSession,

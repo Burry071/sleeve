@@ -176,7 +176,7 @@ internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
 ): YoutubeDLRequest {
     val request = this
     with(settings.preferences) {
-        request.addOption("--add-metadata")
+        if (embedMetadata) request.addOption("--add-metadata")
         request.addOption("--no-embed-info-json")
         // "direct" is the direct-lane marker, not a yt-dlp format id.
         // When such a task falls back to yt-dlp (e.g. a manifest URL
@@ -230,7 +230,7 @@ internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
         if (embedThumbnail) {
             request.addOption("--embed-thumbnail")
         }
-        if (videoClips.isEmpty()) request.addOption("--embed-chapters")
+        if (embedMetadata && videoClips.isEmpty()) request.addOption("--embed-chapters")
     }
     return request
 }
@@ -282,8 +282,12 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
 
         if (embedMetadata) {
             request.addOption("--embed-metadata")
+        }
+        if (embedThumbnail) {
             request.addOption("--embed-thumbnail")
-            request.addOption("--convert-thumbnails", "jpg")
+            if (!createThumbnail) {
+                request.addOption("--convert-thumbnails", "jpg")
+            }
 
             if (cropArtwork) {
                 val configFile = context.getConfigFile(id)

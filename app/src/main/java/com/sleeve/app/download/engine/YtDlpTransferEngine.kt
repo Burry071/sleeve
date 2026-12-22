@@ -220,7 +220,10 @@ internal object YtDlpTransferEngine : TransferEngine {
 
                         if (createThumbnail) {
                             addOption("--write-thumbnail")
-                            addOption("--convert-thumbnails", "png")
+                            addOption(
+                                "--convert-thumbnails",
+                                if (embedThumbnail) "jpg" else "png",
+                            )
                         }
                         if (subdirectoryExtractor) {
                             pathBuilder.append("/${videoInfo.extractorKey}")

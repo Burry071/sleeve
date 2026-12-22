@@ -429,4 +429,71 @@ class FormatSelectionPolicyTest {
             )
         assertEquals(CONVERT_M4A, afterOriginal.audioConvertFormat)
     }
+
+    @Test
+    fun audioModeFallsBackToVideoOnlySectionForDirectMp4AndChipsMatchActiveConvertFormat() {
+        val directMp4 = Format(formatId = "http-mp4", vcodec = null, acodec = null, ext = "mp4")
+        val info = VideoInfo(formats = listOf(directMp4))
+        assertEquals(
+            listOf(Section.VideoWithoutAudio),
+            FormatSelectionPolicy.sectionOrder(
+                audioOnly = true,
+                hasVideoAudio = false,
+                hasVideoOnly = true,
+                hasAudioOnly = false,
+            ),
+        )
+        assertEquals(
+            listOf("http-mp4"),
+            FormatSelectionPolicy.suggestedFormats(info, audioOnly = true).map { it.formatId },
+        )
+        assertEquals(
+            R.string.audio_source_m4a,
+            FormatSelectionPolicy.audioConvertChipLabelRes(
+                convertAudio = true,
+                audioConvertFormat = CONVERT_M4A,
+            ),
+        )
+        assertEquals(
+            R.string.audio_source_mp3,
+            FormatSelectionPolicy.audioConvertChipLabelRes(
+                convertAudio = true,
+                audioConvertFormat = CONVERT_MP3,
+            ),
+        )
+        assertEquals(
+            R.string.audio_source_mp3,
+            FormatSelectionPolicy.audioConvertChipLabelRes(
+                convertAudio = false,
+                audioConvertFormat = CONVERT_M4A,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveAudioPairFallsBackToMuxedVideoWhenAudioOnlyIsEmpty() {
+        val videoOnly = silent("137", 1080.0)
+        val muxed720 = muxed("22", 720.0, tbr = 1200.0)
+        val muxed360 = muxed("18", 360.0, tbr = 500.0)
+
+        assertEquals(
+            FormatSelectionPolicy.VideoOnlyAudioPair.MuxedVideo(0),
+            FormatSelectionPolicy.resolveAudioPair(
+                selected = emptyList(),
+                audioOnlyFormats = emptyList(),
+                videoAudioFormats = listOf(muxed720, muxed360),
+                video = videoOnly,
+                mp4Output = true,
+            ),
+        )
+        assertEquals(
+            FormatSelectionPolicy.VideoOnlyAudioPair.None,
+            FormatSelectionPolicy.resolveAudioPair(
+                selected = emptyList(),
+                audioOnlyFormats = emptyList(),
+                videoAudioFormats = emptyList(),
+                video = videoOnly,
+            ),
+        )
+    }
 }
