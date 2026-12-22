@@ -35,8 +35,8 @@ ksp = "2.0.20-1.0.25"
 
 youtubedlAndroid = "0.18.0"
 
-mmkv = "1.3.12"
-# pin to v1.3.x for 32-bit support
+mmkv = "1.3.14"
+# pin to v1.3.x for 32-bit support; 1.3.14+ aligns 64-bit .so to 16 KB (0x4000)
 
 koin = "4.0.0"
 
