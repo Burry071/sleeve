@@ -96,6 +96,7 @@ import com.sleeve.app.download.Task
 import com.sleeve.app.download.Task.DownloadState.Error
 import com.sleeve.app.download.Task.DownloadState.Running
 import com.sleeve.app.download.TaskKind
+import com.sleeve.app.download.isBotCheckPausedBatch
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ui.common.HapticFeedback.slightHapticFeedback
 import com.sleeve.app.ui.common.LocalWindowWidthState
@@ -144,6 +145,7 @@ fun DownloadPageV2(
     onMenuOpen: (() -> Unit) = {},
     onOpenBrowser: () -> Unit = {},
     onOpenLibrary: () -> Unit = {},
+    onOpenCookies: () -> Unit = {},
     dialogViewModel: DownloadDialogViewModel,
     downloader: DownloaderV2 = koinInject(),
 ) {
@@ -159,6 +161,7 @@ fun DownloadPageV2(
     var showNotificationDialog by remember { mutableStateOf(false) }
     var logTask by remember { mutableStateOf<Task?>(null) }
     val reviewBatchId by dialogViewModel.matchReviewBatchFlow.collectAsStateWithLifecycle()
+    val trippedBatches by downloader.trippedBatches.collectAsStateWithLifecycle()
     val notificationPermission =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             rememberPermissionState(permission = Manifest.permission.POST_NOTIFICATIONS) {
@@ -243,6 +246,8 @@ fun DownloadPageV2(
             onOpenBrowser()
         },
         onOpenLibrary = onOpenLibrary,
+        onOpenCookies = onOpenCookies,
+        trippedBatches = trippedBatches,
         onBatchStop = { batchId -> downloader.pauseBatch(batchId) },
         onBatchResume = { batchId -> downloader.resumeBatch(batchId) },
         onBatchAllowMetered = { taskIds -> downloader.allowMeteredOnce(taskIds) },
@@ -427,6 +432,8 @@ fun DownloadPageImplV2(
     onMenuOpen: () -> Unit = {},
     onOpenBrowser: () -> Unit = {},
     onOpenLibrary: () -> Unit = {},
+    onOpenCookies: () -> Unit = {},
+    trippedBatches: Set<String> = emptySet(),
     onBatchStop: (String) -> Unit = {},
     onBatchResume: (String) -> Unit = {},
     onBatchAllowMetered: (Set<String>) -> Unit = {},
@@ -793,6 +800,14 @@ fun DownloadPageImplV2(
                                     key = { "batch:${it.batch.id}" },
                                     span = { GridItemSpan(maxLineSpan) },
                                 ) { group ->
+                                    val botCheckPaused =
+                                        remember(group.batch.id, trippedBatches, group.entries) {
+                                            isBotCheckPausedBatch(
+                                                group.batch.id,
+                                                trippedBatches,
+                                                group.entries,
+                                            )
+                                        }
                                     PlaylistBatchCard(
                                         modifier =
                                             (if (reducedMotion) Modifier else Modifier.animateItem())
@@ -800,6 +815,7 @@ fun DownloadPageImplV2(
                                         batch = group.batch,
                                         entries = group.entries,
                                         expanded = group.batch.id !in collapsedBatches,
+                                        botCheckPaused = botCheckPaused,
                                         onToggleExpanded = {
                                             collapsedBatches =
                                                 if (group.batch.id in collapsedBatches)
@@ -810,6 +826,7 @@ fun DownloadPageImplV2(
                                         onResume = { onBatchResume(group.batch.id) },
                                         onDismiss = { dismissTarget = group.batch },
                                         onReview = { onReviewOpen(group.batch.id) },
+                                        onOpenCookies = onOpenCookies,
                                         onAllowMetered = onBatchAllowMetered,
                                         onSongClick = { showActionSheet(it) },
                                         onSongAction = { task, action -> onActionPost(task, action) },
@@ -1116,12 +1133,18 @@ fun DownloadPageImplV2(
                     onPastePictures = onPastePictures,
                     onShowPlaylists = { activeFilter = Filter.Playlist },
                 )
+                val openGroup = playlists.firstOrNull { it.batch.id == openPlaylistId }
                 PlaylistDetailOverlay(
-                    openGroup = playlists.firstOrNull { it.batch.id == openPlaylistId },
+                    openGroup = openGroup,
+                    botCheckPaused =
+                        openGroup?.let {
+                            isBotCheckPausedBatch(it.batch.id, trippedBatches, it.entries)
+                        } == true,
                     reducedMotion = reducedMotion,
                     onBack = { openPlaylistId = null },
                     onStop = onBatchStop,
                     onResume = onBatchResume,
+                    onOpenCookies = onOpenCookies,
                     onSongClick = { showActionSheet(it) },
                     onSongAction = { task, action -> onActionPost(task, action) },
                 )

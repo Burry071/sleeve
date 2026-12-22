@@ -21,10 +21,15 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 
 private const val TAG = "DownloaderV2"
+private val EmptyTrippedBatches = MutableStateFlow<Set<String>>(emptySet())
 
 interface DownloaderV2 {
     fun getTaskStateMap(): SnapshotStateMap<Task, Task.State>
@@ -82,6 +87,8 @@ interface DownloaderV2 {
      * still explained.
      */
     val interruptedRestore: Boolean get() = false
+
+    val trippedBatches: StateFlow<Set<String>> get() = EmptyTrippedBatches
 
     fun dismissInterruptedRestore() {}
 
@@ -211,6 +218,9 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
     private val searchOverrides = ConcurrentHashMap<String, String>()
 
     private val store = TaskStore()
+    private val botCheckBreaker = BatchCircuitBreaker()
+    private val _trippedBatches = MutableStateFlow<Set<String>>(emptySet())
+    override val trippedBatches: StateFlow<Set<String>> = _trippedBatches.asStateFlow()
     private val coverFill = CatalogCoverFill(store = store, scope = scope)
     private val notificationSync =
         TaskNotificationSync(appContext = appContext, store = store, scope = scope)
@@ -235,6 +245,8 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             searchOverrideFor = { searchOverrides[it].orEmpty() },
             enqueueJob = { enqueue(it) },
             removeTask = ::remove,
+            onTaskCompleted = ::handleTaskCompleted,
+            onTaskFailed = ::handleTaskFailed,
         )
     private val scheduler =
         TaskScheduler(
@@ -339,10 +351,32 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
 
     override fun resumeBatch(batchId: String) {
         scope.launch { super.resumeBatch(batchId) }
+        botCheckBreaker.reset(batchId)
+        _trippedBatches.update { it - batchId }
     }
 
     override fun dismissBatch(batchId: String) {
         scope.launch { super.dismissBatch(batchId) }
+        botCheckBreaker.reset(batchId)
+        _trippedBatches.update { it - batchId }
+    }
+
+    private fun handleTaskCompleted(task: Task) {
+        botCheckBreaker.recordCompleted(task.batch?.id)
+    }
+
+    private fun handleTaskFailed(task: Task, error: Task.DownloadState.Error) {
+        val batchId = task.batch?.id ?: return
+        if (botCheckBreaker.recordFailure(batchId, error.reason)) {
+            onBotCheckTripped(batchId)
+        }
+    }
+
+    private fun onBotCheckTripped(batchId: String) {
+        _trippedBatches.update { it + batchId }
+        // Pause remaining unfinished targets synchronously so TaskScheduler does not dispatch
+        // another queued item from this batch behind an async pause coroutine.
+        BatchOps.stopTargets(getTaskStateMap(), batchId).forEach { stop(it, paused = true) }
     }
 
     override fun cancel(task: Task): Boolean = stop(task, paused = false)

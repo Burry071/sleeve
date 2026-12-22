@@ -138,6 +138,8 @@ internal class TaskWorker(
     private val searchOverrideFor: (String) -> String,
     private val enqueueJob: (TaskFactory.TaskWithState) -> Unit = {},
     private val removeTask: (Task) -> Boolean = { false },
+    private val onTaskCompleted: (Task) -> Unit = {},
+    private val onTaskFailed: (Task, Error) -> Unit = { _, _ -> },
     private val listLink: (String, DownloadUtil.DownloadPreferences, String) -> Result<YoutubeDLInfo> =
         { url, preferences, processId ->
             DownloadUtil.getPlaylistOrVideoInfo(
@@ -471,16 +473,16 @@ internal class TaskWorker(
                     }
                 }
                 val friendly = DownloadErrorMessages.asFriendly(throwable)
-                store.applyTransition(
-                    task,
+                val errorState =
                     Error(
                         throwable = friendly,
                         action = FetchInfo,
                         message = errorText(appContext, throwable, friendly),
                         reason = DownloadErrorMessages.errorReasonOf(friendly),
-                    ),
-                    isThisAttempt,
-                )
+                    )
+                if (store.applyTransition(task, errorState, isThisAttempt)) {
+                    onTaskFailed(task, errorState)
+                }
             }
     }
 
@@ -535,16 +537,16 @@ internal class TaskWorker(
                     .onFailure { throwable ->
                         if (throwable is YoutubeDL.CanceledException) return@onFailure
                         val friendly = DownloadErrorMessages.asFriendly(throwable)
-                        store.applyTransition(
-                            task,
+                        val errorState =
                             Error(
                                 throwable = friendly,
                                 action = FetchInfo,
                                 message = errorText(appContext, throwable, friendly),
                                 reason = DownloadErrorMessages.errorReasonOf(friendly),
-                            ),
-                            isThisAttempt,
-                        )
+                            )
+                        if (store.applyTransition(task, errorState, isThisAttempt)) {
+                            onTaskFailed(task, errorState)
+                        }
                     }
             }
         if (store.applyTransition(task, FetchingInfo(job = job, taskId = task.id)) { it == Idle }) {
@@ -734,14 +736,19 @@ internal class TaskWorker(
                                         )
                                     }
                                     .orEmpty()
-                            store.applyTransition(
-                                task,
+                            val completedState =
                                 Completed(
                                     newPath,
                                     warning = warning,
                                     notes = completedNotes.distinct(),
-                                ),
-                            ) { it is Running && it.job === runJob }
+                                )
+                            if (
+                                store.applyTransition(task, completedState) {
+                                    it is Running && it.job === runJob
+                                }
+                            ) {
+                                onTaskCompleted(task)
+                            }
                             SessionHeaderVault.evict(task.id)
                         }
                     }
@@ -785,15 +792,20 @@ internal class TaskWorker(
                             ) { it is Running && it.job === runJob }
                             SessionHeaderVault.evict(task.id)
                         } else {
-                            store.applyTransition(
-                                task,
+                            val errorState =
                                 Error(
                                     throwable = friendly,
                                     action = Download,
                                     message = errorText(appContext, throwable, friendly),
                                     reason = DownloadErrorMessages.errorReasonOf(friendly),
-                                ),
-                            ) { it is Running && it.job === runJob }
+                                )
+                            if (
+                                store.applyTransition(task, errorState) {
+                                    it is Running && it.job === runJob
+                                }
+                            ) {
+                                onTaskFailed(task, errorState)
+                            }
                         }
                     }
             }

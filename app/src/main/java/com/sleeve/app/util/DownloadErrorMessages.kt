@@ -38,8 +38,12 @@ object DownloadErrorMessages {
      * is the localized [R.string.site_login_required] guidance; the cause
      * keeps the raw extractor output for reports.
      */
-    class LoginRequiredError(message: String, cause: Throwable) :
+    open class LoginRequiredError(message: String, cause: Throwable) :
         IllegalStateException(message, cause)
+
+    /** Bot-wall subclass of [LoginRequiredError] so cookie recovery stays identical while persisting [ErrorReason.BOT_CHECK]. */
+    class BotCheckError(message: String, cause: Throwable) :
+        LoginRequiredError(message, cause)
 
     /**
      * The extractor itself is out of date or broken (signature/n-sig changes),
@@ -93,6 +97,7 @@ object DownloadErrorMessages {
         when (throwable) {
             is PlaylistShiftedError -> ErrorReason.PLAYLIST_SHIFTED
             is AlreadyDownloadedError -> ErrorReason.ALREADY_DOWNLOADED
+            is BotCheckError -> ErrorReason.BOT_CHECK
             is LoginRequiredError -> ErrorReason.LOGIN_REQUIRED
             is NotReadyError ->
                 when (throwable.reasonRes) {
@@ -117,7 +122,7 @@ object DownloadErrorMessages {
      */
     private val botCheck =
         Regex(
-            "not a bot|captcha|unusual traffic|automated queries",
+            "not a bot|captcha|unusual traffic|automated queries|confirm you are a person",
             RegexOption.IGNORE_CASE,
         )
 
@@ -209,7 +214,7 @@ object DownloadErrorMessages {
         return when (classify(throwable.message ?: "")) {
             // The bot wall is cured the same way a login wall is: the account
             // the site wants is the one in the cookie file.
-            ErrorFamily.BOT_CHECK,
+            ErrorFamily.BOT_CHECK -> BotCheckError(message, throwable)
             ErrorFamily.LOGIN_REQUIRED -> LoginRequiredError(message, throwable)
             ErrorFamily.EXTRACTOR_BROKEN -> ExtractorBrokenError(message, throwable)
             ErrorFamily.ACCESS_DENIED,
