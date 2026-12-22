@@ -281,15 +281,29 @@ object DownloadUtil {
         }
     }
 
+    /**
+     * Strips ASCII control characters and surrounding whitespace so a WebView-captured or stored
+     * User-Agent value cannot inject extra HTTP headers.
+     */
+    internal fun sanitizeUserAgentHeader(raw: String): String =
+        raw.filter { ch -> ch.code > 0x1F && ch.code != 0x7F }.trim()
+
+    internal fun YoutubeDLRequest.applyCookieUserAgentHeader(
+        userAgentString: String
+    ): YoutubeDLRequest = apply {
+        val sanitized = sanitizeUserAgentHeader(userAgentString)
+        if (sanitized.isNotEmpty() && !hasOption("--user-agent")) {
+            addOption("--add-header", "User-Agent:$sanitized")
+        }
+    }
+
     internal fun enableCookies(
         request: YoutubeDLRequest,
         userAgentString: String,
     ): YoutubeDLRequest =
-        request.addOption("--cookies", context.getCookieFile().absolutePath).apply {
-            if (userAgentString.isNotEmpty()) {
-                addOption("--add-header", "User-Agent:$userAgentString")
-            }
-        }
+        request
+            .addOption("--cookies", context.getCookieFile().absolutePath)
+            .applyCookieUserAgentHeader(userAgentString)
 
     @CheckResult
     fun getCookieListFromDatabase(): Result<List<Cookie>> = CookieStore.listFromDatabase()

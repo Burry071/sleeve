@@ -96,7 +96,9 @@ import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.FileUtil.getCookieFile
 import com.sleeve.app.util.PreferenceUtil.getBoolean
 import com.sleeve.app.util.PreferenceUtil.updateBoolean
+import com.sleeve.app.util.PreferenceUtil.updateString
 import com.sleeve.app.util.USER_AGENT
+import com.sleeve.app.util.USER_AGENT_STRING
 import com.sleeve.app.util.matchUrlFromClipboard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -317,6 +319,7 @@ fun CookieProfilePage(
     if (showClearCookieDialog) {
         ClearCookiesDialog(onDismissRequest = { showClearCookieDialog = false }) {
             view.slightHapticFeedback()
+            USER_AGENT_STRING.updateString("")
             scope
                 .launch(Dispatchers.IO) { CookieManager.getInstance().removeAllCookies(null) }
                 .invokeOnCompletion { shouldUpdateCookies = true }
