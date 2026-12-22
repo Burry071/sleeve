@@ -19,6 +19,7 @@ import com.sleeve.app.util.M4A
 import com.sleeve.app.util.MEDIUM
 import com.sleeve.app.util.OPUS
 import com.sleeve.app.util.RedditResolver
+import com.sleeve.app.util.ULTRA_LOW
 import com.sleeve.app.util.connectWithDelimiter
 import com.yausername.youtubedl_android.YoutubeDLRequest
 
@@ -124,6 +125,7 @@ internal fun audioFormatSorter(preferences: DownloadUtil.DownloadPreferences): S
                 HIGH -> "abr~192"
                 MEDIUM -> "abr~128"
                 LOW -> "abr~64"
+                ULTRA_LOW -> "abr~32"
                 else -> ""
             }
         return@run connectWithDelimiter(format, quality, delimiter = ",")
@@ -239,6 +241,8 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
     id: String,
     settings: DownloadSettingsSnapshot,
     playlistUrl: String,
+    playlistTrackIndex: Int = 0,
+    playlistTitle: String = "",
 ): YoutubeDLRequest {
     val request = this
     with(settings.preferences) {
@@ -300,6 +304,17 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
         if (playlistUrl.isNotEmpty()) {
             request.addOption("--parse-metadata", "%(album,playlist,title)s:%(meta_album)s")
             request.addOption("--parse-metadata", "%(track_number,playlist_index)d:%(meta_track)s")
+        } else if (playlistTrackIndex > 0) {
+            val safeAlbum =
+                playlistTitle.trim().replace("%", "%%").replace(":", " -")
+            val albumExpr =
+                if (safeAlbum.isNotEmpty()) "%(album,playlist|$safeAlbum)s:%(meta_album)s"
+                else "%(album,playlist,title)s:%(meta_album)s"
+            request.addOption("--parse-metadata", albumExpr)
+            request.addOption(
+                "--parse-metadata",
+                "%(track_number,playlist_index|$playlistTrackIndex)d:%(meta_track)s",
+            )
         } else {
             request.addOption("--parse-metadata", "%(album,title)s:%(meta_album)s")
         }

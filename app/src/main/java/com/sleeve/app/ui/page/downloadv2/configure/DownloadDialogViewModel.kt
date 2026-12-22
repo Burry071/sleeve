@@ -515,7 +515,12 @@ class DownloadDialogViewModel(
             // Ask yt-dlp what the link is first: one item queues one job, a list opens the
             // picker and queues one job per picked entry, all in the chosen format.
             fetchPlaylist(
-                Action.FetchPlaylist(single, preferences, noPlaylist = true, formatChosen = true)
+                Action.FetchPlaylist(
+                    single,
+                    preferences,
+                    noPlaylist = !preferences.downloadPlaylist,
+                    formatChosen = true,
+                )
             )
             return
         }

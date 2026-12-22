@@ -9,10 +9,12 @@ import com.sleeve.app.App
 import com.sleeve.app.App.Companion.audioDownloadDir
 import com.sleeve.app.App.Companion.context
 import com.sleeve.app.App.Companion.videoDownloadDir
+import com.sleeve.app.download.CompletedNote
 import com.sleeve.app.download.isLowRamProfile
 import com.sleeve.app.download.ramInfo
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ghostengine.GhostEngine.TaskState
+import com.sleeve.app.util.DirectMediaRules
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FileUtil.getSdcardTempDir
 import com.sleeve.app.util.Format
@@ -292,7 +294,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 convertAudio ||
                 sponsorBlock ||
                 createThumbnail ||
-                cropArtwork ||
+                (cropArtwork && embedThumbnail) ||
                 embedThumbnail ||
                 downloadSubtitle ||
                 embedSubtitle ||
@@ -300,6 +302,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 autoSubtitle ||
                 autoTranslatedSubtitles ||
                 convertSubtitle != 0 ||
+                hasEngineUnsupportedNaming(this) ||
                 aria2c ||
                 rateLimit ||
                 cookies ||
@@ -360,21 +363,21 @@ internal object GhostHttpTransferEngine : TransferEngine {
                     TRANSFER_TAG,
                     "Ghost handoff formats: ids=${formats.map { it.formatId }} requestedIds=${videoInfo.requestedFormats?.map { it.formatId }}",
                 )
-                val candidate =
-                    if (formatIdString.isNotEmpty())
-                        formats.firstOrNull { it.formatId == formatIdString }
-                            ?: formats.firstOrNull {
-                                it.formatId != null && formatIdString.startsWith(it.formatId!!)
-                            }
-                    else formats.singleOrNull()
+                val candidate = selectGhostCandidate(formatIdString, formats)
                 if (candidate == null) {
                     Log.d(TRANSFER_TAG, "Ghost handoff skipped: no matching single format")
                     return null
                 }
-                if (!singleFormatHandOffAllowed(candidate, job.settings.mergeOutputMkv)) {
+                if (
+                    !singleFormatHandOffAllowed(
+                        candidate,
+                        preferences.mergeToMkv,
+                        preferMp4 = job.settings.preferMp4,
+                    )
+                ) {
                     // The engine writes one stream and cannot mux: a silent video
-                    // would land without audio, and an .mkv remux is unreachable.
-                    Log.d(TRANSFER_TAG, "Ghost handoff skipped: silent video or mkv remux")
+                    // would land without audio, and an .mkv or Prefer-MP4 remux is unreachable.
+                    Log.d(TRANSFER_TAG, "Ghost handoff skipped: silent video or container remux")
                     return null
                 }
                 // A single selected format is the exact file yt-dlp would save —
@@ -540,12 +543,16 @@ internal object GhostHttpTransferEngine : TransferEngine {
                     YoutubeDLException("Ghost engine: no output file produced")
                 )
             }
-            if (preferences.embedMetadata) {
-                embedMetadataWithFfmpeg(
-                    filePath = produced.absolutePath,
-                    videoInfo = videoInfo,
-                    preferences = preferences,
-                )
+            if (preferences.embedMetadata && !DirectMediaRules.isDirectImageUrl(produced.name)) {
+                if (
+                    !embedMetadataWithFfmpeg(
+                        filePath = produced.absolutePath,
+                        videoInfo = videoInfo,
+                        preferences = preferences,
+                    )
+                ) {
+                    job.onNote(CompletedNote.METADATA_NOT_EMBEDDED)
+                }
             }
             return onFinishDownloading(
                 preferences = preferences,

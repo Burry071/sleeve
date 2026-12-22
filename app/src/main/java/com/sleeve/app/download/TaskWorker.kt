@@ -140,7 +140,12 @@ internal class TaskWorker(
     private val removeTask: (Task) -> Boolean = { false },
     private val listLink: (String, DownloadUtil.DownloadPreferences, String) -> Result<YoutubeDLInfo> =
         { url, preferences, processId ->
-            DownloadUtil.getPlaylistOrVideoInfo(url, preferences, processId = processId, noPlaylist = true)
+            DownloadUtil.getPlaylistOrVideoInfo(
+                url,
+                preferences,
+                processId = processId,
+                noPlaylist = !preferences.downloadPlaylist,
+            )
         },
     private val listNumbering: () -> Boolean = { PLAYLIST_NUMBERING.getBoolean() },
 ) {
@@ -581,6 +586,8 @@ internal class TaskWorker(
                         taskId = task.id,
                         playlistUrl = if (task.listItem != 0) task.url else "",
                         playlistItem = task.listItem,
+                        playlistTrackIndex = task.playlistTrackIndex,
+                        playlistTitle = task.playlistFolderTitle,
                         downloadPreferences = task.preferences,
                         processIdFactory = { nextProcessId(task.id) },
                         onProcessStarted = { processId ->
@@ -1164,3 +1171,9 @@ internal class TaskWorker(
 /** For an item read from its list by index, its position; 0 for everything else. */
 internal val Task.listItem: Int
     get() = (type as? TypeInfo.Playlist)?.takeUnless { it.ownUrl }?.index ?: 0
+
+internal val Task.playlistTrackIndex: Int
+    get() = (type as? TypeInfo.Playlist)?.index ?: 0
+
+internal val Task.playlistFolderTitle: String
+    get() = if (type is TypeInfo.Playlist) batch?.title.orEmpty() else ""

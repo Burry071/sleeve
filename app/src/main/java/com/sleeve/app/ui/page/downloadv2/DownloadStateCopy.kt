@@ -81,6 +81,8 @@ fun completedNoteLine(state: DownloadState): String? {
     return when {
         CompletedNote.M4B_NOT_EXPORTED in completed.notes ->
             stringResource(R.string.m4b_not_exported)
+        CompletedNote.METADATA_NOT_EMBEDDED in completed.notes ->
+            stringResource(R.string.metadata_not_embedded)
         else -> null
     }
 }

@@ -271,7 +271,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 convertAudio ||
                 sponsorBlock ||
                 createThumbnail ||
-                cropArtwork ||
+                (cropArtwork && embedThumbnail) ||
                 embedThumbnail ||
                 downloadSubtitle ||
                 embedSubtitle ||
@@ -279,6 +279,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 autoSubtitle ||
                 autoTranslatedSubtitles ||
                 convertSubtitle != 0 ||
+                hasEngineUnsupportedNaming(this) ||
                 rateLimit ||
                 cookies ||
                 sdcard ||
@@ -596,12 +597,19 @@ internal object Nm3u8TransferEngine : TransferEngine {
             workDir.deleteRecursively()
         }
 
-        if (preferences.embedMetadata) {
-            embedMetadataWithFfmpeg(
-                filePath = finalTarget.absolutePath,
-                videoInfo = videoInfo,
-                preferences = preferences,
-            )
+        if (
+            preferences.embedMetadata &&
+                !com.sleeve.app.util.DirectMediaRules.isDirectImageUrl(finalTarget.name)
+        ) {
+            if (
+                !embedMetadataWithFfmpeg(
+                    filePath = finalTarget.absolutePath,
+                    videoInfo = videoInfo,
+                    preferences = preferences,
+                )
+            ) {
+                job.onNote(com.sleeve.app.download.CompletedNote.METADATA_NOT_EMBEDDED)
+            }
         }
         return onFinishDownloading(
             preferences = preferences,

@@ -135,7 +135,8 @@ internal suspend fun onFinishDownloading(
                     moveFilesToSdcard(
                             sdcardUri = sdcardUri,
                             tempPath = context.getSdcardTempDir(videoInfo.id),
-                            keepImages = galleryDirect,
+                            keepImages = shouldKeepSdcardImages(preferences),
+                            keepSubtitles = shouldKeepSdcardSubtitles(preferences),
                             onCopied = { copiedName, destUri ->
                                 if (copiedName == exported?.name) exportUri = destUri
                             },
@@ -303,3 +304,9 @@ private fun insertSplitChapterIntoHistory(videoInfo: VideoInfo, filePaths: List<
             videoInfo.toDownloadedVideoInfo(videoPath = it).copy(videoTitle = it.getFileName())
         )
     }
+
+internal fun shouldKeepSdcardImages(preferences: DownloadUtil.DownloadPreferences): Boolean =
+    preferences.galleryDirect || preferences.createThumbnail
+
+internal fun shouldKeepSdcardSubtitles(preferences: DownloadUtil.DownloadPreferences): Boolean =
+    preferences.downloadSubtitle && (!preferences.embedSubtitle || preferences.keepSubtitle)
