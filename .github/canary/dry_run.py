@@ -209,11 +209,21 @@ def _parse_elf_machine(path: str) -> tuple[int, int]:
     return ei_class, e_machine
 
 
-def _parse_third_party_sha256(third_party_path: str) -> dict[str, str]:
+def _parse_third_party_sha256(
+    third_party_path: str,
+    section_heading: str = "## Bundled N_m3u8DL-RE binaries",
+) -> dict[str, str]:
     pins: dict[str, str] = {}
+    in_section = False
     with open(third_party_path, encoding="utf-8") as fh:
         for line in fh:
-            m = _SHA256_ROW_RE.match(line.strip())
+            stripped = line.strip()
+            if stripped.startswith("## "):
+                in_section = stripped == section_heading
+                continue
+            if not in_section:
+                continue
+            m = _SHA256_ROW_RE.match(stripped)
             if m:
                 pins[m.group(1)] = m.group(2).lower()
     return pins
