@@ -29,7 +29,7 @@ class CookiesViewModel : ViewModel() {
 
     fun setEditingProfile(
         cookieProfile: CookieProfile =
-            CookieProfile(id = NEW_PROFILE_ID, url = "https://", content = "")
+            CookieProfile(id = NEW_PROFILE_ID, url = "", content = "")
     ) {
         mutableStateFlow.update { it.copy(editingCookieProfile = cookieProfile) }
     }

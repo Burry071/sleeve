@@ -42,6 +42,12 @@ interface DownloaderV2 {
 
     fun restart(task: Task)
 
+    /** Enable cookies on a failed task and retry it in place without enqueuing a duplicate. */
+    fun retryWithCookies(task: Task): Boolean {
+        restart(task)
+        return true
+    }
+
     /** Enqueue a [Task] with an empty [Task.State] */
     fun enqueue(task: Task)
 
@@ -202,6 +208,10 @@ internal object FakeDownloaderV2 : DownloaderV2 {
  */
 internal fun needsCancelBeforeRemoval(state: Task.State): Boolean =
     state.downloadState is DownloadState.Cancelable
+
+/** Preserves the task id, url and batch so a cookie retry replaces the failed card in place. */
+internal fun withCookiesEnabled(task: Task): Task =
+    task.copy(preferences = task.preferences.copy(cookies = true), id = task.id)
 
 /**
  * Façade wiring [TaskStore], [TaskScheduler], [TaskWorker],
@@ -399,6 +409,19 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
 
     override fun restart(task: Task) {
         worker.restart(task)
+    }
+
+    override fun retryWithCookies(task: Task): Boolean {
+        val current = store.get(task) ?: return false
+        if (current.downloadState !is DownloadState.Error) return false
+        val retryTask = withCookiesEnabled(task)
+        synchronized(store.stateLock) {
+            if (store.downloadStateOf(task) !is DownloadState.Error) return false
+            store.remove(task)
+            store.put(retryTask, current)
+        }
+        worker.restart(retryTask)
+        return true
     }
 
     override fun searchAgain(task: Task, query: String): Boolean {

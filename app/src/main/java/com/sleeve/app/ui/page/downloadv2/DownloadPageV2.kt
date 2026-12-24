@@ -295,7 +295,7 @@ fun DownloadPageV2(
                 // A task's URL is replayed here, so search pseudo-URLs stay valid;
                 // any other scheme never becomes a new task.
                 if (isHttpOrSearchEntryUrl(action.url)) {
-                    dialogViewModel.postAction(Action.ShowSheet(listOf(action.url)))
+                    downloader.retryWithCookies(task)
                 } else {
                     Log.w(TAG, "ignored a retry whose URL is not http(s)")
                 }
@@ -664,7 +664,7 @@ fun DownloadPageImplV2(
                             columns = GridCells.Adaptive(240.dp),
                             contentPadding =
                                 windowInsetsPadding +
-                                    PaddingValues(start = 20.dp, end = 20.dp, bottom = 132.dp),
+                                    PaddingValues(start = 20.dp, end = 20.dp, bottom = 152.dp),
                             horizontalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
                             // Restored as cancelled, not by the user: something stopped
