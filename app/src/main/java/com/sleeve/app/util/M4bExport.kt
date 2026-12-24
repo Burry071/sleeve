@@ -4,7 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.sleeve.app.download.CompletedNote
 import com.sleeve.app.download.engine.ffmpegLibraryPath
+import com.sleeve.app.download.engine.is16KbPageSize
 import com.sleeve.app.download.engine.redactUrls
+import com.sleeve.app.download.engine.systemPageSizeBytes
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
 import java.io.File
 import java.security.MessageDigest
@@ -372,6 +374,30 @@ internal suspend fun runExportGuarded(
     }
 
 /**
+ * The checks that run before the Android audio probe or ffmpeg is touched.
+ * Returns a terminal result, or null when the export may proceed.
+ */
+internal fun m4bExportPreflight(
+    plan: M4bPlan,
+    isActive: () -> Boolean,
+    logWarn: (String) -> Unit = {},
+    pageSizeBytes: Long? = systemPageSizeBytes(),
+): M4bExportResult? {
+    if (!isActive()) return M4bExportResult.Cancelled
+    val source = plan.source
+    if (!source.isFile || source.length() <= 0L) return M4bExportResult.Failed
+    if (source.parentFile == null) return M4bExportResult.Failed
+    // Starting the bundled libffmpeg.so on a 16 KB page-size device dies in the
+    // dynamic linker (its webp libraries are 0x1000-aligned), so the source stays
+    // as downloaded and the caller shows the "M4B not exported" note.
+    if (is16KbPageSize(pageSizeBytes)) {
+        logWarn("m4b: export skipped on a 16 KB page-size device")
+        return M4bExportResult.Failed
+    }
+    return null
+}
+
+/**
  * Writes `<base>.m4b.tmp` beside the source, verifies its length, and names
  * the file the publish tail may adopt. The source is never renamed or deleted
  * here: the caller owns that, after this returns Verified.
@@ -387,9 +413,8 @@ suspend fun exportToM4b(
 }
 
 private fun exportNow(context: Context, plan: M4bPlan, isActive: () -> Boolean): M4bExportResult {
-    if (!isActive()) return M4bExportResult.Cancelled
+    m4bExportPreflight(plan, isActive, logWarn = { Log.w(TAG, it) })?.let { return it }
     val source = plan.source
-    if (!source.isFile || source.length() <= 0L) return M4bExportResult.Failed
     val parentDir = source.parentFile ?: return M4bExportResult.Failed
 
     val sourceMs = AudioVerify.durationMs(context, source)

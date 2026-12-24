@@ -17,6 +17,7 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and on pushes to `mai
 | Python unit tests | `python3 -m unittest discover -s scripts -p "test_*.py"` | 424 tests, 6 skipped | The Ghost, Spotify, and Audible engines, the release scripts, and the docs sync. | The Chaquopy packaging, or a real network. |
 | Lint | `./gradlew :app:lintGenericDebug -PnoSplits -PABI_FILTERS="arm64-v8a;x86_64"` | no errors | Resources compile and no lint error fires. A bad `strings.xml` fails here. | Behavior. Missing translations are switched off on purpose. |
 | Debug build | `./gradlew :app:assembleGenericDebug -PnoSplits -PABI_FILTERS="arm64-v8a;x86_64"` | builds | The app compiles and packages for both ABIs. | That it runs. R8 is off in debug. |
+| 16 KB ELF alignment | `python3 scripts/check_elf_alignment.py app/build/outputs/apk/generic/debug/*.apk` | clean | Every top-level `lib/arm64-v8a` and `lib/x86_64` library has `LOAD` alignment of at least `0x4000`, which Android 15+ needs on 16 KB-page devices. Needs `readelf` on PATH. | The payloads inside `*.zip.so` files. They're zip archives that `youtubedl-android` unpacks at runtime, and the script skips them. |
 | Secret scan | `gitleaks detect --source . --no-git --config .gitleaks.toml` | clean | No known secret pattern in the tree. | That a secret you wrote in a new format is safe. |
 
 On Windows the Python run needs WSL: the Ghost engine tests use `os.pwrite` and
@@ -27,18 +28,19 @@ On Windows the Python run needs WSL: the Ghost engine tests use `os.pwrite` and
 
 | Check | Command | Status | Proves | Doesn't prove |
 | --- | --- | --- | --- | --- |
-| 16 KB ELF alignment | `python3 scripts/check_elf_alignment.py app/build/outputs/apk/generic/debug/*.apk` | **Not a CI step.** Fails today. | Every top-level `lib/arm64-v8a` and `lib/x86_64` library has `LOAD` alignment of at least `0x4000`, which Android 15+ needs on 16 KB-page devices. Needs `readelf` on PATH. | The payloads inside `*.zip.so` files. They're zip archives that `youtubedl-android` unpacks at runtime, and the script skips them. |
 | Release docs match the record | `python3 scripts/sync_release_docs.py --check` | Runs inside the Python tests | README, `llms.txt`, and `docs/index.html` name the same version, APK sizes, and certificate as `release-record.json`. | That the prose around those numbers is right. |
 | Release guard | `python3 scripts/release_guard.py --tag vX.Y.Z --repo Burry071/sleeve` | CI, on tag pushes only | The tag, `Version.kt`, the `versionCode`, and the release record agree. | Anything about the code. |
 | R8 release build | `./gradlew :app:assembleGenericRelease -PnoSplits -PABI_FILTERS="arm64-v8a;x86_64"` | CI, in the tag-only `release` job. **Not on pull requests.** | Minified and shrunk code builds. | That the minified app works. A keep rule can be missing and the build still passes. |
 | APK identity | `python3 scripts/apk_gate.py ...` | CI, in the `release` job | Every ABI artifact carries the same package and `versionCode`. | The code inside. |
 | `verify.sh` | n/a | A maintainer-local script. **It isn't in the repo and CI doesn't run it.** | n/a | Don't cite it as a check in a pull request. |
 
-The ELF script reports only `libnm3u8dlre.so` at `0x1000` on both ABIs now;
-`libmmkv.so` is `0x4000` since MMKV 1.3.14 (PR #115). Every other top-level
-library is `0x4000`. It becomes a blocking CI step only after
-`libnm3u8dlre.so` is rebuilt with `-Wl,-z,max-page-size=16384`. Don't add it
-with `continue-on-error` before then.
+The ELF script passes for every top-level library: `libnm3u8dlre.so` (both ABIs)
+is `0x4000`-aligned since it was rebuilt from upstream `v0.6.0-beta` via
+`.github/workflows/rebuild-nm3u8dlre.yml` with `-Wl,-z,max-page-size=16384`, and
+`libmmkv.so` is `0x4000` since MMKV 1.3.14 (PR #115). It runs as a blocking step
+in the `build` job of `.github/workflows/ci.yml`, right after the debug APK is
+built. Don't add `continue-on-error` or an allowlist to get past it; fix the
+library instead.
 
 ## Checks only a person with a phone can do
 

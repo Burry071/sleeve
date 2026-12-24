@@ -290,9 +290,27 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 splitByChapter)
         }
 
+    /**
+     * N_m3u8DL-RE v0.6.0-beta refuses to start without an existing ffmpeg binary
+     * (Program.cs throws `ffmpegNotFound` when the path is missing), and it also
+     * runs ffmpeg for media info and the `-M` mux; `--skip-merge` skips only the
+     * merge step. On a 16 KB page-size device the bundled libffmpeg.so dies in
+     * the dynamic linker, so the lane stays off and the caller falls back to
+     * yt-dlp.
+     */
+    internal fun canRunOnPageSize(pageSizeBytes: Long? = systemPageSizeBytes()): Boolean =
+        !is16KbPageSize(pageSizeBytes)
+
     /** @return null when this download was NOT handled (caller falls back). */
     override suspend fun transfer(job: TransferJob): Result<List<String>>? {
         if (!job.settings.engineEnabled || !job.settings.nm3u8Enabled) return null
+        if (!canRunOnPageSize()) {
+            Log.w(
+                TRANSFER_TAG,
+                "N_m3u8DL-RE skipped: 16 KB page-size device, bundled ffmpeg cannot run",
+            )
+            return null
+        }
         val bin =
             nativeBinary("libnm3u8dlre.so")
                 ?.takeIf { canExecuteElf(it) }
