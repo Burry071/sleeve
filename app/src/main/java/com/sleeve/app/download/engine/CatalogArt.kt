@@ -1,5 +1,6 @@
 package com.sleeve.app.download.engine
 
+import android.util.Log
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,6 +23,7 @@ internal data class CatalogTags(
  * own way in: an ID3 or MP4 attached picture, or a Vorbis picture comment for Opus and Ogg.
  */
 internal object CatalogArt {
+    private const val TAG = "CatalogArt"
     private const val MAX_COVER_BYTES = 6 * 1024 * 1024
     private val ATTACHED_PICTURE = setOf("mp3", "m4a", "mp4", "flac")
     private val VORBIS_PICTURE = setOf("opus", "ogg", "oga")
@@ -129,9 +131,18 @@ internal object CatalogArt {
         image: ByteArray?,
         /** Where the side files go: app storage, never a shared folder that may refuse them. */
         workDir: File? = null,
+        logWarn: (String) -> Unit = { Log.w(TAG, it) },
+        pageSizeBytes: Long? = systemPageSizeBytes(),
     ): Boolean {
         val ext = file.extension.lowercase()
         if (!file.isFile || !supports(ext)) return false
+        // Starting the bundled libffmpeg.so on a 16 KB page-size device dies in the
+        // dynamic linker (its webp libraries are 0x1000-aligned), so leave the file
+        // untouched and let the caller record that the tags were not written.
+        if (is16KbPageSize(pageSizeBytes)) {
+            logWarn("catalogue tags skipped on a 16 KB page-size device")
+            return false
+        }
         val kind = image?.let(::imageKind)
         val usable = if (kind != null) image else null
         val dir = file.parentFile ?: return false
