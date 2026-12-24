@@ -104,7 +104,8 @@ omitted so `yt-dlp` behaves as it did before.
 ## 16 KB page alignment
 
 `scripts/check_elf_alignment.py <apk>` exits 1 when a `lib/arm64-v8a` or `lib/x86_64` library in the
-APK has a LOAD segment aligned below `0x4000`. It is not a CI step yet. Today `libnm3u8dlre.so`
-(both ABIs) is the only library with LOAD alignment `0x1000` that fails it; `libmmkv.so` passes at
-`0x4000` since MMKV 1.3.14 (PR #115). `libnm3u8dlre.so` has to be rebuilt with
-`-Wl,-z,max-page-size=16384`. Add the script to the `build` job once that passes.
+APK has a LOAD segment aligned below `0x4000`. It runs as a blocking step in the `build` job of
+`.github/workflows/ci.yml`. `libnm3u8dlre.so` (both ABIs) is now `0x4000`-aligned, rebuilt from
+upstream `v0.6.0-beta` via `.github/workflows/rebuild-nm3u8dlre.yml` with
+`-Wl,-z,max-page-size=16384`; `libmmkv.so` passes at `0x4000` since MMKV 1.3.14 (PR #115), and
+every other top-level library is `0x4000`.
