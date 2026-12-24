@@ -96,14 +96,24 @@ Sleeve refuses to fetch private, loopback, and link-local addresses.
 
 More in [SECURITY.md](../SECURITY.md).
 
-## `JsEngineProbe` is inert today
+## `JsEngineProbe` and the bundled QuickJS runtime
 
-When every YouTube client fails, `YtDlpExtractor` asks `JsEngineProbe` whether
-a QuickJS runtime (`libqjs.so`) is present but broken, so we don't blame
-`yt-dlp` for a runtime fault. Sleeve doesn't bundle `libqjs.so`: it's not in
-`jniLibs/`, not in any `youtubedl-android` 0.18.0 archive, and Sleeve passes no
-`--js-runtimes`. A missing file stays silent, so the probe does nothing until
-someone ships that library. It only reports a file that's there and won't run.
+Sleeve bundles `libqjs.so` (the QuickJS-ng `qjs` CLI) in `jniLibs/` for
+`arm64-v8a` and `x86_64` (provenance and build command in
+[docs/NATIVE_BINARIES.md](NATIVE_BINARIES.md)). `JsEngineProbe` runs
+`libqjs.so --help` once per process (3 s timeout, 4,096-character cap) and
+caches the result.
+
+Only when the probe reports `Ready` does `JsEngineProbe.qjsPath` return the
+binary's path. `YtDlpExtractor` (video/playlist info builders) and
+`YtDlpTransferEngine` then pass `--js-runtimes quickjs:<path>` to `yt-dlp`, at
+most once per request, so YouTube's signature and `n` challenge have a
+JavaScript solver. When the runtime is missing or not `Ready`, `qjsPath` is
+null and the flag is omitted, leaving `yt-dlp` on its previous behavior.
+
+When every YouTube client still fails, `YtDlpExtractor` asks `JsEngineProbe`
+whether `libqjs.so` is present but broken (`brokenReason`), so we don't blame
+`yt-dlp` for a runtime fault. A missing file stays silent.
 
 ## Updates
 

@@ -1,13 +1,13 @@
-# Native binaries in git (~26 MB)
+# Native binaries in git (~29 MB)
 
 `app/src/main/jniLibs/` currently vendors:
 
 | ABI | Files (approx) |
 | --- | --- |
-| `arm64-v8a` | `libnm3u8dlre.so` |
-| `x86_64` | `libnm3u8dlre.so` |
+| `arm64-v8a` | `libnm3u8dlre.so` (13.8 MB), `libqjs.so` (1.2 MB) |
+| `x86_64` | `libnm3u8dlre.so` (13.4 MB), `libqjs.so` (1.3 MB) |
 
-Together they are roughly 26 MB of checked-in ELF blobs. This PR does **not**
+Together they are roughly 29 MB of checked-in ELF blobs. This PR does **not**
 move or rewrite them (history and clone cost stay as they are). Recommended
 follow-up, in order of preference:
 
@@ -61,10 +61,45 @@ removed because nothing loads it:
 
 ## `libqjs.so`
 
-The app does not bundle `libqjs.so` (no QuickJS binary is in `jniLibs/` or in the
-youtubedl-android 0.18.0 archives). `JsEngineProbe` runs `libqjs.so --help` once per process if the
-file is ever present in the native library directory. A missing file is "not bundled" and is never
-reported; a file that cannot run is reported when a YouTube read fails.
+Sleeve bundles the QuickJS-ng `qjs` CLI (renamed `libqjs.so` so Android extracts it to
+`nativeLibraryDir`) for `arm64-v8a` and `x86_64` as a JavaScript runtime for `yt-dlp`'s YouTube
+challenge solver. `youtubedl-android` 0.18.0 does not ship a JavaScript runtime, and QuickJS-ng's
+official releases have no Android binaries, so the binary is built from the upstream `v0.19.0`
+tag sources (MIT license):
+
+- Source URL: `https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.19.0.tar.gz`
+- Source tarball SHA-256: `99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf`
+- Built with: Android NDK `26.1.10909125` (`clang`, host `windows-x86_64`), API 24, `-O2 -D_GNU_SOURCE -DQJS_BUILD_LIBC -fPIE -pie -Wl,-z,max-page-size=16384 -Wl,--export-dynamic`, linked against `libdl` and `libm`, stripped with `llvm-strip --strip-unneeded`.
+- SHA-256 of `app/src/main/jniLibs/arm64-v8a/libqjs.so`: `9f6daeee420bfe16e09f58415191873cee181e5fceef3ca3aa947804ee987ec6`
+- SHA-256 of `app/src/main/jniLibs/x86_64/libqjs.so`: `1b3bb2cbccbafb27f81a6632a144434a062a7c8fdbfcfa55215357f1ab7f4533`
+- License text: `app/src/main/res/raw/quickjs_license.txt` (also in `THIRD_PARTY.md`).
+
+The exact clang invocation (run inside the unpacked `quickjs-0.19.0` directory, with
+`NDK_BIN` set to `<ndk>/toolchains/llvm/prebuilt/<host>/bin`):
+
+```sh
+"$NDK_BIN/clang" --target=aarch64-linux-android24 --sysroot="$NDK_BIN/../sysroot" \
+  -O2 -D_GNU_SOURCE -DQJS_BUILD_LIBC -fPIE -pie -Wno-unused-parameter -Wno-sign-compare \
+  -Wl,-z,max-page-size=16384 -Wl,--export-dynamic \
+  quickjs.c libregexp.c libunicode.c dtoa.c quickjs-libc.c qjs.c gen/repl.c gen/standalone.c \
+  -o libqjs.so -ldl -lm
+"$NDK_BIN/llvm-strip" --strip-unneeded libqjs.so
+```
+
+For `x86_64`, pass `--target=x86_64-linux-android24` instead of `aarch64-linux-android24`.
+Both binaries link only `libdl.so`,
+`libm.so`, and `libc.so`, have `PIE` enabled, and report `0x4000` on every `LOAD` segment.
+They were run on the `api35_16kb` emulator (`PAGE_SIZE = 16384`): `--help` printed
+`QuickJS-ng version 0.19.0` with exit code `0`, and `--script <file.js>` exited `0`.
+
+`VENDOR_MANIFEST.json` records the per-ABI hashes under `nativeBinaries` -> `QuickJS-ng` ->
+`sha256ByAbi`, and Gradle's `verifyQjsPins` task checks both files before `preBuild`.
+
+At runtime `JsEngineProbe` runs `libqjs.so --help` once per process (3 s timeout, 4,096-character
+output cap). Only when the probe reports `Ready` does `JsEngineProbe.qjsPath` return the executable
+path; `YtDlpExtractor` and `YtDlpTransferEngine` then pass `--js-runtimes quickjs:<path>` to
+`yt-dlp` (at most once per request). When the file is missing or fails the probe, the flag is
+omitted so `yt-dlp` behaves as it did before.
 
 ## 16 KB page alignment
 

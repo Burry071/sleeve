@@ -14,6 +14,7 @@ is published as "Sleeve" and is not endorsed by any upstream project.
 | N_m3u8DL-RE | github.com/nilaoda/N_m3u8DL-RE | MIT | HLS/DASH engine (`libnm3u8dlre.so`), upstream v0.6.0-beta android-bionic builds, unmodified |
 | FFmpeg | ffmpeg.org | LGPL-2.1+ | Merge and metadata (`libffmpeg.so`) |
 | Chaquopy | github.com/chaquo/chaquopy | MIT | Embedded Python 3.13 runtime |
+| QuickJS-ng | github.com/quickjs-ng/quickjs | MIT | JavaScript runtime for `yt-dlp` (`libqjs.so`) |
 | requests | github.com/psf/requests | Apache-2.0 | HTTP for gallery-dl (vendored) |
 | urllib3 | github.com/urllib3/urllib3 | MIT | vendored |
 | certifi | github.com/certifi/python-certifi | MPL-2.0 | vendored CA bundle |
@@ -37,3 +38,25 @@ Both files come from the same upstream release and build pipeline:
 Download URL pattern:
 `https://github.com/nilaoda/N_m3u8DL-RE/releases/download/v0.6.0-beta/<asset>`.
 Update this table whenever either binary is replaced.
+
+## Bundled QuickJS-ng binaries
+
+QuickJS-ng's official release has no Android binaries, so `libqjs.so` is the
+`qjs` CLI built from the upstream `v0.19.0` tag sources with Android NDK
+`26.1.10909125` and `-Wl,-z,max-page-size=16384` (16 KB page alignment), MIT
+license. The exact build command is in [docs/NATIVE_BINARIES.md](docs/NATIVE_BINARIES.md).
+
+| Field | Value |
+|---|---|
+| Source URL | `https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.19.0.tar.gz` |
+| Source tarball SHA-256 | `99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf` |
+
+| ABI | File | SHA-256 |
+|---|---|---|
+| arm64-v8a | `app/src/main/jniLibs/arm64-v8a/libqjs.so` | `9f6daeee420bfe16e09f58415191873cee181e5fceef3ca3aa947804ee987ec6` |
+| x86_64 | `app/src/main/jniLibs/x86_64/libqjs.so` | `1b3bb2cbccbafb27f81a6632a144434a062a7c8fdbfcfa55215357f1ab7f4533` |
+
+`VENDOR_MANIFEST.json` carries the same per-ABI hashes and Gradle's
+`verifyQjsPins` task checks them before `preBuild`. The MIT license text is
+bundled at `app/src/main/res/raw/quickjs_license.txt`. Update these hashes
+whenever either binary is replaced.

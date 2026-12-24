@@ -102,6 +102,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                 val request =
                     YoutubeDLRequest(url)
                         .maybeRedditUserAgent(url, settings.customUserAgentEnabled)
+                        .applyQuickJsRuntime(JsEngineProbe.qjsPath(context))
                 runCatching { request.applyNetworkRouting(url, downloadPreferences) }
                     .onFailure { return Result.failure(it) }
                 if (clients != null) {

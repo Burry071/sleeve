@@ -36,6 +36,20 @@
       "version": "0.6.0-beta (android-bionic, 2026-06-29 build)",
       "location": "app/src/main/jniLibs/arm64-v8a/libnm3u8dlre.so, app/src/main/jniLibs/x86_64/libnm3u8dlre.so",
       "evidence": "SHA-256 pins recorded in THIRD_PARTY.md"
+    },
+    {
+      "name": "QuickJS-ng",
+      "version": "0.19.0",
+      "license": "MIT",
+      "sha256ByAbi": {
+        "arm64-v8a": "9f6daeee420bfe16e09f58415191873cee181e5fceef3ca3aa947804ee987ec6",
+        "x86_64": "1b3bb2cbccbafb27f81a6632a144434a062a7c8fdbfcfa55215357f1ab7f4533"
+      },
+      "providedBy": "Android NDK 26.1.10909125 build of upstream v0.19.0 tag sources; exact clang command in docs/NATIVE_BINARIES.md",
+      "sourceUrl": "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.19.0.tar.gz",
+      "sourceSha256": "99e20b45dc75293abad3a795957de1a5302e16bdbc707c93550aaf20c9891baf",
+      "location": "app/src/main/jniLibs/arm64-v8a/libqjs.so, app/src/main/jniLibs/x86_64/libqjs.so",
+      "evidence": "qjs CLI built with -Wl,-z,max-page-size=16384; all LOAD segments 0x4000; verified on the api35_16kb emulator (PAGE_SIZE 16384) printing 'QuickJS-ng version 0.19.0' (exit 0) for --help and running --script <file> (exit 0); SHA-256 pins checked by Gradle verifyQjsPins on preBuild"
     }
   ]
 }

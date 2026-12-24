@@ -60,7 +60,36 @@ val verifyYtdlpPayload by
         }
     }
 
-tasks.named("preBuild") { dependsOn(verifyYtdlpPayload) }
+val qjsPin: Map<*, *> =
+    ((JsonSlurper().parseText(vendorManifestText) as Map<*, *>)["nativeBinaries"] as List<*>)
+        .map { it as Map<*, *> }
+        .first { it["name"] == "QuickJS-ng" }
+val qjsSha256ByAbi: Map<String, String> =
+    (qjsPin["sha256ByAbi"] as Map<*, *>).entries.associate { (it.key as String) to (it.value as String) }
+
+val verifyQjsPins by
+    tasks.registering {
+        group = "verification"
+        description = "Fails when a bundled libqjs.so is missing or differs from VENDOR_MANIFEST.json."
+        // Locals, not script properties: the configuration cache cannot serialize
+        // references to the script object.
+        val libsDir = file("src/main/jniLibs")
+        val expectedByAbi = qjsSha256ByAbi
+        inputs.files(vendorManifestFile, expectedByAbi.keys.map { File(libsDir, "$it/libqjs.so") })
+        doLast {
+            expectedByAbi.forEach { (abi, expected) ->
+                val payload = File(libsDir, "$abi/libqjs.so")
+                check(payload.isFile) { "Missing QuickJS payload: $payload" }
+                val digest = MessageDigest.getInstance("SHA-256").digest(payload.readBytes())
+                val actual = digest.joinToString("") { "%02x".format(it) }
+                check(actual == expected) {
+                    "$abi/libqjs.so sha256 $actual does not match VENDOR_MANIFEST.json ($expected)"
+                }
+            }
+        }
+    }
+
+tasks.named("preBuild") { dependsOn(verifyYtdlpPayload, verifyQjsPins) }
 
 chaquopy {
     defaultConfig {
