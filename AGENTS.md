@@ -71,10 +71,12 @@ a real phone).
 
 5. **Don't silence native or security gates.** No `continue-on-error`, no
    allowlist, no skipped test to get past `scripts/check_elf_alignment.py` or
-   the pins in `UpdateVerifier.kt`. Today `libnm3u8dlre.so` fails the 16 KB
-   check (`0x1000` LOAD alignment on both ABIs); `libmmkv.so` passes at `0x4000`
-   since PR #115. That failure is why the script isn't a CI step yet.
-   Fix the libraries, then add the step.
+   the pins in `UpdateVerifier.kt`. `libnm3u8dlre.so` (both ABIs) is `0x4000`
+   since it was rebuilt from upstream `v0.6.0-beta` via
+   `.github/workflows/rebuild-nm3u8dlre.yml` with `-Wl,-z,max-page-size=16384`;
+   `libmmkv.so` passes at `0x4000` since PR #115; every other top-level library
+   is `0x4000`. The script is a blocking step in the `build` job of
+   `.github/workflows/ci.yml` since PR #120.
    `ReleaseSignerGateTest` keeps `RELEASE_CERT_SHA256` equal to the newest
    release record. Never edit one without the other.
 
