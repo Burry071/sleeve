@@ -603,9 +603,17 @@ internal fun embedMetadataWithFfmpegImpl(
     libraryPath: String,
     logWarn: (String) -> Unit = {},
     logInfo: (String) -> Unit = {},
+    pageSizeBytes: Long? = systemPageSizeBytes(),
 ): Boolean {
     val inFile = File(filePath)
     if (!shouldEmbedMetadataForFile(inFile.name)) return true
+    // Starting the bundled ffmpeg on a 16 KB page device dies in the dynamic
+    // linker (the packaged webp libraries are 0x1000-aligned), so skip it and
+    // let callers attach the existing "metadata not embedded" note.
+    if (is16KbPageSize(pageSizeBytes)) {
+        logWarn("ffmpeg: metadata embedding skipped on a 16 KB page-size device")
+        return false
+    }
     val ffmpeg =
         nativeLibDir?.let { File(it, "libffmpeg.so") }?.takeIf { it.exists() }
             ?: run {
