@@ -267,6 +267,7 @@ class OfflineEndToEndCanaryTest(unittest.TestCase):
             x64_sha = hashlib.sha256(bad_x64_bytes).hexdigest()
             with open(os.path.join(tmpdir, "THIRD_PARTY.md"), "w", encoding="utf-8") as fh:
                 fh.write(
+                    "## Bundled N_m3u8DL-RE binaries\n\n"
                     "| ABI | Upstream asset | SHA-256 |\n"
                     "|---|---|---|\n"
                     f"| arm64-v8a | `a.tar.gz` | `{arm_sha}` |\n"
@@ -292,6 +293,94 @@ class OfflineEndToEndCanaryTest(unittest.TestCase):
             self.assertIn("SHA-256 mismatch", detail)
         finally:
             sys.modules.pop(fake_mod_name, None)
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_manifest_integrity_scopes_sha256_pins_to_nm3u8dlre_section(self):
+        tmpdir = tempfile.mkdtemp(prefix="sleeve_test_manifest_sections_")
+        fake_mod_name = "_sleeve_canary_fake_pkg_sections"
+        try:
+            py_dir = os.path.join(tmpdir, "app", "src", "main", "python")
+            pkg_dir = os.path.join(py_dir, fake_mod_name)
+            os.makedirs(pkg_dir)
+            with open(os.path.join(pkg_dir, "__init__.py"), "w", encoding="utf-8") as fh:
+                fh.write('__version__ = "1.2.3"\n')
+
+            with open(os.path.join(tmpdir, "VENDOR_MANIFEST.json"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "pythonPackages": [
+                            {"name": fake_mod_name, "version": "1.2.3"}
+                        ]
+                    },
+                    fh,
+                )
+
+            def _make_elf(machine: int) -> bytes:
+                return (
+                    b"\x7fELF\x02\x01\x01"
+                    + b"\x00" * 9
+                    + struct.pack("<HH", 3, machine)
+                    + b"\x00" * 16
+                )
+
+            arm_bytes = _make_elf(183)
+            x64_bytes = _make_elf(62)
+            for abi, data in (("arm64-v8a", arm_bytes), ("x86_64", x64_bytes)):
+                d = os.path.join(tmpdir, "app", "src", "main", "jniLibs", abi)
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, "libnm3u8dlre.so"), "wb") as fh:
+                    fh.write(data)
+
+            arm_sha = hashlib.sha256(arm_bytes).hexdigest()
+            x64_sha = hashlib.sha256(x64_bytes).hexdigest()
+            other_arm_sha = "0" * 64
+            other_x64_sha = "1" * 64
+            with open(os.path.join(tmpdir, "THIRD_PARTY.md"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "# Third-party components\n\n"
+                    "## Bundled earlier binaries\n\n"
+                    "| ABI | File | SHA-256 |\n"
+                    "|---|---|---|\n"
+                    f"| arm64-v8a | `earlier.so` | `{other_arm_sha}` |\n"
+                    f"| x86_64 | `earlier.so` | `{other_x64_sha}` |\n\n"
+                    "## Bundled N_m3u8DL-RE binaries\n\n"
+                    "| ABI | Upstream asset | SHA-256 |\n"
+                    "|---|---|---|\n"
+                    f"| arm64-v8a | `a.tar.gz` | `{arm_sha}` |\n"
+                    f"| x86_64 | `b.tar.gz` | `{x64_sha}` |\n\n"
+                    "## Bundled QuickJS-ng binaries\n\n"
+                    "| ABI | File | SHA-256 |\n"
+                    "|---|---|---|\n"
+                    f"| arm64-v8a | `libqjs.so` | `{other_arm_sha}` |\n"
+                    f"| x86_64 | `libqjs.so` | `{other_x64_sha}` |\n"
+                )
+
+            pins = dry_run._parse_third_party_sha256(
+                os.path.join(tmpdir, "THIRD_PARTY.md")
+            )
+            self.assertEqual({"arm64-v8a": arm_sha, "x86_64": x64_sha}, pins)
+
+            status, cls, _, detail = dry_run.check_manifest_integrity(tmpdir)
+            self.assertEqual(dry_run.STATUS_PASS, status, detail)
+            self.assertEqual(dry_run.CLASS_OK, cls, detail)
+        finally:
+            sys.modules.pop(fake_mod_name, None)
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_parse_third_party_sha256_returns_empty_when_heading_missing(self):
+        tmpdir = tempfile.mkdtemp(prefix="sleeve_test_manifest_noheading_")
+        try:
+            path = os.path.join(tmpdir, "THIRD_PARTY.md")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "## Bundled QuickJS-ng binaries\n\n"
+                    "| ABI | File | SHA-256 |\n"
+                    "|---|---|---|\n"
+                    f"| arm64-v8a | `libqjs.so` | `{'f' * 64}` |\n"
+                    f"| x86_64 | `libqjs.so` | `{'e' * 64}` |\n"
+                )
+            self.assertEqual({}, dry_run._parse_third_party_sha256(path))
+        finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
 

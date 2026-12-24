@@ -2,6 +2,7 @@ package com.sleeve.app.download.engine
 
 import android.content.Context
 import com.sleeve.app.util.ProcessCompat
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -11,7 +12,7 @@ internal sealed interface JsRuntimeStatus {
     /** The binary ran and printed a QuickJS version line. */
     data object Ready : JsRuntimeStatus
 
-    /** This build ships no `libqjs.so`, so there is nothing to blame. */
+    /** `libqjs.so` is absent for this ABI, so there is nothing to blame. */
     data object NotBundled : JsRuntimeStatus
 
     /** The file exists but the kernel will not execute it (noexec mount, wrong ABI). */
@@ -50,6 +51,9 @@ internal class JsEngineProbe(
 
     /** A user-readable reason when the runtime is present but broken; null otherwise. */
     fun brokenReason(): String? = brokenReason(status())
+
+    /** The executable path only when the probe passed; null so callers omit `--js-runtimes`. */
+    fun qjsPath(): String? = binaryOf()?.absolutePath.takeIf { status() == JsRuntimeStatus.Ready }
 
     companion object {
         const val BINARY_NAME = "libqjs.so"
@@ -108,6 +112,9 @@ internal class JsEngineProbe(
                             .also { instance = it }
                 }
 
+        /** The bundled QuickJS path for yt-dlp's `--js-runtimes quickjs:<path>`, only when Ready. */
+        fun qjsPath(context: Context): String? = forApp(context).qjsPath()
+
         @Volatile private var instance: JsEngineProbe? = null
 
         /** Runs `qjs --help` with stderr merged, killing it after [TIMEOUT_MS]. */
@@ -141,4 +148,15 @@ internal class JsEngineProbe(
             return QjsRun(synchronized(captured) { captured.toString() }, process.exitValue())
         }
     }
+}
+
+/**
+ * Enables yt-dlp's QuickJS challenge solver with [path] from [JsEngineProbe.qjsPath]. A null or
+ * blank path leaves the request unchanged so yt-dlp behaves as before, and an existing
+ * `--js-runtimes` option is never added twice.
+ */
+internal fun YoutubeDLRequest.applyQuickJsRuntime(path: String?): YoutubeDLRequest {
+    if (path.isNullOrBlank()) return this
+    if ("--js-runtimes" in buildCommand()) return this
+    return addOption("--js-runtimes", "quickjs:$path")
 }

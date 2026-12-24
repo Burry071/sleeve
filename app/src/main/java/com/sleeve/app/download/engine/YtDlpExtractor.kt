@@ -68,9 +68,11 @@ internal object YtDlpExtractor {
         playlistEnd: Int? = null,
         streamRows: Boolean = false,
         noPlaylist: Boolean = false,
+        quickJsPath: String? = null,
     ): YoutubeDLRequest =
         YoutubeDLRequest(playlistURL)
             .maybeRedditUserAgent(playlistURL, customUserAgentEnabled)
+            .applyQuickJsRuntime(quickJsPath)
             .apply {
                 // Flat playlist browsing carries no formats, so it runs on
                 // yt-dlp's own client selection like every other rung.
@@ -118,6 +120,7 @@ internal object YtDlpExtractor {
                     downloadPreferences,
                     playlistEnd = playlistEnd,
                     noPlaylist = noPlaylist,
+                    quickJsPath = JsEngineProbe.qjsPath(App.context),
                 )
             // The task id lets a canceled match kill its yt-dlp search through
             // destroyProcessById; playlist browsing keeps the URL key.
@@ -154,6 +157,7 @@ internal object YtDlpExtractor {
                         downloadPreferences,
                         streamRows = true,
                         noPlaylist = noPlaylist,
+                        quickJsPath = JsEngineProbe.qjsPath(App.context),
                     )
                 ytdlpEngineGate.use {
                     execute(request, processId) { _, _, line ->
@@ -189,6 +193,7 @@ internal object YtDlpExtractor {
         applyCookies: YoutubeDLRequest.(String) -> YoutubeDLRequest = { enableCookies(it) },
         sessionCookie: String = "",
         flatList: Boolean = false,
+        quickJsPath: String? = null,
     ): YoutubeDLRequest =
         with(preferences) {
             val youtubeArgs =
@@ -199,6 +204,7 @@ internal object YtDlpExtractor {
                 )
             YoutubeDLRequest(url)
                 .maybeRedditUserAgent(url, customUserAgentEnabled)
+                .applyQuickJsRuntime(quickJsPath)
                 .apply {
                     addOption("-o", EXTRACTOR_OUTPUT_TEMPLATE)
                     if (youtubeArgs.isNotEmpty()) {
@@ -283,6 +289,7 @@ internal object YtDlpExtractor {
                             sessionCookie =
                                 taskKey?.let { SessionHeaderVault.headersForTarget(it, url)["Cookie"] }.orEmpty(),
                             flatList = flatList,
+                            quickJsPath = JsEngineProbe.qjsPath(App.context),
                         )
                     }
                     .getOrElse { return Result.failure(it) }
