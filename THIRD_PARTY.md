@@ -32,8 +32,10 @@ Both files come from the same upstream release and build pipeline:
 
 | ABI | Upstream asset | SHA-256 |
 |---|---|---|
-| arm64-v8a | `N_m3u8DL-RE_v0.6.0-beta_android-bionic-arm64_20260629.tar.gz` | `ea473427fcee215223815eaab607e31e8f114557d0ef13f311af3e408dbe729d` |
-| x86_64 | `N_m3u8DL-RE_v0.6.0-beta_android-bionic-x64_20260629.tar.gz` | `b47f72547e75b0fdd86fb379d06d18a30d79b5d1f8e26998fa0b9a86fb535c43` |
+| arm64-v8a | `N_m3u8DL-RE_v0.6.0-beta_android-bionic-arm64_20260629.tar.gz` | `9f1b1c17f6f91b4af41918448eb3d5429ec317b982a0ecd46ac2d116ff1606a2` |
+| x86_64 | `N_m3u8DL-RE_v0.6.0-beta_android-bionic-x64_20260629.tar.gz` | `717cd81f9be69cd2687ee60f9643631d5a688d710854d19d1dbe6e4ada5b733d` |
+
+Rebuilt from upstream `v0.6.0-beta` via `.github/workflows/rebuild-nm3u8dlre.yml` with `-Wl,-z,max-page-size=16384`.
 
 Download URL pattern:
 `https://github.com/nilaoda/N_m3u8DL-RE/releases/download/v0.6.0-beta/<asset>`.
