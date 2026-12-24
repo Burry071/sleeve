@@ -34,11 +34,11 @@ On Windows the Python run needs WSL: the Ghost engine tests use `os.pwrite` and
 | APK identity | `python3 scripts/apk_gate.py ...` | CI, in the `release` job | Every ABI artifact carries the same package and `versionCode`. | The code inside. |
 | `verify.sh` | n/a | A maintainer-local script. **It isn't in the repo and CI doesn't run it.** | n/a | Don't cite it as a check in a pull request. |
 
-The ELF script reports `libnm3u8dlre.so` and `libmmkv.so` at `0x1000` on both
-ABIs. Every other top-level library is `0x4000`. It becomes a blocking CI step
-only after `libnm3u8dlre.so` is rebuilt with `-Wl,-z,max-page-size=16384` and
-MMKV is upgraded to a build that passes. Don't add it with `continue-on-error`
-before then.
+The ELF script reports only `libnm3u8dlre.so` at `0x1000` on both ABIs now;
+`libmmkv.so` is `0x4000` since MMKV 1.3.14 (PR #115). Every other top-level
+library is `0x4000`. It becomes a blocking CI step only after
+`libnm3u8dlre.so` is rebuilt with `-Wl,-z,max-page-size=16384`. Don't add it
+with `continue-on-error` before then.
 
 ## Checks only a person with a phone can do
 

@@ -240,6 +240,7 @@
     <string name="status_playlist_shifted">Playlist changed — this item no longer matches</string>
     <string name="status_already_downloaded">Already downloaded — nothing to fetch</string>
     <string name="status_login_required">Login required — retry with cookies</string>
+    <string name="status_cookies_required" translatable="false">Cookies required</string>
     <string name="copy_link">Copy link</string>
     <string name="copy_error_report">Copy report</string>
     <string name="video_resolution">Video resolution</string>
@@ -727,4 +728,5 @@
     <string name="paste_image_link">Paste image link</string>
     <string name="playlist_loading_count">Loading %d…</string>
     <string name="playlist_listing_stopped">Listing stopped at %d. You can download these or retry.</string>
+    <string name="cookie_page_loading" translatable="false">Loading…</string>
 </resources>

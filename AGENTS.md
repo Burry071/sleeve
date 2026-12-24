@@ -71,9 +71,10 @@ a real phone).
 
 5. **Don't silence native or security gates.** No `continue-on-error`, no
    allowlist, no skipped test to get past `scripts/check_elf_alignment.py` or
-   the pins in `UpdateVerifier.kt`. Today `libnm3u8dlre.so` and `libmmkv.so`
-   fail the 16 KB check (`0x1000` LOAD alignment on both ABIs), which is why
-   the script isn't a CI step yet. Fix the libraries, then add the step.
+   the pins in `UpdateVerifier.kt`. Today `libnm3u8dlre.so` fails the 16 KB
+   check (`0x1000` LOAD alignment on both ABIs); `libmmkv.so` passes at `0x4000`
+   since PR #115. That failure is why the script isn't a CI step yet.
+   Fix the libraries, then add the step.
    `ReleaseSignerGateTest` keeps `RELEASE_CERT_SHA256` equal to the newest
    release record. Never edit one without the other.
 

@@ -363,12 +363,13 @@ fun CookieGeneratorDialog(
                     onClick = { navigateToCookieGeneratorPage() },
                     icon = Icons.Outlined.GeneratingTokens,
                     text = stringResource(id = R.string.generate_new_cookies),
+                    enabled = isValidCookieProfileUrl(url),
                 )
             }
         },
         dismissButton = { DismissButton { onDismissRequest() } },
         confirmButton = {
-            ConfirmButton(enabled = url.isNotEmpty()) {
+            ConfirmButton(enabled = isValidCookieProfileUrl(url)) {
                 cookiesViewModel.updateCookieProfile()
                 onDismissRequest()
             }
