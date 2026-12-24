@@ -1,0 +1,131 @@
+# Manual workflow that rebuilds N_m3u8DL-RE from upstream sources for Android
+# (arm64-v8a and x86_64) with 16 KB ELF LOAD alignment. The resulting
+# libnm3u8dlre.so files are uploaded as an artifact and their SHA-256 sums are
+# printed so they can be recorded in THIRD_PARTY.md. Nothing here modifies the
+# checked-in binaries; a maintainer replaces them in a separate change.
+
+name: rebuild-nm3u8dlre
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "N_m3u8DL-RE git ref (tag or branch) to build"
+        required: false
+        default: "v0.6.0-beta"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Set up .NET SDK 10.0.300
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.300"
+
+      - name: Install Android NDK r27c
+        run: |
+          set -euo pipefail
+          ndk_zip="$RUNNER_TEMP/android-ndk-r27c-linux.zip"
+          curl -fsSL -o "$ndk_zip" \
+            "https://dl.google.com/android/repository/android-ndk-r27c-linux.zip"
+          unzip -q "$ndk_zip" -d "$RUNNER_TEMP"
+          ndk_root="$RUNNER_TEMP/android-ndk-r27c"
+          test -d "$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+          echo "NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
+          echo "$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+          "$ndk_root/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
+
+      - name: Clone N_m3u8DL-RE at the requested ref
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$REF" \
+            https://github.com/nilaoda/N_m3u8DL-RE.git nm3u8dlre-src
+          git -C nm3u8dlre-src rev-parse HEAD
+
+      - name: Inject the 16 KB linker flag via Directory.Build.targets
+        run: |
+          set -euo pipefail
+          cat > nm3u8dlre-src/Directory.Build.targets <<'XML'
+          <Project>
+            <!-- Align every LOAD segment to 16 KB for the Android bionic builds. -->
+            <ItemGroup Condition="'$(RuntimeIdentifier)' != '' and $(RuntimeIdentifier.StartsWith('linux-bionic-'))">
+              <LinkerArg Include="-Wl,-z,max-page-size=16384" />
+            </ItemGroup>
+          </Project>
+          XML
+          cat nm3u8dlre-src/Directory.Build.targets
+
+      - name: Build linux-bionic-arm64 and linux-bionic-x64
+        working-directory: nm3u8dlre-src
+        run: |
+          set -euo pipefail
+          mkdir -p ../out/arm64-v8a ../out/x86_64
+          build_rid() {
+            local rid="$1"
+            local abi="$2"
+            local tmp="../build/$abi"
+            rm -rf "$tmp"
+            dotnet publish src/N_m3u8DL-RE \
+              -r "$rid" \
+              -c Release \
+              -p:DisableUnsupportedError=true \
+              -p:PublishAotUsingRuntimePack=true \
+              -p:StripSymbols=true \
+              -o "$tmp"
+            test -s "$tmp/N_m3u8DL-RE"
+            cp "$tmp/N_m3u8DL-RE" "../out/$abi/libnm3u8dlre.so"
+            chmod +x "../out/$abi/libnm3u8dlre.so"
+          }
+          build_rid linux-bionic-arm64 arm64-v8a
+          build_rid linux-bionic-x64 x86_64
+
+      - name: Verify 16 KB LOAD alignment with readelf
+        run: |
+          set -euo pipefail
+          fail=0
+          for so in out/arm64-v8a/libnm3u8dlre.so out/x86_64/libnm3u8dlre.so; do
+            test -s "$so"
+            echo "::group::readelf -lW $so"
+            listing=$(readelf -lW "$so")
+            echo "$listing"
+            echo "::endgroup::"
+            count=0
+            while read -r align; do
+              [ -n "$align" ] || continue
+              count=$((count + 1))
+              value=$((align))
+              if (( value < 0x4000 )); then
+                echo "::error::$so has a LOAD segment aligned at $align (< 0x4000)"
+                fail=1
+              fi
+            done < <(printf '%s\n' "$listing" | awk '$1 == "LOAD" { print $NF }')
+            if [ "$count" -eq 0 ]; then
+              echo "::error::$so has no LOAD segments"
+              fail=1
+            else
+              echo "$so: $count LOAD segment(s), all aligned >= 0x4000"
+            fi
+          done
+          exit "$fail"
+
+      - name: Print SHA-256 checksums
+        run: |
+          set -euo pipefail
+          sha256sum out/arm64-v8a/libnm3u8dlre.so out/x86_64/libnm3u8dlre.so | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the 16 KB aligned binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: libnm3u8dlre-16kb
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
