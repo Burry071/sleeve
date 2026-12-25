@@ -69,10 +69,12 @@ internal object YtDlpExtractor {
         streamRows: Boolean = false,
         noPlaylist: Boolean = false,
         quickJsPath: String? = null,
+        pageSizeBytes: Long? = systemPageSizeBytes(),
     ): YoutubeDLRequest =
         YoutubeDLRequest(playlistURL)
             .maybeRedditUserAgent(playlistURL, customUserAgentEnabled)
             .applyQuickJsRuntime(quickJsPath)
+            .disableFfmpegOn16Kb(pageSizeBytes)
             .apply {
                 // Flat playlist browsing carries no formats, so it runs on
                 // yt-dlp's own client selection like every other rung.
@@ -194,6 +196,7 @@ internal object YtDlpExtractor {
         sessionCookie: String = "",
         flatList: Boolean = false,
         quickJsPath: String? = null,
+        pageSizeBytes: Long? = systemPageSizeBytes(),
     ): YoutubeDLRequest =
         with(preferences) {
             val youtubeArgs =
@@ -205,6 +208,7 @@ internal object YtDlpExtractor {
             YoutubeDLRequest(url)
                 .maybeRedditUserAgent(url, customUserAgentEnabled)
                 .applyQuickJsRuntime(quickJsPath)
+                .disableFfmpegOn16Kb(pageSizeBytes)
                 .apply {
                     addOption("-o", EXTRACTOR_OUTPUT_TEMPLATE)
                     if (youtubeArgs.isNotEmpty()) {
@@ -444,6 +448,7 @@ internal object YtDlpExtractor {
         preferences: DownloadPreferences,
         applyArchive: YoutubeDLRequest.() -> YoutubeDLRequest = { useDownloadArchive() },
         userProxyInTemplate: Boolean = false,
+        pageSizeBytes: Long? = systemPageSizeBytes(),
     ): YoutubeDLRequest =
         with(preferences) {
             YoutubeDLRequest(urlList).apply {
@@ -474,7 +479,7 @@ internal object YtDlpExtractor {
                 if (restrictFilenames) {
                     addOption("--restrict-filenames")
                 }
-            }
+            }.disableFfmpegOn16Kb(pageSizeBytes)
         }
 }
 

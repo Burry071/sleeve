@@ -525,7 +525,10 @@ object DownloadUtil {
                             if (preferences.cookies) {
                                 enableCookies(this, preferences.userAgentString)
                             }
-                            addOption("--")
+                            // Custom commands come after the options map, so the
+                            // 16 KB ffmpeg override (added in the base request)
+                            // stays last and `--` still ends option parsing.
+                            addCommands(listOf("--"))
                         }
 
                 ytdlpEngineGate.use {
