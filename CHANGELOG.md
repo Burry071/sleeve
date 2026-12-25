@@ -5,6 +5,15 @@ version that's current, are on the
 [Releases page](https://github.com/Burry071/sleeve/releases). Per-release
 store notes live in `fastlane/metadata/android/en-US/changelogs/`.
 
+## v2.4.1
+
+Android 15 16 KB page-size support, bundled QuickJS-ng runtime, Cookie WebView hardening, and Gradle 8.14.4. From PRs #116–#124.
+
+- **16 KB page-size support:** rebuilt `libnm3u8dlre.so` (`arm64-v8a` and `x86_64`) from upstream `v0.6.0-beta` with `0x4000` LOAD alignment, added a blocking CI ELF alignment gate, guarded direct FFmpeg spawn sites (`EngineSupport`, `CatalogArt`, `M4bExport`, `Nm3u8TransferEngine`), and overrode `yt-dlp`'s `--ffmpeg-location` on 16 KB devices so downloads finish with `Metadata could not be embedded; the file was saved` instead of crashing in the linker. Verified on `api35_16kb` (`SIGSEGV=0`, `bsfs=0`).
+- **16 KB format & clip fallbacks:** blank-format video downloads pick a single muxed stream (`-f b[ext=mp4]/b`), blank-format audio downloads pick `-f bestaudio/best` regardless of convert-audio setting, and clips/chapter-split are skipped cleanly on 16 KB devices.
+- **QuickJS-ng `0.19.0` bundled:** 16 KB-aligned `libqjs.so` wired into `yt-dlp` via `--js-runtimes` with SHA-256 verification on `preBuild`.
+- **Cookie WebView & retry fixes:** host allowlist including Google OAuth/consent hosts, disabled JS popups and mixed content, blank profile URL guard, in-place `retryWithCookies`, `"Cookies required"` subtitle, and Downloads bottom padding.
+- **Build & CI:** bumped Gradle wrapper to `8.14.4` and scoped `THIRD_PARTY.md` SHA-256 parsing in the canary check.
 ## v2.4.0-rc.1
 
 A release candidate, published as a GitHub prerelease, so the in-app updater
