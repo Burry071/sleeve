@@ -20,6 +20,7 @@ import com.sleeve.app.util.FileUtil.getExternalTempDir
 import com.sleeve.app.util.FileUtil.getSdcardTempDir
 import com.sleeve.app.util.OutputTemplate
 import com.sleeve.app.util.M4bPlan
+import com.sleeve.app.util.VideoClip
 import com.sleeve.app.util.isNumberInRange
 import com.sleeve.app.util.sanitizeSegment
 import com.sleeve.app.util.ytdlpEngineGate
@@ -37,13 +38,28 @@ import kotlinx.coroutines.CancellationException
  */
 internal object YtDlpTransferEngine : TransferEngine {
 
-    override suspend fun transfer(job: TransferJob): Result<List<String>>? {
+    override suspend fun transfer(job: TransferJob): Result<List<String>>? =
+        transfer(job, systemPageSizeBytes())
+
+    internal suspend fun transfer(
+        job: TransferJob,
+        pageSizeBytes: Long?,
+    ): Result<List<String>>? {
         val videoInfo = job.videoInfo
         val settings = job.settings
         val url = job.url
         val downloadPreferences = job.preferences
 
         with(downloadPreferences) {
+            // Clips and chapter splits need ffmpeg; on a 16 KB page device the
+            // flags would fail, so skip them once for every attempt.
+            val clipPlan =
+                planClipAndSplit(
+                    videoClips = videoClips,
+                    splitByChapter = splitByChapter,
+                    pageSizeBytes = pageSizeBytes,
+                    logWarn = { Log.w(TRANSFER_TAG, it) },
+                )
             // The download re-extracts, so the winning info-fetch rung goes
             // first — including a null win, which is yt-dlp's own selection.
             // That win is no media win: SABR-era YouTube can 403 the media GET
@@ -238,7 +254,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOptionsForVideoDownloads(settings)
                         }
                         if (sponsorBlock) {
-                            if (is16KbPageSize()) {
+                            if (is16KbPageSize(pageSizeBytes)) {
                                 Log.w(
                                     TRANSFER_TAG,
                                     "ffmpeg: SponsorBlock removal skipped on a 16 KB page-size device",
@@ -250,7 +266,7 @@ internal object YtDlpTransferEngine : TransferEngine {
 
                         if (createThumbnail) {
                             addOption("--write-thumbnail")
-                            if (!is16KbPageSize()) {
+                            if (!is16KbPageSize(pageSizeBytes)) {
                                 addOption(
                                     "--convert-thumbnails",
                                     if (embedThumbnail) "jpg" else "png",
@@ -267,7 +283,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOption("-P", pathBuilder.toString())
                         }
 
-                        videoClips.forEach {
+                        clipPlan.clips.forEach {
                             addOption(
                                 "--download-sections",
                                 "*%d-%d".format(locale = Locale.US, it.start, it.end),
@@ -279,7 +295,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                         if (Build.VERSION.SDK_INT > 23 && !sdcard)
                             addOption("-P", "temp:" + getExternalTempDir())
 
-                        if (splitByChapter) {
+                        if (clipPlan.splitByChapter) {
                             addOption("-o", OutputTemplate.bounded(OUTPUT_TEMPLATE_CHAPTERS))
                             addOption("--split-chapters")
                         }
@@ -289,9 +305,9 @@ internal object YtDlpTransferEngine : TransferEngine {
                         addOption("--trim-filenames", "200")
 
                         val output =
-                            if (splitByChapter) {
+                            if (clipPlan.splitByChapter) {
                                 OUTPUT_TEMPLATE_SPLIT
-                            } else if (videoClips.isEmpty()) {
+                            } else if (clipPlan.clips.isEmpty()) {
                                 outputTemplate
                             } else {
                                 OUTPUT_TEMPLATE_CLIPS
@@ -510,4 +526,31 @@ internal fun playlistSubdirectoryPrefix(
             )
             .replace("%", "%%")
     return if (safeTitle.isNotEmpty()) "$safeTitle/" else ""
+}
+
+/** Clip ranges and chapter splitting actually in effect for one yt-dlp run. */
+internal data class ClipSplitPlan(
+    val clips: List<VideoClip>,
+    val splitByChapter: Boolean,
+)
+
+/**
+ * Clips (`--download-sections`) and chapter splitting (`--split-chapters`) both
+ * run ffmpeg, which is disabled on a 16 KB page device, so those options are
+ * dropped with a warning instead of failing the download.
+ */
+internal fun planClipAndSplit(
+    videoClips: List<VideoClip>,
+    splitByChapter: Boolean,
+    pageSizeBytes: Long? = systemPageSizeBytes(),
+    logWarn: (String) -> Unit = {},
+): ClipSplitPlan {
+    if (!is16KbPageSize(pageSizeBytes)) return ClipSplitPlan(videoClips, splitByChapter)
+    if (videoClips.isNotEmpty()) {
+        logWarn("ffmpeg: clips skipped on a 16 KB page-size device")
+    }
+    if (splitByChapter) {
+        logWarn("ffmpeg: chapter split skipped on a 16 KB page-size device")
+    }
+    return ClipSplitPlan(emptyList(), false)
 }

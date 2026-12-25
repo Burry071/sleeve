@@ -230,6 +230,9 @@ internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
             if (mergeAudioStream) {
                 request.addOption("--audio-multistreams")
             }
+        } else if (!ffmpegAllowed) {
+            // No ffmpeg to merge separate streams: pick one muxed file, not bv*+ba.
+            request.addOption("-f", "b[ext=mp4]/b")
         } else {
             request.applyFormatSorter(settings.preferences, formatSorter(settings.preferences))
         }
@@ -317,12 +320,12 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
             if (mergeAudioStream) {
                 request.addOption("--audio-multistreams")
             }
-        } else if (!convertAudio) {
-            request.applyFormatSorter(settings.preferences, audioFormatSorter(settings.preferences))
         } else if (!ffmpegAllowed) {
             // `-x` normally sets this default; without it, pick audio-only
             // explicitly so the fallback is not a combined video file.
             request.addOption("-f", "bestaudio/best")
+        } else if (!convertAudio) {
+            request.applyFormatSorter(settings.preferences, audioFormatSorter(settings.preferences))
         }
         // Conversion is a postprocessor, not a format pick: a user-chosen
         // audio format still has to come out as MP3/M4A when they asked for it.

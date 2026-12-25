@@ -3,6 +3,7 @@ package com.sleeve.app.download.engine
 import com.sleeve.app.util.CONVERT_MP3
 import com.sleeve.app.util.CONVERT_SRT
 import com.sleeve.app.util.DownloadUtil.DownloadPreferences
+import com.sleeve.app.util.VideoClip
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -333,6 +334,125 @@ class YtDlp16KbOptionsTest {
         assertFalse(metadataEmbeddingSkippedOn16Kb(none, pageSizeBytes = 16_384L))
         assertFalse(metadataEmbeddingSkippedOn16Kb(metadata, pageSizeBytes = 4096L))
         assertFalse(metadataEmbeddingSkippedOn16Kb(metadata, pageSizeBytes = null))
+    }
+
+    @Test
+    fun `16 KB video with blank format id picks a single muxed stream`() {
+        val command =
+            videoCommand(
+                preferences = DownloadPreferences.EMPTY.copy(formatIdString = ""),
+                pageSizeBytes = 16_384L,
+            )
+
+        assertTrue(command.containsPair("-f", "b[ext=mp4]/b"))
+        assertFalse(command.containsPair("-f", "bestaudio/best"))
+    }
+
+    @Test
+    fun `16 KB video with an explicit format id does not overwrite -f`() {
+        val command =
+            videoCommand(
+                preferences = DownloadPreferences.EMPTY.copy(formatIdString = "137+140"),
+                pageSizeBytes = 16_384L,
+            )
+
+        assertTrue(command.containsPair("-f", "137+140"))
+        assertFalse(command.contains("b[ext=mp4]/b"))
+    }
+
+    @Test
+    fun `16 KB audio without conversion and blank format id still picks audio only`() {
+        val command =
+            audioCommand(
+                preferences =
+                    DownloadPreferences.EMPTY.copy(
+                        extractAudio = true,
+                        convertAudio = false,
+                        formatIdString = "",
+                    ),
+                pageSizeBytes = 16_384L,
+            )
+
+        assertTrue(command.containsPair("-f", "bestaudio/best"))
+        assertFalse(command.contains("-x"))
+    }
+
+    @Test
+    fun `16 KB audio with an explicit format id does not overwrite -f`() {
+        val command =
+            audioCommand(
+                preferences =
+                    DownloadPreferences.EMPTY.copy(
+                        extractAudio = true,
+                        convertAudio = false,
+                        formatIdString = "251",
+                    ),
+                pageSizeBytes = 16_384L,
+            )
+
+        assertTrue(command.containsPair("-f", "251"))
+        assertFalse(command.contains("bestaudio/best"))
+    }
+
+    @Test
+    fun `4 KB video and audio with blank format id keep yt-dlp default selection`() {
+        val video =
+            videoCommand(
+                preferences = DownloadPreferences.EMPTY.copy(formatIdString = ""),
+                pageSizeBytes = 4096L,
+            )
+        val audio =
+            audioCommand(
+                preferences =
+                    DownloadPreferences.EMPTY.copy(
+                        extractAudio = true,
+                        convertAudio = false,
+                        formatIdString = "",
+                    ),
+                pageSizeBytes = 4096L,
+            )
+
+        assertFalse(video.contains("b[ext=mp4]/b"))
+        assertFalse(audio.contains("bestaudio/best"))
+    }
+
+    @Test
+    fun `16 KB skips clips and chapter split with warnings`() {
+        val warnings = mutableListOf<String>()
+        val plan =
+            planClipAndSplit(
+                videoClips = listOf(VideoClip(10, 20)),
+                splitByChapter = true,
+                pageSizeBytes = 16_384L,
+                logWarn = { warnings.add(it) },
+            )
+
+        assertTrue(plan.clips.isEmpty())
+        assertFalse(plan.splitByChapter)
+        assertEquals(
+            listOf(
+                "ffmpeg: clips skipped on a 16 KB page-size device",
+                "ffmpeg: chapter split skipped on a 16 KB page-size device",
+            ),
+            warnings,
+        )
+    }
+
+    @Test
+    fun `4 KB keeps clips and chapter split`() {
+        val clips = listOf(VideoClip(10, 20))
+        val warnings = mutableListOf<String>()
+        val plan =
+            planClipAndSplit(
+                videoClips = clips,
+                splitByChapter = true,
+                pageSizeBytes = 4096L,
+                logWarn = { warnings.add(it) },
+            )
+
+        assertEquals(clips, plan.clips)
+        assertTrue(plan.splitByChapter)
+        assertTrue(warnings.isEmpty())
     }
 
     private fun List<String>.containsPair(option: String, value: String): Boolean =
