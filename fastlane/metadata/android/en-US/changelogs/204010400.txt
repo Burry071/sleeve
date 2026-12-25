@@ -1,0 +1,4 @@
+- Android 15 16 KB page-size support: rebuilt libnm3u8dlre.so (0x4000), blocking CI ELF gate, and FFmpeg/yt-dlp 16 KB guards (verified SIGSEGV=0 on api35_16kb).
+- Bundled QuickJS-ng 0.19.0 (libqjs.so) wired into yt-dlp via --js-runtimes.
+- 16 KB format fallbacks: muxed video (-f b[ext=mp4]/b), bestaudio/best for audio, and clips/split skipped cleanly.
+- Cookie WebView hardening, in-place retryWithCookies, and Gradle 8.14.4.
