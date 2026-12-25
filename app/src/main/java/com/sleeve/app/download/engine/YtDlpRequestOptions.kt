@@ -26,6 +26,45 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 private const val CROP_ARTWORK_COMMAND =
     """--ppa "ffmpeg: -c:v mjpeg -vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\"""""
 
+/**
+ * A path that can never exist. yt-dlp treats a missing `--ffmpeg-location` as
+ * "no ffmpeg" and never starts the binary.
+ */
+internal const val FFMPEG_DISABLED_LOCATION = "/nonexistent/sleeve-ffmpeg-disabled"
+
+/** Trailing args that point yt-dlp at a missing ffmpeg on a 16 KB page device. */
+internal fun ffmpegDisabledArgs(pageSizeBytes: Long? = systemPageSizeBytes()): List<String> =
+    if (is16KbPageSize(pageSizeBytes)) {
+        listOf("--ffmpeg-location", FFMPEG_DISABLED_LOCATION)
+    } else {
+        emptyList()
+    }
+
+/**
+ * youtubedl-android appends its own `--ffmpeg-location <nativeLibraryDir>/libffmpeg.so`
+ * in executeImpl after the request options. yt-dlp's argparse keeps the last
+ * occurrence, so the override goes into the custom command list, which
+ * buildCommand emits after the options.
+ */
+internal fun YoutubeDLRequest.disableFfmpegOn16Kb(
+    pageSizeBytes: Long? = systemPageSizeBytes(),
+): YoutubeDLRequest =
+    apply {
+        val args = ffmpegDisabledArgs(pageSizeBytes)
+        if (args.isNotEmpty()) addCommands(args)
+    }
+
+/**
+ * True when the user asked for metadata, chapters or a thumbnail to be embedded
+ * and the 16 KB page-size guard left out yt-dlp's ffmpeg postprocessors.
+ */
+internal fun metadataEmbeddingSkippedOn16Kb(
+    preferences: DownloadUtil.DownloadPreferences,
+    pageSizeBytes: Long? = systemPageSizeBytes(),
+): Boolean =
+    is16KbPageSize(pageSizeBytes) &&
+        (preferences.embedMetadata || preferences.embedThumbnail)
+
 internal fun YoutubeDLRequest.enableCookies(userAgentString: String): YoutubeDLRequest =
     DownloadUtil.enableCookies(this, userAgentString)
 
@@ -174,11 +213,13 @@ internal fun formatSorter(preferences: DownloadUtil.DownloadPreferences): String
     )
 
 internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
-    settings: DownloadSettingsSnapshot
+    settings: DownloadSettingsSnapshot,
+    pageSizeBytes: Long? = systemPageSizeBytes(),
 ): YoutubeDLRequest {
     val request = this
+    val ffmpegAllowed = !is16KbPageSize(pageSizeBytes)
     with(settings.preferences) {
-        if (embedMetadata) request.addOption("--add-metadata")
+        if (embedMetadata && ffmpegAllowed) request.addOption("--add-metadata")
         request.addOption("--no-embed-info-json")
         // "direct" is the direct-lane marker, not a yt-dlp format id.
         // When such a task falls back to yt-dlp (e.g. a manifest URL
@@ -202,7 +243,7 @@ internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
             subtitleLanguage
                 .takeIf { it.isNotEmpty() }
                 ?.let { request.addOption("--sub-langs", it) }
-            if (embedSubtitle) {
+            if (embedSubtitle && ffmpegAllowed) {
                 request.addOption("--embed-subs")
                 if (keepSubtitle) {
                     request.addOption("--write-subs")
@@ -211,14 +252,14 @@ internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
                 request.addOption("--write-subs")
             }
             when (convertSubtitle) {
-                CONVERT_ASS -> request.addOption("--convert-subs", "ass")
-                CONVERT_SRT -> request.addOption("--convert-subs", "srt")
-                CONVERT_VTT -> request.addOption("--convert-subs", "vtt")
-                CONVERT_LRC -> request.addOption("--convert-subs", "lrc")
+                CONVERT_ASS -> if (ffmpegAllowed) request.addOption("--convert-subs", "ass")
+                CONVERT_SRT -> if (ffmpegAllowed) request.addOption("--convert-subs", "srt")
+                CONVERT_VTT -> if (ffmpegAllowed) request.addOption("--convert-subs", "vtt")
+                CONVERT_LRC -> if (ffmpegAllowed) request.addOption("--convert-subs", "lrc")
                 else -> {}
             }
         }
-        if (mergeToMkv || settings.preferMp4) {
+        if (ffmpegAllowed && (mergeToMkv || settings.preferMp4)) {
             val target =
                 when {
                     // The explicit toggle always wins over "Prefer MP4".
@@ -229,12 +270,14 @@ internal fun YoutubeDLRequest.addOptionsForVideoDownloads(
             request.addOption("--remux-video", target)
             request.addOption("--merge-output-format", target)
         }
-        if (embedThumbnail) {
+        if (embedThumbnail && ffmpegAllowed) {
             request.addOption("--embed-thumbnail")
         }
-        if (embedMetadata && videoClips.isEmpty()) request.addOption("--embed-chapters")
+        if (embedMetadata && videoClips.isEmpty() && ffmpegAllowed) {
+            request.addOption("--embed-chapters")
+        }
     }
-    return request
+    return request.disableFfmpegOn16Kb(pageSizeBytes)
 }
 
 internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
@@ -243,10 +286,12 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
     playlistUrl: String,
     playlistTrackIndex: Int = 0,
     playlistTitle: String = "",
+    pageSizeBytes: Long? = systemPageSizeBytes(),
 ): YoutubeDLRequest {
     val request = this
+    val ffmpegAllowed = !is16KbPageSize(pageSizeBytes)
     with(settings.preferences) {
-        request.addOption("-x")
+        if (ffmpegAllowed) request.addOption("-x")
         if (downloadSubtitle) {
             request.addOption("--write-subs")
 
@@ -260,10 +305,10 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
                 .takeIf { it.isNotEmpty() }
                 ?.let { request.addOption("--sub-langs", it) }
             when (convertSubtitle) {
-                CONVERT_ASS -> request.addOption("--convert-subs", "ass")
-                CONVERT_SRT -> request.addOption("--convert-subs", "srt")
-                CONVERT_VTT -> request.addOption("--convert-subs", "vtt")
-                CONVERT_LRC -> request.addOption("--convert-subs", "lrc")
+                CONVERT_ASS -> if (ffmpegAllowed) request.addOption("--convert-subs", "ass")
+                CONVERT_SRT -> if (ffmpegAllowed) request.addOption("--convert-subs", "srt")
+                CONVERT_VTT -> if (ffmpegAllowed) request.addOption("--convert-subs", "vtt")
+                CONVERT_LRC -> if (ffmpegAllowed) request.addOption("--convert-subs", "lrc")
                 else -> {}
             }
         }
@@ -274,20 +319,24 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
             }
         } else if (!convertAudio) {
             request.applyFormatSorter(settings.preferences, audioFormatSorter(settings.preferences))
+        } else if (!ffmpegAllowed) {
+            // `-x` normally sets this default; without it, pick audio-only
+            // explicitly so the fallback is not a combined video file.
+            request.addOption("-f", "bestaudio/best")
         }
         // Conversion is a postprocessor, not a format pick: a user-chosen
         // audio format still has to come out as MP3/M4A when they asked for it.
-        if (convertAudio) {
+        if (convertAudio && ffmpegAllowed) {
             when (audioConvertFormat) {
                 CONVERT_MP3 -> request.addOption("--audio-format", "mp3")
                 CONVERT_M4A -> request.addOption("--audio-format", "m4a")
             }
         }
 
-        if (embedMetadata) {
+        if (embedMetadata && ffmpegAllowed) {
             request.addOption("--embed-metadata")
         }
-        if (embedThumbnail) {
+        if (embedThumbnail && ffmpegAllowed) {
             request.addOption("--embed-thumbnail")
             if (!createThumbnail) {
                 request.addOption("--convert-thumbnails", "jpg")
@@ -319,5 +368,5 @@ internal fun YoutubeDLRequest.addOptionsForAudioDownloads(
             request.addOption("--parse-metadata", "%(album,title)s:%(meta_album)s")
         }
     }
-    return request
+    return request.disableFfmpegOn16Kb(pageSizeBytes)
 }

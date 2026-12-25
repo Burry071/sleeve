@@ -7,6 +7,7 @@ import com.sleeve.app.App.Companion.audioDownloadDir
 import com.sleeve.app.App.Companion.context
 import com.sleeve.app.App.Companion.videoDownloadDir
 import com.sleeve.app.R
+import com.sleeve.app.download.CompletedNote
 import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.util.ArchiveIndex
 import com.sleeve.app.util.DownloadErrorMessages
@@ -93,6 +94,17 @@ internal object YtDlpTransferEngine : TransferEngine {
             // and leaves splitByChapter without its unsplit master). The report
             // is a cache file read once and removed in finally.
             var attemptIndex = 0
+            // yt-dlp's own metadata/thumbnail postprocessors are left out on a
+            // 16 KB page device, so attach the same note the direct engines use.
+            fun noteMetadataSkippedOn16Kb() {
+                if (metadataEmbeddingSkippedOn16Kb(downloadPreferences)) {
+                    Log.w(
+                        TRANSFER_TAG,
+                        "ffmpeg: metadata embedding skipped on a 16 KB page-size device",
+                    )
+                    job.onNote(CompletedNote.METADATA_NOT_EMBEDDED)
+                }
+            }
             while (attemptIndex < ladder.size) {
                 val clients = ladder[attemptIndex]
                 if (!job.isActive()) return Result.failure(CancellationException("task canceled"))
@@ -226,15 +238,24 @@ internal object YtDlpTransferEngine : TransferEngine {
                             addOptionsForVideoDownloads(settings)
                         }
                         if (sponsorBlock) {
-                            addOption("--sponsorblock-remove", sponsorBlockCategory)
+                            if (is16KbPageSize()) {
+                                Log.w(
+                                    TRANSFER_TAG,
+                                    "ffmpeg: SponsorBlock removal skipped on a 16 KB page-size device",
+                                )
+                            } else {
+                                addOption("--sponsorblock-remove", sponsorBlockCategory)
+                            }
                         }
 
                         if (createThumbnail) {
                             addOption("--write-thumbnail")
-                            addOption(
-                                "--convert-thumbnails",
-                                if (embedThumbnail) "jpg" else "png",
-                            )
+                            if (!is16KbPageSize()) {
+                                addOption(
+                                    "--convert-thumbnails",
+                                    if (embedThumbnail) "jpg" else "png",
+                                )
+                            }
                         }
                         if (subdirectoryExtractor) {
                             pathBuilder.append("/${videoInfo.extractorKey}")
@@ -308,6 +329,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                         pathReport.delete()
                     }
                 if (attemptFailure == null) {
+                    noteMetadataSkippedOn16Kb()
                     return onFinishDownloading(
                         preferences = downloadPreferences,
                         videoInfo = videoInfo,
@@ -371,6 +393,7 @@ internal object YtDlpTransferEngine : TransferEngine {
                         )
                 ) {
                     Log.w(TRANSFER_TAG, "SponsorBlock unreachable: ${redactUrls(GuardProxy.redact(failureMessage))}")
+                    noteMetadataSkippedOn16Kb()
                     return onFinishDownloading(
                         preferences = downloadPreferences,
                         videoInfo = videoInfo,
