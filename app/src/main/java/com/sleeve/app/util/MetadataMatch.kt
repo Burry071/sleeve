@@ -18,6 +18,9 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 private const val TAG = DownloadUtil.TAG
 
@@ -142,19 +145,40 @@ internal object MetadataMatch {
                 !metadata.provider.equals("audible", ignoreCase = true)
         }
 
+    /** True when a YouTube Music reply reports the rate gate instead of rows. */
+    internal fun isRateLimitedReply(reply: String): Boolean =
+        runCatching {
+                DownloadUtil.jsonFormat
+                    .parseToJsonElement(reply)
+                    .jsonObject["error"]?.jsonPrimitive?.content == "rate_limited"
+            }
+            .getOrDefault(false)
+
+    /** Retry-After seconds of a rate_limited reply; 0 when the reply does not carry one. */
+    internal fun rateLimitedRetryAfter(reply: String): Int =
+        runCatching {
+                DownloadUtil.jsonFormat
+                    .parseToJsonElement(reply)
+                    .jsonObject["retryAfter"]?.jsonPrimitive?.intOrNull ?: 0
+            }
+            .getOrDefault(0)
+
     /**
      * The Songs search with each row's artist and length. [fallback] runs when it returns
-     * nothing.
+     * nothing. A rate_limited reply throws [DownloadErrorMessages.MusicRateLimitedError]
+     * instead: searching wider would make the rate limit worse, so the widen leg never runs.
      */
     internal fun musicSongEntries(
         query: String,
         direct: (String) -> String,
         fallback: () -> List<PlaylistEntry>,
     ): List<PlaylistEntry> {
+        val reply = direct(query)
+        if (isRateLimitedReply(reply)) {
+            throw DownloadErrorMessages.MusicRateLimitedError(rateLimitedRetryAfter(reply))
+        }
         val rows =
-            runCatching {
-                    DownloadUtil.jsonFormat.decodeFromString<List<PlaylistEntry>>(direct(query))
-                }
+            runCatching { DownloadUtil.jsonFormat.decodeFromString<List<PlaylistEntry>>(reply) }
                 .getOrDefault(emptyList())
                 .filter { !it.id.isNullOrBlank() && !it.url.isNullOrBlank() }
                 .take(MUSIC_POOL_SIZE)

@@ -1,11 +1,15 @@
 package com.sleeve.app
 
+import com.sleeve.app.download.ErrorReason
 import com.sleeve.app.ghostengine.GhostEngine.RankedCandidate
 import com.sleeve.app.ghostengine.GhostEngine.SpotifyTrack
+import com.sleeve.app.util.DownloadErrorMessages
 import com.sleeve.app.util.DownloadUtil
+import com.sleeve.app.util.MetadataMatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -199,6 +203,39 @@ class MetadataMatchingTest {
                 wideSearch = { listOf(candidate(id = "wide", score = 88.0)) },
             )
         assertNull(best)
+    }
+
+    @Test
+    fun `a rate_limited music reply fails closed instead of widening`() {
+        val reply = """{"error":"rate_limited","retryAfter":7}"""
+        assertTrue(MetadataMatch.isRateLimitedReply(reply))
+        assertEquals(7, MetadataMatch.rateLimitedRetryAfter(reply))
+        assertFalse(MetadataMatch.isRateLimitedReply("""[{"id":"a"}]"""))
+        assertEquals(0, MetadataMatch.rateLimitedRetryAfter("""[]"""))
+
+        var fallbackRan = 0
+        val error =
+            runCatching {
+                MetadataMatch.musicSongEntries(
+                    "artist song",
+                    direct = { reply },
+                    fallback = {
+                        fallbackRan++
+                        emptyList()
+                    },
+                )
+            }.exceptionOrNull()
+
+        assertTrue(error is DownloadErrorMessages.MusicRateLimitedError)
+        assertEquals(7, (error as DownloadErrorMessages.MusicRateLimitedError).retryAfterSeconds)
+        assertEquals(0, fallbackRan)
+    }
+
+    @Test
+    fun `a music rate limit maps to ErrorReason RATE_LIMIT and stays user facing`() {
+        val error = DownloadErrorMessages.MusicRateLimitedError(5)
+        assertEquals(ErrorReason.RATE_LIMIT, DownloadErrorMessages.errorReasonOf(error))
+        assertSame(error, DownloadErrorMessages.asFriendly(error))
     }
 
     private fun candidate(id: String, score: Double) =

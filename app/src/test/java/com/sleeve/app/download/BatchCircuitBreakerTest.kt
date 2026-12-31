@@ -102,6 +102,29 @@ class BatchCircuitBreakerTest {
     }
 
     @Test
+    fun `rate limit failures count toward the breaker and trip at three`() {
+        val breaker = BatchCircuitBreaker()
+
+        assertFalse(breaker.recordFailure("batch-1", ErrorReason.RATE_LIMIT))
+        assertFalse(breaker.recordFailure("batch-1", ErrorReason.RATE_LIMIT))
+        assertEquals(2, breaker.currentStreak("batch-1"))
+        assertTrue(breaker.recordFailure("batch-1", ErrorReason.RATE_LIMIT))
+        assertTrue(breaker.isTripped("batch-1"))
+    }
+
+    @Test
+    fun `a completion resets a rate limit streak`() {
+        val breaker = BatchCircuitBreaker()
+
+        assertFalse(breaker.recordFailure("batch-1", ErrorReason.RATE_LIMIT))
+        assertFalse(breaker.recordFailure("batch-1", ErrorReason.RATE_LIMIT))
+        breaker.recordCompleted("batch-1")
+        assertEquals(0, breaker.currentStreak("batch-1"))
+        assertFalse(breaker.recordFailure("batch-1", ErrorReason.RATE_LIMIT))
+        assertFalse(breaker.isTripped("batch-1"))
+    }
+
+    @Test
     fun `single-item BOT_CHECK with null batchId never trips the breaker`() {
         val breaker = BatchCircuitBreaker()
 

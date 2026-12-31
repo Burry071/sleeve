@@ -24,7 +24,9 @@ urllib only, so it runs on Chaquopy as-is.
 import datetime
 import email.utils
 import json
+import random
 import re
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -492,8 +494,81 @@ _MUSIC_SEARCH_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=fa
 _MUSIC_CLIENT = {"clientName": "WEB_REMIX", "clientVersion": "1.20241211.01.00", "hl": "en", "gl": "US"}
 # Songs filter of the search page (the "Songs" chip).
 _MUSIC_SONGS_PARAMS = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
+_MUSIC_HOME_URL = "https://music.youtube.com/"
+# The web player's own identity: without these the search endpoint answers 403
+# after a handful of calls from one IP.
+_MUSIC_HEADERS = {
+    "Content-Type": "application/json",
+    "User-Agent": _UA,
+    "Origin": "https://music.youtube.com",
+    "Referer": "https://music.youtube.com/",
+    "X-YouTube-Client-Name": "67",
+    "X-YouTube-Client-Version": _MUSIC_CLIENT["clientVersion"],
+}
+# One search every 1.2 s plus or minus 0.4 s of jitter, after a free burst of 3.
+_RATE_MIN_INTERVAL_S = 1.2
+_RATE_JITTER_S = 0.4
+_RATE_BURST = 3
+_rate_lock = threading.Lock()
+_rate_state = {"last": 0.0, "burst": _RATE_BURST}
+_music_visitor_data = ""
 _CLOCK_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$")
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def _visitor_data_from_set_cookie(headers):
+    """The VISITOR_DATA cookie value of a music.youtube.com response."""
+    for header in headers or []:
+        for part in (header or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name.lower() == "visitor_data":
+                return urllib.parse.unquote(value)
+    return ""
+
+
+def _bootstrap_visitor_data():
+    """VISITOR_DATA from a music.youtube.com page load; "" when it fails."""
+    try:
+        req = urllib.request.Request(_MUSIC_HOME_URL, headers={"User-Agent": _UA})
+        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+            return _visitor_data_from_set_cookie(resp.headers.get_all("Set-Cookie"))
+    except Exception:  # noqa: BLE001 the visitor id is optional context
+        return ""
+
+
+def _rate_gate_wait(now=None):
+    """Seconds to sleep before the next YouTube Music call (0 inside the burst)."""
+    now = time.time() if now is None else now
+    with _rate_lock:
+        if _rate_state["burst"] > 0:
+            _rate_state["burst"] -= 1
+            _rate_state["last"] = now
+            return 0.0
+        interval = _RATE_MIN_INTERVAL_S + random.uniform(-_RATE_JITTER_S, _RATE_JITTER_S)
+        wait = max(0.0, _rate_state["last"] + interval - now)
+        _rate_state["last"] = now + wait
+        return wait
+
+
+def _music_retry_after(headers):
+    """Seconds from a Retry-After delta or HTTP-date; 0 when absent or invalid."""
+    raw = (headers or {}).get("Retry-After")
+    if raw is None:
+        return 0
+    raw = str(raw).strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(raw)
+        if when is None:
+            return 0
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=datetime.timezone.utc)
+        return max(0, int((when - datetime.datetime.now(datetime.timezone.utc)).total_seconds()))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _clock_seconds(text):
@@ -558,26 +633,47 @@ def parse_music_songs(payload, limit=5):
 
 
 def music_songs(query, limit=5):
-    """'[candidates]' from YouTube Music's Songs search; '[]' on any failure so the caller falls back."""
-    try:
-        body = json.dumps(
-            {"context": {"client": _MUSIC_CLIENT}, "query": query, "params": _MUSIC_SONGS_PARAMS}
-        ).encode()
-        req = urllib.request.Request(
-            _MUSIC_SEARCH_URL,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "User-Agent": _UA,
-                "Origin": "https://music.youtube.com",
-                "Referer": "https://music.youtube.com/",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
-            payload = json.loads(resp.read().decode())
-        return json.dumps(parse_music_songs(payload, int(limit)))
-    except Exception:  # noqa: BLE001 any failure falls back to the yt-dlp search
-        return "[]"
+    """YouTube Music Songs search candidates.
+
+    Returns '{"error":"rate_limited","retryAfter":N}' on HTTP 403/429 so the
+    caller stops instead of widening the search, and '[]' only for a genuinely
+    empty reply or an unrelated failure.
+    """
+    global _music_visitor_data
+    for attempt in range(2):
+        try:
+            visitor = _music_visitor_data
+            if not visitor:
+                visitor = _bootstrap_visitor_data()
+                _music_visitor_data = visitor
+            body = json.dumps(
+                {
+                    "context": {"client": {**_MUSIC_CLIENT, "visitorData": visitor}},
+                    "query": query,
+                    "params": _MUSIC_SONGS_PARAMS,
+                }
+            ).encode()
+            headers = {**_MUSIC_HEADERS, "X-Goog-Visitor-Id": visitor}
+            wait = _rate_gate_wait()
+            if wait > 0:
+                time.sleep(wait)
+            req = urllib.request.Request(_MUSIC_SEARCH_URL, data=body, headers=headers)
+            with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
+                payload = json.loads(resp.read().decode())
+            return json.dumps(parse_music_songs(payload, int(limit)))
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 429):
+                if e.code == 403 and attempt == 0:
+                    # One refresh: a stale visitor id reads as forbidden.
+                    _music_visitor_data = ""
+                    continue
+                return json.dumps(
+                    {"error": "rate_limited", "retryAfter": _music_retry_after(e.headers)}
+                )
+            return "[]"
+        except Exception:  # noqa: BLE001 any other failure falls back to the yt-dlp search
+            return "[]"
+    return "[]"
 
 
 # ------------------------------------------------------------ ranked matching
