@@ -3,9 +3,9 @@
 Reverse-engineered public surfaces, tried in order:
   1. open.spotify.com/embed/... page: the __NEXT_DATA__ JSON carries the
      full entity (name + trackList with artists/durations) — no auth.
-  2. open.spotify.com/get_access_token?reason=transport&productType=embed:
-     the web player's anonymous token — no login; used against api.spotify.com
-     v1 endpoints.
+  2. The anonymous session token embedded in the embed page
+     (props.pageProps.state.settings.session.accessToken), used against
+     api.spotify.com v1 endpoints; falls back to the embed on 403/404.
   3. Client credentials (spotDL pattern) — optional, for users who pasted
      their own pair; the bundled shared pair is heavily rate-limited.
 
@@ -21,6 +21,8 @@ Public surface (JSON strings, like sleeve_engine):
 urllib only, so it runs on Chaquopy as-is.
 """
 
+import datetime
+import email.utils
 import json
 import re
 import time
@@ -131,12 +133,8 @@ def _api_get(url, token):
 
 
 # ---------------------------------------------------------------- strategy 1
-def _via_embed(kind, obj_id):
-    """The public embed page embeds entity JSON — zero auth, zero API.
-
-    Entity shapes: playlists/albums carry entity.trackList; a track embed
-    IS the entity itself (type "track", title/name, artists, duration ms).
-    """
+def _embed_page(kind, obj_id):
+    """__NEXT_DATA__ pageProps of one public embed page."""
     html = _http_get("https://open.spotify.com/embed/%s/%s" % (kind, obj_id))
     m = _NEXT_DATA_RE.search(html)
     if not m:
@@ -145,6 +143,26 @@ def _via_embed(kind, obj_id):
     page = (data.get("props") or {}).get("pageProps") or {}
     if str(page.get("status")) not in (None, "None", "200"):
         raise RuntimeError("embed: page status %s" % page.get("status"))
+    return page
+
+
+def _embed_title(kind, obj_id):
+    """Best-effort entity name from the embed page; "" when unavailable."""
+    try:
+        page = _embed_page(kind, obj_id)
+        entity = (((page.get("state") or {}).get("data") or {}).get("entity")) or {}
+        return entity.get("name") or ""
+    except Exception:  # noqa: BLE001 the title is optional on the v1 path
+        return ""
+
+
+def _via_embed(kind, obj_id):
+    """The public embed page embeds entity JSON — zero auth, zero API.
+
+    Entity shapes: playlists/albums carry entity.trackList; a track embed
+    IS the entity itself (type "track", title/name, artists, duration ms).
+    """
+    page = _embed_page(kind, obj_id)
     entity = (((page.get("state") or {}).get("data") or {}).get("entity")) or {}
 
     def artist_names(t):
@@ -172,6 +190,7 @@ def _via_embed(kind, obj_id):
             "tracks": tracks,
             "totalTracks": len(tracks),
             "truncated": False,
+            "source": "embed",
         }
     if not track_list:
         raise RuntimeError("embed: no trackList and not a track entity")
@@ -210,19 +229,18 @@ def _via_embed(kind, obj_id):
         "tracks": tracks,
         "totalTracks": total_tracks,
         "truncated": total_tracks > len(tracks),
+        "source": "embed",
     }
 
 
 # ---------------------------------------------------------------- strategy 2
-def _anon_token():
-    body = _http_get(
-        "https://open.spotify.com/get_access_token"
-        "?reason=transport&productType=embed"
-    )
-    data = json.loads(body)
-    token = data.get("accessToken") or ""
+def _anon_token(kind, obj_id):
+    """Harvest the anonymous session token from the embed page's __NEXT_DATA__."""
+    page = _embed_page(kind, obj_id)
+    session = ((page.get("state") or {}).get("settings") or {}).get("session") or {}
+    token = session.get("accessToken") or ""
     if not token:
-        raise RuntimeError("anon: no accessToken in response")
+        raise RuntimeError("anon: no session accessToken in embed page")
     return token
 
 
@@ -287,24 +305,29 @@ def _v1_tracks(kind, obj_id, token):
         return album_name, tracks, total_tracks, (total_tracks > len(tracks) or has_more)
 
     # playlist
-    playlist = _api_get(
-        "https://api.spotify.com/v1/playlists/"
-        + obj_id
-        + "?fields=name,tracks(total)",
-        token,
-    )
-    api_total = (playlist.get("tracks") or {}).get("total")
+    try:
+        page = _api_get(
+            "https://api.spotify.com/v1/playlists/" + obj_id + "/items?limit=100",
+            token,
+        )
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404):
+            # Some anonymous session tokens cannot read v1 playlist items;
+            # the embed page still carries the row.
+            return _via_embed("playlist", obj_id)
+        raise
+    api_total = page.get("total")
+    if not isinstance(api_total, int):
+        api_total = (page.get("tracks") or {}).get("total")
     tracks = []
     seen_tracks = 0
-    page = _api_get(
-        "https://api.spotify.com/v1/playlists/" + obj_id + "/tracks?limit=100",
-        token,
-    )
-    if not isinstance(api_total, int):
-        api_total = page.get("total")
     while True:
-        for it in page.get("items", []):
-            t = it.get("track")
+        items = page.get("items")
+        if items is None:
+            # Legacy v1 replies nest the same paging object under "tracks".
+            items = (page.get("tracks") or {}).get("items") or []
+        for it in items:
+            t = it.get("track") if "track" in it else it
             if t:
                 seen_tracks += 1
                 if len(tracks) < MAX_TRACKS:
@@ -333,7 +356,7 @@ def _v1_tracks(kind, obj_id, token):
         else max(seen_tracks, len(tracks))
     )
     return (
-        playlist.get("name", ""),
+        page.get("name") or _embed_title("playlist", obj_id),
         tracks,
         total_tracks,
         (total_tracks > len(tracks) or has_more),
@@ -341,7 +364,7 @@ def _v1_tracks(kind, obj_id, token):
 
 
 def _via_anon_token(kind, obj_id):
-    token = _anon_token()
+    token = _anon_token(kind, obj_id)
     title, tracks, total_tracks, truncated = _v1_tracks(kind, obj_id, token)
     return {
         "ok": True,
@@ -390,6 +413,32 @@ def _via_client_credentials(kind, obj_id, client_id, client_secret):
     }
 
 
+def _retry_after_seconds(headers, now=None):
+    """Seconds from a Retry-After delta or HTTP-date; 0 when absent or invalid."""
+    raw = (headers or {}).get("Retry-After")
+    if raw is None:
+        return 0
+    raw = str(raw).strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(raw)
+        if when is None:
+            return 0
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=datetime.timezone.utc)
+        if isinstance(now, (int, float)):
+            now = datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc)
+        elif isinstance(now, datetime.datetime) and now.tzinfo is None:
+            now = now.replace(tzinfo=datetime.timezone.utc)
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        return max(0, int((when - now).total_seconds()))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def resolve(url, client_id="", client_secret=""):
     m = _URL_RE.search(url or "")
     if not m:
@@ -411,11 +460,15 @@ def resolve(url, client_id="", client_secret=""):
     errors = []
     for name, fn in attempts:
         try:
-            return json.dumps(fn())
+            result = fn()
+            result.setdefault("source", name)
+            return json.dumps(result)
         except urllib.error.HTTPError as e:
             if e.code == 429:
-                errors.append("%s: HTTP 429 (rate limited)" % name)
-                time.sleep(1.5)
+                retry_after = _retry_after_seconds(e.headers)
+                errors.append("%s: HTTP 429 (rate limited, retry after %ds)" % (name, retry_after))
+                if retry_after > 0:
+                    time.sleep(min(retry_after, 30))
             else:
                 errors.append("%s: HTTP %s" % (name, e.code))
         except Exception as e:  # noqa: BLE001 — every failure feeds the next attempt
@@ -424,7 +477,7 @@ def resolve(url, client_id="", client_secret=""):
     hint = ""
     if not (client_id or "").strip():
         hint = (
-            " (optional fix: paste free client credentials from "
+            " (optional fix: paste free Personal-tier client credentials from "
             "developer.spotify.com in Settings > Spotify)"
         )
     return json.dumps(

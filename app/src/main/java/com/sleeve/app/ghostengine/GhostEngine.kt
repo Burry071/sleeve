@@ -306,6 +306,6 @@ object GhostEngine {
         url: String,
         clientId: String,
         clientSecret: String,
-    ): Result<Pair<String, List<SpotifyTrack>>> =
+    ): Result<SpotifyBridge.ResolvedPlaylist> =
         SpotifyBridge.spotifyResolve(url, clientId, clientSecret)
 }

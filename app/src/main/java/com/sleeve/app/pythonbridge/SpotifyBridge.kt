@@ -15,6 +15,15 @@ import kotlinx.serialization.json.longOrNull
 object SpotifyBridge {
     private const val TAG = "GhostEngine"
 
+    /** One Spotify resolve reply, including the strategy that produced it. */
+    data class ResolvedPlaylist(
+        val title: String,
+        val tracks: List<GhostEngine.SpotifyTrack>,
+        val totalTracks: Int = tracks.size,
+        val truncated: Boolean = false,
+        val source: String = "",
+    )
+
     /** Largest album art of one song, for playlists whose listing carries none. */
     /** YouTube Music Songs search as candidate JSON ("[]" on any failure). */
     fun musicSongs(query: String, limit: Int): String =
@@ -109,7 +118,7 @@ object SpotifyBridge {
         url: String,
         clientId: String,
         clientSecret: String,
-    ): Result<Pair<String, List<GhostEngine.SpotifyTrack>>> =
+    ): Result<ResolvedPlaylist> =
         runCatching {
                 ChaquopyGateway.ensureStarted()
                 ChaquopyGateway.module(ChaquopyGateway.SPOTIFY_MODULE)
@@ -118,9 +127,7 @@ object SpotifyBridge {
             }
             .mapCatching { reply -> decodeSpotifyResolveReply(reply).getOrThrow() }
 
-    internal fun decodeSpotifyResolveReply(
-        reply: String
-    ): Result<Pair<String, List<GhostEngine.SpotifyTrack>>> =
+    internal fun decodeSpotifyResolveReply(reply: String): Result<ResolvedPlaylist> =
         runCatching {
             val obj = ChaquopyGateway.json.parseToJsonElement(reply).jsonObject
             if (obj["ok"]?.jsonPrimitive?.content != "true") {
@@ -142,6 +149,12 @@ object SpotifyBridge {
                         )
                     }.getOrNull()
                 }
-            obj["title"]?.jsonPrimitive?.content.orEmpty() to tracks
+            ResolvedPlaylist(
+                title = obj["title"]?.jsonPrimitive?.content.orEmpty(),
+                tracks = tracks,
+                totalTracks = obj["totalTracks"]?.jsonPrimitive?.intOrNull ?: tracks.size,
+                truncated = obj["truncated"]?.jsonPrimitive?.content == "true",
+                source = obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            )
         }
 }
