@@ -672,7 +672,7 @@ fun VideoCardV2(
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "%.1f%%".format(progress * 100f),
+                        text = formatProgressPercent(progress),
                         style =
                             MaterialTheme.typography.labelLarge.copy(
                                 fontFeatureSettings = "tnum",
@@ -929,7 +929,7 @@ private fun statePillText(downloadState: Task.DownloadState): String =
             else stringResource(R.string.download_waiting_wifi)
         is Running -> {
             val progress = downloadState.progress
-            if (progress >= 0) "%.1f%%".format(progress * 100f)
+            if (progress >= 0) formatProgressPercent(progress)
             else stringResource(R.string.status_downloading)
         }
     }

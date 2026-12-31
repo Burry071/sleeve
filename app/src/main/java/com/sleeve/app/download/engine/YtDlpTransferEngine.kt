@@ -170,10 +170,16 @@ internal object YtDlpTransferEngine : TransferEngine {
                                     ""
                                 }
                             }
+                        val sessionHeaders =
+                            SessionHeaderVault.headersForTarget(job.taskId, url)
+                        // yt-dlp scopes Cookie to the URL's own domain, but
+                        // --add-headers sends Authorization and
+                        // Proxy-Authorization to every fragment, key and
+                        // redirect in the run. Only Cookie goes here.
                         addCaptureHeaders(
                             referer = directReferer,
                             userAgent = if (referer.isNotBlank() && !cookies) userAgentString else "",
-                            cookie = SessionHeaderVault.headersForTarget(job.taskId, url)["Cookie"].orEmpty(),
+                            cookie = sessionHeaders["Cookie"].orEmpty(),
                         )
                         if (restrictFilenames) {
                             addOption("--restrict-filenames")

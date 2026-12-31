@@ -365,12 +365,7 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 val manifestish =
                     allFormats
                         .filter { !it.url.isNullOrBlank() }
-                        .filter {
-                            val lower = it.url!!.lowercase()
-                            val ext = it.ext?.lowercase()
-                            ext in setOf("m3u8", "mpd") ||
-                                listOf("m3u8", "mpd", "manifest").any { k -> k in lower }
-                        }
+                        .filter { ManifestDetection.isManifestFormat(it) }
                 val pick =
                     if (formatIdString.isNotEmpty())
                         manifestish.firstOrNull { it.formatId == formatIdString }

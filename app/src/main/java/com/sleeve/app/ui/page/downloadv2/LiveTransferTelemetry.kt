@@ -100,6 +100,10 @@ internal fun shouldReduceMotion(animatorDurationScale: Float, isLowRamDevice: Bo
 internal fun shouldPauseContinuousMotion(reducedMotion: Boolean, isScrolling: Boolean): Boolean =
     reducedMotion || isScrolling
 
+/** Progress percentage with one decimal, locale-independent so de/fr keep `59.0%`. */
+internal fun formatProgressPercent(progress: Float): String =
+    String.format(Locale.US, "%.1f%%", progress * 100f)
+
 /** Format transfer throughput in bytes/sec with tabular-friendly units. */
 internal fun formatTransferSpeed(speedBps: Long): String? {
     if (speedBps <= 0L) return null
@@ -384,7 +388,7 @@ internal fun LiveTransferTelemetrySection(
             if (!compact && effectiveProgress != null) {
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = String.format(Locale.US, "%.1f%%", effectiveProgress * 100f),
+                    text = formatProgressPercent(effectiveProgress),
                     style =
                         MaterialTheme.typography.labelLarge.copy(
                             fontFeatureSettings = "tnum",
