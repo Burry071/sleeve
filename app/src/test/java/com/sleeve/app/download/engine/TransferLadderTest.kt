@@ -179,6 +179,62 @@ class TransferLadderTest {
     }
 
     @Test
+    fun `a later rung success discards the checkpoint kept by a failed rung`() = runBlocking {
+        val discarded = mutableListOf<String>()
+        val (ghost, _) =
+            scripted(PreferredEngine.GHOST) {
+                Result.failure(IllegalStateException("connection reset"))
+            }
+        val withDiscard =
+            ghost.copy(discardOnSupersededSuccess = { job -> discarded += job.taskId })
+        val (ytdlp, _) = scripted(PreferredEngine.YTDLP) { Result.success(listOf("yt.mp4")) }
+
+        val result = runLadder(sampleJob(taskId = "task-42"), listOf(withDiscard, ytdlp))
+
+        assertEquals(listOf("yt.mp4"), result.getOrThrow())
+        assertEquals(listOf("task-42"), discarded)
+    }
+
+    @Test
+    fun `a terminal failure keeps the checkpoint for Resume`() = runBlocking {
+        val discarded = mutableListOf<String>()
+        val (ghost, _) =
+            scripted(PreferredEngine.GHOST) {
+                Result.failure(GhostSsrfBlockedException("Blocked unsafe direct URL (ssrf)"))
+            }
+        val withDiscard =
+            ghost.copy(discardOnSupersededSuccess = { job -> discarded += job.taskId })
+        val (ytdlp, ytdlpEngine) =
+            scripted(PreferredEngine.YTDLP) { Result.success(listOf("yt.mp4")) }
+
+        val result = runLadder(sampleJob(), listOf(withDiscard, ytdlp))
+
+        assertTrue(result.isFailure)
+        assertTrue(ytdlpEngine.jobs.isEmpty())
+        assertTrue(discarded.isEmpty())
+    }
+
+    @Test
+    fun `a failed download keeps the checkpoint for Resume`() = runBlocking {
+        val discarded = mutableListOf<String>()
+        val (ghost, _) =
+            scripted(PreferredEngine.GHOST) {
+                Result.failure(IllegalStateException("connection reset"))
+            }
+        val withDiscard =
+            ghost.copy(discardOnSupersededSuccess = { job -> discarded += job.taskId })
+        val (ytdlp, _) =
+            scripted(PreferredEngine.YTDLP) {
+                Result.failure(IllegalStateException("yt-dlp failed"))
+            }
+
+        val result = runLadder(sampleJob(), listOf(withDiscard, ytdlp))
+
+        assertTrue(result.isFailure)
+        assertTrue(discarded.isEmpty())
+    }
+
+    @Test
     fun `default rungs cover every routable engine exactly once`() {
         val routed =
             StreamKind.entries

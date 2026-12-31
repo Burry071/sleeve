@@ -326,6 +326,19 @@ object DownloadUtil {
     /** @return true when a running N_m3u8DL-RE process was terminated. */
     fun cancelNm3u8DlRe(taskId: String): Boolean = Nm3u8TransferEngine.cancel(taskId)
 
+    /** @return true when a running Ghost transfer was paused with its checkpoint kept. */
+    fun pauseGhostTask(taskId: String): Boolean = GhostHttpTransferEngine.pause(taskId)
+
+    /** @return true when a running N_m3u8DL-RE process was paused with its files kept. */
+    fun pauseNm3u8DlRe(taskId: String): Boolean = Nm3u8TransferEngine.pause(taskId)
+
+    /** Remove a preserved Ghost checkpoint after another lane completed the download. */
+    fun discardGhostCheckpoint(taskId: String): Boolean =
+        GhostHttpTransferEngine.discardCheckpoint(taskId)
+
+    /** Remove a paused N_m3u8DL-RE work directory when its task is deleted. */
+    fun discardNm3u8WorkDir(taskId: String) = Nm3u8TransferEngine.discardWorkDir(taskId)
+
     /** Remote-URL guard shared by engine and N_m3u8DL-RE routes. */
     internal fun isSafeRemoteUrl(url: String): Boolean = engineUrlIsSafe(url)
 

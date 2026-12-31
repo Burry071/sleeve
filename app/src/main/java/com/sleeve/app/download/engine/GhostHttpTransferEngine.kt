@@ -41,6 +41,9 @@ internal object GhostHttpTransferEngine : TransferEngine {
     /** processId -> embedded-engine task id, for cancellation routing. */
     private val ghostTasks = ConcurrentHashMap<String, String>()
 
+    /** Tasks paused by the user; their checkpoint stays on disk for Resume. */
+    private val pausedTasks = ConcurrentHashMap.newKeySet<String>()
+
     /** Bounded map of active and recently-errored Ghost task artifact targets. */
     private val taskArtifactsLock = Any()
     private val taskArtifacts = LinkedHashMap<String, TaskArtifactTarget>()
@@ -67,6 +70,7 @@ internal object GhostHttpTransferEngine : TransferEngine {
      * @return true when an engine task was cancelled or tracked artifacts were removed.
      */
     fun cancel(taskId: String): Boolean {
+        pausedTasks.remove(taskId)
         val cancelledEngine = ghostTasks.remove(taskId)?.also { GhostEngine.cancel(it) } != null
         val artifact = removeTaskArtifact(taskId)
         val clearedArtifacts =
@@ -76,6 +80,29 @@ internal object GhostHttpTransferEngine : TransferEngine {
                 false
             }
         return cancelledEngine || clearedArtifacts
+    }
+
+    /**
+     * Stop an active Ghost transfer while keeping its `.parts-*` directory and
+     * resume journal on disk. Unlike [cancel], nothing is deleted.
+     *
+     * @return true when an engine task was running and asked to pause.
+     */
+    fun pause(taskId: String): Boolean {
+        val engineTaskId = ghostTasks.remove(taskId) ?: return false
+        pausedTasks.add(taskId)
+        GhostEngine.pause(engineTaskId)
+        return true
+    }
+
+    /**
+     * Remove a preserved checkpoint for [taskId] after another engine completed
+     * the same download (a successful yt-dlp failover). The tracked artifact is
+     * kept for paused or failed tasks so Cancel and Delete can still wipe it.
+     */
+    fun discardCheckpoint(taskId: String): Boolean {
+        val artifact = removeTaskArtifact(taskId) ?: return false
+        return clearGhostArtifactsForFile(File(artifact.downloadDir), artifact.fileName) > 0
     }
 
     /**
@@ -331,6 +358,8 @@ internal object GhostHttpTransferEngine : TransferEngine {
         val preferences = job.preferences
         val videoInfo = job.videoInfo
         val taskId = job.taskId
+        // A resumed task starts fresh: any pause marker belongs to the last run.
+        pausedTasks.remove(taskId)
 
         if (!(job.settings.engineEnabled && job.settings.ghostEnabled) && !preferences.galleryDirect) {
             Log.d(TRANSFER_TAG, "Ghost handoff skipped: engine disabled")
@@ -520,11 +549,16 @@ internal object GhostHttpTransferEngine : TransferEngine {
                     }
                 }
             } catch (ce: CancellationException) {
+                val paused = pausedTasks.remove(taskId)
+                // After a pause the engine keeps its checkpoint; cancel is a
+                // no-op there. Only a real cancel wipes the artifacts.
                 GhostEngine.cancel(engineTaskId)
-                removeTaskArtifact(taskId)
-                val downloadDirFile = File(downloadDir)
-                clearGhostArtifactsForFile(downloadDirFile, fileName)
-                deleteSafeRegularFileInDir(downloadDirFile, fileName)
+                if (!paused) {
+                    removeTaskArtifact(taskId)
+                    val downloadDirFile = File(downloadDir)
+                    clearGhostArtifactsForFile(downloadDirFile, fileName)
+                    deleteSafeRegularFileInDir(downloadDirFile, fileName)
+                }
                 GhostEngine.clearProgress(taskId)
                 throw ce
             } finally {

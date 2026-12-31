@@ -130,6 +130,11 @@ object GhostEngine {
         GhostSegmentedBridge.cancel(taskId)
     }
 
+    /** Stop a transfer and keep its resume checkpoint on disk. */
+    fun pause(taskId: String) {
+        GhostSegmentedBridge.pause(taskId)
+    }
+
     /** Settings action: download a test payload through the full segmented path. */
     suspend fun selfTest(context: Context): Result<SelfTestResult> =
         GhostSegmentedBridge.selfTest(context)

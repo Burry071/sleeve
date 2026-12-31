@@ -49,6 +49,11 @@ internal data class TransferRung(
      * notes already quote.
      */
     val fallThroughLog: ((Throwable?) -> String)? = null,
+    /**
+     * Called when a later rung completes the job this rung failed. Ghost uses it to delete the
+     * resume checkpoint it kept for a retry that another engine has now made unnecessary.
+     */
+    val discardOnSupersededSuccess: ((TransferJob) -> Unit)? = null,
 )
 
 /**
@@ -75,6 +80,9 @@ internal object TransferLadder {
                 fallThroughLog = { cause ->
                     "Ghost handoff failed, retrying via yt-dlp: ${redactUrls(cause?.message)}"
                 },
+                discardOnSupersededSuccess = { job ->
+                    GhostHttpTransferEngine.discardCheckpoint(job.taskId)
+                },
             ),
             TransferRung(
                 engine = PreferredEngine.YTDLP,
@@ -91,15 +99,25 @@ internal object TransferLadder {
     ): Result<List<String>> {
         try {
             var current = job
+            val superseded = mutableListOf<TransferRung>()
+            fun discardSuperseded() {
+                superseded.forEach { it.discardOnSupersededSuccess?.invoke(current) }
+            }
             for (rung in rungs) {
                 val result = rung.transfer.transfer(current)
                 when (rung.policy) {
                     RungPolicy.TERMINAL -> {
-                        if (result != null) return result
+                        if (result != null) {
+                            if (result.isSuccess) discardSuperseded()
+                            return result
+                        }
                     }
                     RungPolicy.FALL_THROUGH_ON_FAILURE -> {
                         if (result == null) continue
-                        if (result.isSuccess) return result
+                        if (result.isSuccess) {
+                            discardSuperseded()
+                            return result
+                        }
                         val cause = result.exceptionOrNull()
                         if (cause != null && rung.isTerminalFailure(cause)) return result
                         val failoverReason = cause?.let(rung.failoverReasonOf).orEmpty()
@@ -107,9 +125,12 @@ internal object TransferLadder {
                             current = current.copy(failoverReason = failoverReason)
                         }
                         rung.fallThroughLog?.invoke(cause)?.let(logFallThrough)
+                        superseded += rung
                     }
-                    RungPolicy.CLAIMS_ALL ->
+                    RungPolicy.CLAIMS_ALL -> {
+                        if (result != null && result.isSuccess) discardSuperseded()
                         return result ?: Result.failure(IllegalStateException("download failed"))
+                    }
                 }
             }
             return Result.failure(IllegalStateException("download failed"))
