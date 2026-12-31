@@ -1,8 +1,8 @@
 Sleeve is a free, open-source video, audio and image downloader for Android 7.0 and newer. Paste a link, pick a format, and the file lands in Download/Sleeve/ — with no ads, no tracking, and no account to create.
 
 WHAT SLEEVE DOWNLOADS
-• Video and audio from YouTube, Vimeo, TikTok, Twitter/X, SoundCloud and the 1,800+ sites supported by yt-dlp
-• Images and galleries from Instagram, Reddit, Imgur, Pixiv and 500+ hosts supported by gallery-dl
+• Video and audio from YouTube, Vimeo, TikTok, Twitter/X, SoundCloud and the 1,380+ sites (1,750+ extractors) supported by yt-dlp
+• Images and galleries from Instagram, Reddit, Imgur, Pixiv and 270+ hosts supported by gallery-dl
 • Direct file links (mp4, mp3, zip, …) through a multi-connection engine with 8 parallel connections and resume
 • Live and on-demand HLS/DASH streams (m3u8, mpd), including AES-128, through bundled N_m3u8DL-RE
 • Spotify playlists, albums and tracks, and Audible audiobooks: public metadata is resolved and the best-matching audio is downloaded from YouTube

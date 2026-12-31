@@ -6,8 +6,9 @@
 
 **Paste a link. Pick a format. Get the file.**
 
-Sleeve downloads video, audio, and images from a link on Android 7.0+ (API 24). It's free and GPL-3.0, with no ads, telemetry, or accounts. It started as a fork of [Seal](https://github.com/JunkFood02/Seal) and picks the right engine for each link: Ghost for plain files, N_m3u8DL-RE for HLS and DASH, `yt-dlp` for most sites, `gallery-dl` for image hosts, and a built-in browser for pages with no extractor.
+Sleeve downloads video, audio, and images from 1,380+ sites (1,750+ extractors), 270+ image hosts, and direct links on Android 7.0+ (API 24). It's free and GPL-3.0, with no ads, telemetry, or accounts. It started as a fork of [Seal](https://github.com/JunkFood02/Seal) and picks the right engine for each link: Ghost for plain files, N_m3u8DL-RE for HLS and DASH, `yt-dlp` for most sites, `gallery-dl` for image hosts, and a built-in browser for pages with no extractor.
 
+[![Download latest APK](https://img.shields.io/badge/Download-APK-0B5D57?logo=github)](https://github.com/Burry071/sleeve/releases/latest)
 [![Release v2.4.1](https://img.shields.io/badge/release-v2.4.1-0B5D57)](https://github.com/Burry071/sleeve/releases/tag/v2.4.1)
 [![License: GPL-3.0](https://img.shields.io/github/license/Burry071/sleeve)](LICENSE)
 [![Platform: Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-3DDC84)](https://developer.android.com)
@@ -18,6 +19,10 @@ Sleeve downloads video, audio, and images from a link on Android 7.0+ (API 24). 
 [<img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" alt="Get it on Orion Store" height="72">](https://rookieenough.github.io/Orion-Data/app/?id=sleeve)
 
 </div>
+
+- **8-lane Ghost HTTP engine:** plain files download over up to 8 parallel range connections with a live segment bar, a byte-threshold checkpoint journal, and automatic step-down before `yt-dlp` failover.
+- **Built-in sniff browser, gallery-dl, and Spotify/Audible matching:** capture streams on sites with no extractor, pull galleries from 270+ image hosts, and turn playlists or audiobooks into finished files.
+- **Verifiable signed builds:** every release APK is signed with the pinned project certificate and published with SHA-256 checksums you can verify with `sha256sum` and `apksigner`.
 
 ## How it works
 
