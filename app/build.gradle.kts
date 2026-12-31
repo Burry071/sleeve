@@ -115,6 +115,10 @@ android {
                 keyPassword = keystoreProperties["keyPassword"].toString()
                 storeFile = rootProject.file(keystoreProperties["storeFile"]!!)
                 storePassword = keystoreProperties["storePassword"].toString()
+                // v3 carries the key-rotation proof, which UpdateVerifier's
+                // lineage check needs; v2 stays on for older Android releases.
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
