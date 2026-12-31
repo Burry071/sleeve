@@ -52,9 +52,12 @@ reply on the advisory, and any fix ships in a new release.
   with the pinned release certificate (RELEASE_CERT_SHA256, or a key rotated from
   it), so forks, CI artifacts and debug installs stop without fetching an APK.
 - **One signing identity.** Releases are signed with the certificate
-  `CN=Sleeve, O=Burry071`, and CI verifies that certificate on every artifact
-  plus a byte-identical re-download of each published asset. The certificate
-  digest is documented in the README and never changes.
+  `CN=Sleeve, O=Burry071` using APK Signature Scheme v2 and v3, and CI verifies
+  both schemes, exactly one signer matching that certificate, and no Play
+  dependency-metadata block on every artifact, plus a byte-identical
+  re-download of each published asset. Release notes publish the certificate
+  fingerprint and a SHA-256 table for every APK. The certificate digest is
+  documented in the README and never changes.
 - **Cookies stay app-private.** Your imported session lives in the app's
   private storage, not on shared storage, and is only used for download
   requests you start.

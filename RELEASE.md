@@ -39,14 +39,12 @@ Version names are `X.Y.Z`, `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` or `X.Y.Z-rc.N`. The
 tag is the name with a `v` prefix, and `currentVersion` in
 `buildSrc/src/main/kotlin/Version.kt` is the only place either is written.
 
-- **The 2.1.0 line, in order.** `v2.1.0-rc.1` next, then `v2.1.0` as the stable
-  release published with `--latest`. No further beta builds of 2.1.0.
 - **Hard cap on N.** A pre-release line stops at **9**: `alpha.1`–`alpha.9`,
   `beta.1`–`beta.9`, `rc.1`–`rc.9`. `Version.kt` refuses to construct anything
   outside `1..9`, and `scripts/release_guard.py` rejects such a `currentVersion`
   before CI builds. If a line reaches 9, cut the next version instead of
   shipping a tenth build.
-- **After 2.1.0**, drop the pre-release suffixes and pick the digit by the change
+- **For any stable after 2.1.0**, drop the pre-release suffixes and pick the digit by the change
   that is shipping:
   - **PATCH** (`2.1.1`) — a fix with no new behaviour to configure.
   - **MINOR** (`2.2.0`) — a backward-compatible feature.
@@ -135,6 +133,9 @@ exact tag the mirror selects.
 - [ ] APK SHA-256 and signing certificate fingerprint recorded for every artifact (SHA-256 of each APK file;
       SHA-256 fingerprint of the signing certificate), together with version, version code, commit and
       asset URLs.
+- [ ] CI proves every APK verifies with APK Signature Scheme v2 and v3, has exactly one signer matching the
+      pinned certificate, and carries no Play dependency-metadata block (`0x504B4453`).
+- [ ] Release notes carry the signing certificate fingerprint and a SHA-256 table for every APK.
 - [ ] Asset URL verified for every published asset: each download URL redirects (302) to storage and resolves
       to 200, supports `Accept-Ranges` and answers a range request with 206.
 - [ ] Orion mirror entry points at an existing asset of this release (correct tag, correct asset name —
