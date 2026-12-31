@@ -243,13 +243,18 @@ jobs:
               || { echo "::error::$apk is not signed with APK Signature Scheme v2"; cat verify.txt; exit 1; }
             grep -q "^Verified using v3 scheme (APK Signature Scheme v3): true$" verify.txt \
               || { echo "::error::$apk is not signed with APK Signature Scheme v3"; cat verify.txt; exit 1; }
-            signers=$(grep -c '^Signer #[0-9]\+ certificate SHA-256 digest:' verify.txt || true)
+            signers=$(sed -n 's/^Number of signers: \([0-9]\+\)$/\1/p' verify.txt | tail -1)
             if [ "$signers" != "1" ]; then
-              echo "::error::$apk must have exactly one signer, found $signers"
+              echo "::error::$apk must have exactly one signer, found ${signers:-0}"
               cat verify.txt
               exit 1
             fi
-            actual_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]\{64\}\)$/\1/p' verify.txt | tr 'A-F' 'a-f')
+            actual_cert=$(sed -n 's/^.*certificate SHA-256 digest: \([0-9a-fA-F]\{64\}\)$/\1/p' verify.txt | tr 'A-F' 'a-f' | sort -u)
+            if [ "$(printf '%s\n' "$actual_cert" | grep -c .)" != "1" ]; then
+              echo "::error::$apk signer certificate SHA-256 not found uniquely"
+              cat verify.txt
+              exit 1
+            fi
             if [ "$actual_cert" != "$expected_cert" ]; then
               echo "::error::$apk signer $actual_cert does not match the pinned certificate $expected_cert"
               exit 1
@@ -318,7 +323,7 @@ jobs:
 
           Tested on Wi-Fi marked metered: the "Allow downloading with cellular?"
           prompt appears before any transfer, and no media bytes move until you
-          allow it.           The track list itself is fetched before the prompt so the
+          allow it. The track list itself is fetched before the prompt so the
           sheet can show the book and its duration.
           NOTES
           {
