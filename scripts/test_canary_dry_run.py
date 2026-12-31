@@ -622,13 +622,34 @@ class YtDlpLadderDatacenterTest(unittest.TestCase):
         self.assertIn(dry_run.CLASS_UNSUPPORTED, dry_run.VALID_CLASSIFICATIONS)
 
 
-class WorkflowYamlHygieneTest(unittest.TestCase):
-    EXPECTED_PINS = {
-        "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
-        "actions/setup-python": "a26af69be951a213d495a4c3e4e4022e16d87065",
-        "actions/upload-artifact": "ea165f8d65b6e75b540449e92b4886f43607fa02",
-    }
+_SHA_PIN_RE = re.compile(r"^[0-9a-f]{40}$")
+_USES_LINE_RE = re.compile(r"^-?\s*uses:\s+(?P<action>[^@\s]+)@(?P<ref>[^\s#]+)")
 
+
+def unpinned_uses_entries(workflow_text: str) -> list[str]:
+    """Return one problem string for every `uses:` entry not pinned to a 40-char SHA.
+
+    Dependabot updates pinned SHAs weekly, so tests must validate the shape of
+    every pin instead of hardcoding one expected SHA per action.
+    """
+    problems: list[str] = []
+    for lineno, line in enumerate(workflow_text.splitlines(), 1):
+        stripped = line.strip()
+        if not re.match(r"^-?\s*uses:\s+", stripped):
+            continue
+        match = _USES_LINE_RE.match(stripped)
+        if match is None:
+            problems.append(f"line {lineno}: malformed uses entry: {stripped!r}")
+            continue
+        action, ref = match.group("action"), match.group("ref")
+        if not _SHA_PIN_RE.match(ref):
+            problems.append(
+                f"line {lineno}: {action} is not pinned to a 40-char hex commit SHA: {stripped!r}"
+            )
+    return problems
+
+
+class WorkflowYamlHygieneTest(unittest.TestCase):
     def setUp(self):
         with open(_WORKFLOW_PATH, encoding="utf-8") as fh:
             self.raw = fh.read()
@@ -664,26 +685,41 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
             if re.match(r"^\s*-?\s*uses:\s+", line)
         ]
         self.assertGreaterEqual(len(uses_lines), 3)
-        found_actions: dict[str, str] = {}
+        self.assertEqual([], unpinned_uses_entries(self.raw))
         for line in uses_lines:
-            m = re.match(r"^-?\s*uses:\s+([^@\s]+)@([^\s#]+)", line)
-            self.assertIsNotNone(m, f"malformed uses line: {line!r}")
-            assert m is not None
-            action, ref = m.group(1), m.group(2)
+            match = _USES_LINE_RE.match(line)
+            self.assertIsNotNone(match, f"malformed uses line: {line!r}")
+            assert match is not None
             self.assertRegex(
-                ref,
+                match.group("ref"),
                 r"^[0-9a-f]{40}$",
-                f"action {action} is not pinned to a 40-char commit SHA: {line!r}",
-            )
-            found_actions[action] = ref
-        for action, expected_sha in self.EXPECTED_PINS.items():
-            self.assertEqual(
-                expected_sha,
-                found_actions.get(action),
-                f"missing or mismatched SHA pin for {action}",
+                f"action {match.group('action')} is not pinned to a 40-char commit SHA: {line!r}",
             )
         # Ensure zero unpinned @v4 / @v5 references remain anywhere in uses: lines.
         self.assertNotRegex(self.raw, r"uses:\s+\S+@v\d+")
+
+    def test_unpinned_floating_and_malformed_refs_fail_closed(self):
+        for bad_line in (
+            "      - uses: actions/checkout@v4",
+            "      - uses: actions/setup-python@main",
+            "      - uses: actions/upload-artifact@11d5960a326750d5838078e36cf38b85af67726",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af67726g",
+            "      - uses: actions/checkout",
+        ):
+            workflow = f"jobs:\n  test:\n    steps:\n{bad_line}\n"
+            problems = unpinned_uses_entries(workflow)
+            self.assertEqual(1, len(problems), f"{bad_line!r} should fail: {problems}")
+            self.assertIn("line 4", problems[0])
+
+    def test_dependabot_style_40_char_sha_passes(self):
+        dependabot = (
+            "jobs:\n"
+            "  test:\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
+            "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n"
+        )
+        self.assertEqual([], unpinned_uses_entries(dependabot))
 
     def test_timeouts_reporting_and_debounce_hygiene_present(self):
         self.assertRegex(self.raw, r"(?m)^\s{4}timeout-minutes:\s*15\s*$")
