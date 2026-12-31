@@ -374,6 +374,37 @@ class GhostCheckpointSweeperTest {
     }
 
     @Test
+    fun `discardCheckpoint removes preserved Ghost artifacts after a later lane succeeds`() {
+        val dir = Files.createTempDirectory("sleeve-ghost-discard").toFile()
+        val taskId = "test-ghost-discard-${System.nanoTime()}"
+        try {
+            val meta = File(dir, "episode.mp4.sleeve.meta.json").apply { writeText("meta") }
+            val parts = File(dir, "episode.mp4.parts-cafe0002").apply {
+                mkdirs()
+                File(this, "data.part").writeText("chunk")
+            }
+            val sibling = File(dir, "other.mp4.sleeve.meta.json").apply { writeText("keep") }
+
+            GhostHttpTransferEngine.recordTaskArtifact(taskId, dir.absolutePath, "episode.mp4")
+            assertTrue(GhostHttpTransferEngine.discardCheckpoint(taskId))
+
+            assertFalse(meta.exists())
+            assertFalse(parts.exists())
+            assertTrue(sibling.isFile)
+            // Second discard is a clean no-op.
+            assertFalse(GhostHttpTransferEngine.discardCheckpoint(taskId))
+        } finally {
+            GhostHttpTransferEngine.cancel(taskId)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `pause on a task without a live engine reports false`() {
+        assertFalse(GhostHttpTransferEngine.pause("no-such-task-${System.nanoTime()}"))
+    }
+
+    @Test
     fun `shouldPreserveCheckpointOnOutcome preserves only non-failover ERROR outcomes`() {
         fun progress(state: TaskState, error: String = "", failoverReason: String = "") =
             GhostEngine.EngineProgress(

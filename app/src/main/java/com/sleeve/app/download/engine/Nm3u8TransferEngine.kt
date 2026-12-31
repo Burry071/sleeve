@@ -19,6 +19,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /**
  * HLS/DASH handoff to the bundled N_m3u8DL-RE (Ghost-Downloader's binary,
@@ -33,9 +34,33 @@ internal object Nm3u8TransferEngine : TransferEngine {
     /** Live N_m3u8DL-RE processes by task id, so cancel can kill them. */
     private val processes = ConcurrentHashMap<String, Process>()
 
+    /** Tasks paused by the user; their scratch directory stays on disk. */
+    private val pausedTasks = ConcurrentHashMap.newKeySet<String>()
+
     /** @return true when a running N_m3u8DL-RE process was terminated. */
-    fun cancel(taskId: String): Boolean =
-        (processes.remove(taskId)?.also { it.destroy() }) != null
+    fun cancel(taskId: String): Boolean {
+        pausedTasks.remove(taskId)
+        return (processes.remove(taskId)?.also { it.destroy() }) != null
+    }
+
+    /**
+     * Stop a running N_m3u8DL-RE process but keep its work directory for the
+     * next run. Unlike [cancel], the scratch files are not deleted.
+     */
+    fun pause(taskId: String): Boolean {
+        val process = processes.remove(taskId) ?: return false
+        pausedTasks.add(taskId)
+        process.destroy()
+        return true
+    }
+
+    /** Delete a paused task's preserved work directory when the task is removed. */
+    fun discardWorkDir(taskId: String) {
+        pausedTasks.remove(taskId)
+        runCatching {
+            workDirForTask(App.context.cacheDir, taskId).deleteRecursively()
+        }
+    }
 
     /** RAM-aware thread budget for N_m3u8DL-RE segment workers. */
     internal fun nm3u8ThreadsForRam(totalRamBytes: Long, isLowRamDevice: Boolean): Int =
@@ -321,6 +346,8 @@ internal object Nm3u8TransferEngine : TransferEngine {
         val preferences = job.preferences
         val videoInfo = job.videoInfo
         val taskId = job.taskId
+        // A resumed task starts fresh: any pause marker belongs to the last run.
+        pausedTasks.remove(taskId)
 
         val (manifestUrl, manifestFormat) =
             with(preferences) {
@@ -546,6 +573,10 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 } else {
                     runCatching { process.waitFor() }.getOrDefault(-1)
                 }
+            if (pausedTasks.contains(taskId)) {
+                Log.i(TRANSFER_TAG, "N_m3u8DL-RE paused; keeping temporary files for resume")
+                return Result.failure(CancellationException("N_m3u8DL-RE paused"))
+            }
             // Stream-copy done; the produced file is the largest under workDir.
             val produced =
                 workDir
@@ -612,7 +643,9 @@ internal object Nm3u8TransferEngine : TransferEngine {
                     ProcessCompat.destroyForcibly(proc)
                 }
             }
-            workDir.deleteRecursively()
+            if (!pausedTasks.contains(taskId)) {
+                workDir.deleteRecursively()
+            }
         }
 
         if (

@@ -10,6 +10,7 @@ resolve so an authenticated call cannot leak into an anonymous one.
 from __future__ import annotations
 
 import ipaddress
+import hashlib
 import json
 import os
 import re
@@ -1579,6 +1580,14 @@ class CheckpointResumeJournalTest(unittest.TestCase):
     def _make_payload(self, size=16384, seed=37):
         return bytes(((i * seed) + (i // 251) + 11) % 256 for i in range(size))
 
+    def _retarget_journal_url(self, meta_path, url):
+        """Point a saved checkpoint at the same logical URL on the next test server's port."""
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            journal = json.load(fh)
+        journal["urlHash"] = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        with open(meta_path, "w", encoding="utf-8") as fh:
+            json.dump(journal, fh)
+
     def test_interrupted_download_preserves_journal_and_resumes_from_exact_offsets(self):
         payload = self._make_payload(16384)
         etag = '"v1-strong-checkpoint"'
@@ -1644,6 +1653,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
             recorded_ranges=run2_ranges,
             on_get=capture_first_snap,
         )
+        self._retarget_journal_url(meta_path, f"http://127.0.0.1:{port2}/video.bin")
         step2 = sleeve_engine.SegmentedHttpStep(
             f"http://127.0.0.1:{port2}/video.bin", out, subworkers=4
         )
@@ -1704,6 +1714,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
         port2 = self._start_checkpoint_server(
             payload, etag=None, last_modified=last_mod, recorded_ranges=run2_ranges
         )
+        self._retarget_journal_url(meta_path, f"http://127.0.0.1:{port2}/lm.bin")
         step2 = sleeve_engine.SegmentedHttpStep(
             f"http://127.0.0.1:{port2}/lm.bin", out, subworkers=4
         )
@@ -1743,6 +1754,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
             fh.write(b"\xff" * 64)
 
         port2 = self._start_checkpoint_server(payload, etag=etag)
+        self._retarget_journal_url(meta_path, f"http://127.0.0.1:{port2}/trunc.bin")
         step2 = sleeve_engine.SegmentedHttpStep(
             f"http://127.0.0.1:{port2}/trunc.bin", out, subworkers=4
         )
@@ -1763,6 +1775,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
             "oversized_part_file",
             "symlink_part_file",
             "old_journal_version",
+            "mismatched_url_hash",
         )
         for case in cases:
             with self.subTest(case=case):
@@ -1848,6 +1861,12 @@ class CheckpointResumeJournalTest(unittest.TestCase):
                     last_modified=last_mod2,
                     recorded_ranges=run2_ranges,
                 )
+                # Each case must be rejected for its own reason, so the URL hash
+                # matches the second server unless the case is the hash itself.
+                if case not in ("mismatched_url_hash", "corrupted_truncated_json"):
+                    self._retarget_journal_url(
+                        meta_path, f"http://127.0.0.1:{port2}/asset.bin"
+                    )
                 step2 = sleeve_engine.SegmentedHttpStep(
                     f"http://127.0.0.1:{port2}/asset.bin", out, subworkers=4
                 )
@@ -1988,7 +2007,7 @@ class CheckpointResumeJournalTest(unittest.TestCase):
             f"http://127.0.0.1:{server.server_address[1]}/cancelled.bin",
             out,
             subworkers=4,
-            journal_interval=0.0,
+            journal_bytes=0,
         )
         worker = threading.Thread(target=step.run, daemon=True)
         worker.start()
@@ -2001,6 +2020,138 @@ class CheckpointResumeJournalTest(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(sleeve_engine.CANCELLED, step.state)
         self.assertEqual([], os.listdir(tmp))
+
+    def test_pause_preserves_journal_and_parts_and_resume_continues(self):
+        payload = self._make_payload(16384, seed=67)
+        etag = '"pause-v1"'
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "paused.bin")
+        meta_path = out + ".sleeve.meta.json"
+
+        wrote_partial = threading.Event()
+        release = threading.Event()
+
+        import http.server
+
+        class SlowStrongHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("ETag", etag)
+                self.end_headers()
+
+            def do_GET(self):
+                rng = self.headers.get("Range", "bytes=0-0")[6:]
+                s_str, _, e_str = rng.partition("-")
+                start, end = int(s_str), int(e_str)
+                chunk = payload[start : end + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("ETag", etag)
+                self.end_headers()
+                try:
+                    self.wfile.write(chunk[:256])
+                    self.wfile.flush()
+                    wrote_partial.set()
+                    release.wait(3.0)
+                except OSError:
+                    pass
+                # Drop the rest of the segment so the range stays partial
+                # whichever side wakes up first.
+                self.close_connection = True
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowStrongHandler)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(release.set)
+
+        step = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{server.server_address[1]}/paused.bin",
+            out,
+            subworkers=4,
+        )
+        worker = threading.Thread(target=step.run, daemon=True)
+        worker.start()
+        self.assertTrue(wrote_partial.wait(2.0))
+        time.sleep(0.05)
+        step.pause()
+        # The bridge tears a paused task down through cancel(); that must not
+        # turn the pause into a wipe.
+        step.cancel()
+        release.set()
+        worker.join(3.0)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(sleeve_engine.CANCELLED, step.state)
+        self.assertTrue(os.path.isfile(meta_path))
+        self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(out + ".tmp"))
+        parts_dirs = [n for n in os.listdir(tmp) if n.startswith("paused.bin.parts-")]
+        self.assertEqual(1, len(parts_dirs))
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            journal = json.load(fh)
+        self.assertEqual(etag, journal["etag"])
+        self.assertGreater(sum(s["downloaded"] for s in journal["segments"]), 0)
+
+        run2_ranges = []
+        port2 = self._start_checkpoint_server(
+            payload, etag=etag, recorded_ranges=run2_ranges
+        )
+        self._retarget_journal_url(meta_path, f"http://127.0.0.1:{port2}/paused.bin")
+        step2 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port2}/paused.bin", out, subworkers=4
+        )
+        step2.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step2.state, step2.error)
+        self.assertTrue(any(s > 0 for s, _, _ in run2_ranges))
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(["paused.bin"], os.listdir(tmp))
+
+    def test_mismatched_url_hash_rejects_resume_and_restarts_from_zero(self):
+        payload = self._make_payload(8192, seed=23)
+        etag = '"v1-urlhash"'
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        out = os.path.join(tmp, "same-name.bin")
+        meta_path = out + ".sleeve.meta.json"
+
+        port1 = self._start_checkpoint_server(
+            payload, etag=etag, drop_rule=lambda s, e: 512 if s >= 2048 else None
+        )
+        step1 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port1}/same-name.bin", out, subworkers=4
+        )
+        step1.run()
+        self.assertEqual(sleeve_engine.ERROR, step1.state)
+        self.assertTrue(os.path.isfile(meta_path))
+        with open(meta_path, "r", encoding="utf-8") as fh:
+            saved = json.load(fh)
+        self.assertTrue(any(seg["downloaded"] > 0 for seg in saved["segments"]))
+
+        run2_ranges = []
+        port2 = self._start_checkpoint_server(payload, etag=etag, recorded_ranges=run2_ranges)
+        step2 = sleeve_engine.SegmentedHttpStep(
+            f"http://127.0.0.1:{port2}/same-name.bin", out, subworkers=4
+        )
+        step2.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step2.state, step2.error)
+        self.assertEqual([0, 2048, 4096, 6144], sorted(s for s, _, _ in run2_ranges))
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(["same-name.bin"], os.listdir(tmp))
 
     def test_clear_checkpoint_helper_removes_only_target_artifacts_and_guards_paths(self):
         tmp = tempfile.mkdtemp()
@@ -2957,14 +3108,48 @@ class RangeRetryAndInPlaceWriteTest(unittest.TestCase):
         # The output is the data file renamed, never a stitched copy.
         publishes = [e for e in events if e[0] == "replace" and e[2] == "inplace.bin"]
         self.assertEqual([("replace", "data.part", "inplace.bin")], publishes)
-        # Every journal or output replace follows a data sync.
-        for i, event in enumerate(events):
-            if event[0] == "replace" and event[2] in ("inplace.bin", "inplace.bin.sleeve.meta.json"):
-                self.assertEqual(("sync",), events[i - 1], events)
+        # The data file is synced exactly once, right before the publish
+        # rename. Journal writes are advisory and never sync the data file.
+        sync_indexes = [i for i, event in enumerate(events) if event[0] == "sync"]
+        publish_index = events.index(("replace", "data.part", "inplace.bin"))
+        self.assertEqual([publish_index - 1], sync_indexes, events)
+        self.assertTrue(
+            any(
+                event[0] == "replace" and event[2] == "inplace.bin.sleeve.meta.json"
+                for event in events
+            ),
+            events,
+        )
         self.assertGreaterEqual(min(read_sizes), 1)
         self.assertGreaterEqual(max(read_sizes), 64 * 1024)
         self.assertGreaterEqual(sleeve_engine._CHUNK, 256 * 1024)
         self.assertEqual(["inplace.bin"], os.listdir(tmp))
+
+    def test_eight_worker_download_syncs_the_data_file_at_most_twice(self):
+        payload = _scripted_payload(512 * 1024)
+        srv = _ScriptedRangeServer(self, payload)
+        tmp = self._tmp()
+        out = os.path.join(tmp, "syncs.bin")
+        step = sleeve_engine.SegmentedHttpStep(f"{srv.url_base}/syncs.bin", out, subworkers=8)
+        syncs = []
+        real_sync = sleeve_engine._sync_data
+
+        def counting_sync(fd):
+            syncs.append(1)
+            return real_sync(fd)
+
+        with mock.patch.object(sleeve_engine, "_sync_data", side_effect=counting_sync):
+            step.run()
+
+        self.assertEqual(sleeve_engine.COMPLETED, step.state, step.error)
+        with open(out, "rb") as fh:
+            self.assertEqual(payload, fh.read())
+        self.assertEqual(8, len(step.snapshot()["segments"]))
+        # One sync before the publish rename; journal writes never sync the
+        # whole data file and the last segment completion skips its write.
+        self.assertLessEqual(len(syncs), 2)
+        self.assertEqual(1, len(syncs))
+        self.assertEqual(["syncs.bin"], os.listdir(tmp))
 
     def test_a_throttled_size_probe_is_retried_before_failing_over(self):
         import http.server

@@ -10,6 +10,7 @@ JSON string so the bridge has no PyObject conversion ambiguity:
     add_uri(url, options) -> '{"taskId": str}'
     progress(task_id)     -> '{"state", "downloaded", "total", "speedBps", "error"}'
     cancel(task_id)       -> '{"ok": bool}'
+    pause(task_id)        -> '{"ok": bool}'
     self_test(output_dir) -> '{"ok", "bytes", "seconds", "speedBps", "workers"}'
 """
 
@@ -48,7 +49,9 @@ _DEFAULT_THROTTLE_GRACE_SECONDS = 12.0
 _DEFAULT_THROTTLE_MIN_BYTES = 256 * 1024
 _JOURNAL_VERSION = 2
 _JOURNAL_SUFFIX = ".sleeve.meta.json"
-_DEFAULT_JOURNAL_INTERVAL = 1.0
+# The journal is rewritten after this many new bytes land, not on a wall clock:
+# a fast link used to rewrite and sync the whole data file several times a second.
+_DEFAULT_JOURNAL_BYTES = 4 * 1024 * 1024
 # Every range is written at its offset into this one preallocated file, which
 # becomes the output with a rename. No second full-file copy.
 _DATA_FILE = "data.part"
@@ -463,7 +466,7 @@ class SegmentedHttpStep:
         throttle_grace_seconds=_DEFAULT_THROTTLE_GRACE_SECONDS,
         throttle_min_bytes=_DEFAULT_THROTTLE_MIN_BYTES,
         on_failover=None,
-        journal_interval=_DEFAULT_JOURNAL_INTERVAL,
+        journal_bytes=_DEFAULT_JOURNAL_BYTES,
         step_down_base_delay=_DEFAULT_STEP_DOWN_BASE_DELAY,
         step_down_max_delay=_DEFAULT_STEP_DOWN_MAX_DELAY,
     ):
@@ -504,8 +507,12 @@ class SegmentedHttpStep:
         self._if_range = None
         self._probe_etag = None
         self._probe_last_modified = None
-        self._journal_interval = max(0.0, float(journal_interval))
-        self._last_journal_write = 0.0
+        self._journal_bytes = max(0, int(journal_bytes))
+        # Bytes already covered by the last journal write. The next routine
+        # write waits until another `_journal_bytes` land.
+        self._journaled_bytes = 0
+        # Pause stops the workers but keeps the checkpoint; cancel wipes it.
+        self._paused = False
         # Shared fd of the preallocated data file during a segmented run.
         self._data_fd = None
         # Monotonic times of recent 429/503 answers at the current level.
@@ -635,24 +642,28 @@ class SegmentedHttpStep:
 
     # -- checkpoint resume journal --------------------------------------------
 
-    def _write_journal(self, meta_path, part_dir, force=False):
-        """Atomically persist `.sleeve.meta.json` (throttled unless `force=True`).
+    def _journal_due(self):
+        with self._lock:
+            return (self._downloaded - self._journaled_bytes) >= self._journal_bytes
 
-        The journal only ever claims bytes already written to the data file:
-        offsets are read first, then the data file is synced, then the journal
-        is replaced. Bytes written after the snapshot are past the journaled
-        offset, so a resume refetches them.
+    def _write_journal(self, meta_path, part_dir, force=False):
+        """Atomically persist `.sleeve.meta.json` (throttled by bytes unless `force=True`).
+
+        The journal is advisory: it records progress without syncing the data
+        file, because every range writes at its own offset and a resume simply
+        refetches from the journaled offsets. The data file is synced once
+        before the final rename and once before a checkpoint is preserved, so a
+        routine journal write never pays for an fdatasync of the whole file.
         """
         if not self._has_validator() or not part_dir or self.total <= 0:
             return
-        now = time.monotonic()
-        if not force and (now - self._last_journal_write) < self._journal_interval:
+        if not force and not self._journal_due():
             return
-        # A routine write never waits on another worker's sync.
+        # A routine write never waits on another worker's journal write.
         if not self._journal_lock.acquire(blocking=force):
             return
         try:
-            if not force and (time.monotonic() - self._last_journal_write) < self._journal_interval:
+            if not force and not self._journal_due():
                 return
             self._write_journal_snapshot(meta_path, part_dir)
         finally:
@@ -672,13 +683,7 @@ class SegmentedHttpStep:
                 }
                 for i, (s, e) in enumerate(self._segment_bounds)
             ]
-            self._last_journal_write = time.monotonic()
-            data_fd = self._data_fd
-        if data_fd is not None:
-            try:
-                _sync_data(data_fd)
-            except OSError:
-                return
+            self._journaled_bytes = self._downloaded
         self._write_journal_payload(meta_path, part_dir, segs)
 
     def _write_journal_payload(self, meta_path, part_dir, segs):
@@ -735,6 +740,12 @@ class SegmentedHttpStep:
             return None
         version = data.get("version")
         if isinstance(version, bool) or version != _JOURNAL_VERSION:
+            return None
+        # A checkpoint belongs to the URL that wrote it: two files in one
+        # directory can share a name, and a mismatched checkpoint must never
+        # resume another URL's offsets.
+        url_hash = data.get("urlHash")
+        if not isinstance(url_hash, str) or url_hash != _url_hash(self.url):
             return None
         content_length = data.get("contentLength")
         if (
@@ -1217,7 +1228,15 @@ class SegmentedHttpStep:
             and not self._cancel.is_set()
             and (round_abort is None or not round_abort.is_set())
         ):
-            self._write_journal(meta_path, part_dir, force=True)
+            # Nothing to checkpoint once every segment is in: the run loop
+            # syncs and renames next, so the last completion skips the write.
+            with self._lock:
+                remaining = any(
+                    self._segments[i]["downloaded"] < (e - s + 1)
+                    for i, (s, e) in enumerate(self._segment_bounds)
+                )
+            if remaining:
+                self._write_journal(meta_path, part_dir, force=True)
 
     def _fetch_range(self, url, start, end, data_fd, done=0):
         """Fetch [start + done, end] and write it at its own offset in `data_fd`."""
@@ -1405,7 +1424,7 @@ class SegmentedHttpStep:
                         self._samples = deque()
                         self._prev_sample = None
                         self._low_speed_since = None
-                        self._last_journal_write = time.monotonic() if resumed is not None else 0.0
+                        self._journaled_bytes = sum(initial_downloaded)
                         self._data_fd = data_fd
 
                     if resumed is None and self._has_validator():
@@ -1537,9 +1556,12 @@ class SegmentedHttpStep:
                     should_preserve = (
                         not completed
                         and not self._user_cancelled
-                        and not isinstance(fatal_exc, (Cancelled, FailoverTrigger, RuntimeError))
                         and not self.failover_reason
-                        and isinstance(fatal_exc, (OSError, http.client.HTTPException))
+                        and not isinstance(fatal_exc, (FailoverTrigger, RuntimeError))
+                        and (
+                            (self._paused and isinstance(fatal_exc, Cancelled))
+                            or isinstance(fatal_exc, (OSError, http.client.HTTPException))
+                        )
                         and self._has_validator()
                         and saved_bytes > 0
                     )
@@ -1602,8 +1624,20 @@ class SegmentedHttpStep:
         self._cancel.set()
         self._close_tracked_connections()
 
+    def pause(self):
+        """Stop the workers and keep the checkpoint so Resume continues from it."""
+        with self._lock:
+            self._paused = True
+        self._cancel.set()
+        self._close_tracked_connections()
+
     def cancel(self):
         with self._lock:
+            if self._paused:
+                # Pause already stopped the workers and owns the checkpoint;
+                # the teardown that follows a pause must not turn it into a wipe.
+                self._cancel.set()
+                return
             self._user_cancelled = True
         self._cancel.set()
         self._close_tracked_connections()
@@ -1725,6 +1759,16 @@ def cancel(task_id):
             return json.dumps({"ok": True, **settled})
         return json.dumps({"ok": False})
     task.step.cancel()
+    return json.dumps({"ok": True})
+
+
+def pause(task_id):
+    """Stop a running task and keep its checkpoint for Resume."""
+    with _ENGINE_LOCK:
+        task = _TASKS.get(task_id)
+    if task is None:
+        return json.dumps({"ok": False})
+    task.step.pause()
     return json.dumps({"ok": True})
 
 

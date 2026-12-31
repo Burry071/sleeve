@@ -41,6 +41,11 @@ class Nm3u8WorkDirTest {
     }
 
     @Test
+    fun `pause on a task without a live N_m3u8DL-RE process reports false`() {
+        assertFalse(Nm3u8TransferEngine.pause("no-such-task-${System.nanoTime()}"))
+    }
+
+    @Test
     fun `workDirForTask is deterministic and collision free for distinct task ids`() {
         val cacheDir = Files.createTempDirectory("sleeve-nm3re-hash").toFile()
         try {

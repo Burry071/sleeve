@@ -15,6 +15,7 @@ import com.sleeve.app.download.engine.SessionHeaderVault
 import com.sleeve.app.download.engine.redactUrls
 import com.sleeve.app.download.engine.taskIdForLog
 import com.sleeve.app.util.ArchiveIndex
+import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.FileUtil
 import com.sleeve.app.util.NetworkPolicy
 import java.util.concurrent.ConcurrentHashMap
@@ -319,6 +320,11 @@ class DownloaderV2Impl(private val appContext: Context) : DownloaderV2, KoinComp
             } else if (clearsOwnNotificationOnRemoval(currentState, task.usesOwnNotification)) {
                 notificationSync.cancelOwnNotification(task)
             }
+            // A paused or failed transfer can leave a resume checkpoint or
+            // scratch directory behind after its worker is gone. Deleting the
+            // task deletes those artifacts too.
+            DownloadUtil.cancelGhostTask(task.id)
+            DownloadUtil.discardNm3u8WorkDir(task.id)
             store.remove(task)
             TaskAuditLog.clear(task.id)
             SessionHeaderVault.evict(task.id)

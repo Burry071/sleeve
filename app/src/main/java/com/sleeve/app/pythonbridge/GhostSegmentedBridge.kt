@@ -273,6 +273,15 @@ object GhostSegmentedBridge {
         progressRegistry.remove(taskId)
     }
 
+    /** Stop a live transfer but keep its checkpoint on disk for Resume. */
+    fun pause(taskId: String) {
+        runCatching {
+            ChaquopyGateway.ensureStarted()
+            ChaquopyGateway.module().callAttr("pause", taskId)
+        }
+        progressRegistry.remove(taskId)
+    }
+
     /** Settings action: download a test payload through the full segmented path. */
     suspend fun selfTest(context: Context): Result<SelfTestResult> =
         withContext(Dispatchers.IO) {

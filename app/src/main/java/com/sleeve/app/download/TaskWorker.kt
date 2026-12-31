@@ -909,12 +909,19 @@ internal class TaskWorker(
         // Ghost engine transfer, or an N_m3u8DL-RE run. yt-dlp is keyed by the
         // current attempt id; the embedded engines are keyed by the stable
         // task id. Missing ones just report false; none may block the cancel.
+        // A pause stops the same workers but keeps their checkpoint files for
+        // Resume; only a cancel deletes them.
         val cancelable = preState as? DownloadState.Cancelable
         val killed =
             cancelable != null &&
                 (YoutubeDL.destroyProcessById(cancelable.taskId) ||
-                    DownloadUtil.cancelGhostTask(task.id) ||
-                    DownloadUtil.cancelNm3u8DlRe(task.id))
+                    if (paused) {
+                        DownloadUtil.pauseGhostTask(task.id) ||
+                            DownloadUtil.pauseNm3u8DlRe(task.id)
+                    } else {
+                        DownloadUtil.cancelGhostTask(task.id) ||
+                            DownloadUtil.cancelNm3u8DlRe(task.id)
+                    })
         cancelable?.job?.cancel()
         // Cancel every unfinished state, but keep what a worker already proved:
         // a job that finished between the snapshot and the kill owns a terminal
