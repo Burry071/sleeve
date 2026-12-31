@@ -1,0 +1,5 @@
+- Shared text with several links now queues every link.
+- Pause keeps the resume checkpoint; Cancel still clears it.
+- Spotify playlists over 100 tracks load up to 1000, songs are pinned by ISRC, and YouTube Music searches are paced so a rate limit pauses the batch.
+- Release APKs are signed with APK Signature Scheme v2 and v3; notes list the cert fingerprint and SHA-256 for each APK.
+- Plain .mp4 links are no longer mistaken for streams.

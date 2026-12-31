@@ -48,3 +48,11 @@ four secrets is missing: an unsigned APK is never published (RELEASE.md
 rule 4). The tag must match `Version.kt`, and the new version code must exceed
 every code already distributed in `release-record.json`; the `preflight` job
 enforces both before the build starts.
+
+Before publishing, the release job runs `apksigner verify --verbose --print-certs`
+on every APK and fails unless both APK Signature Scheme v2 and v3 verify, there
+is exactly one signer and its certificate SHA-256 matches the pinned value, and
+the APK Signing Block carries no Play dependency-metadata entry (`0x504B4453`).
+The generated release notes list the signing certificate fingerprint and a
+SHA-256 table for every APK. v3 also carries the key-rotation lineage that
+`UpdateVerifier` reads.

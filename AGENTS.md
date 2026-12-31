@@ -63,8 +63,9 @@ a real phone).
    `.sleeve.meta.json` holds a URL hash, not the URL.
 
 4. **The checks are the definition of done.** `:app:testGenericDebugUnitTest`
-   (1,365 JVM tests as of PR #98), `:app:lintGenericDebug`, and
-   `python3 -m unittest discover -s scripts -p "test_*.py"` (424 Python tests).
+   (1,495 JVM tests as of v2.5.0; `python3 scripts/sync_release_docs.py --count-tests`
+   prints the current numbers), `:app:lintGenericDebug`, and
+   `python3 -m unittest discover -s scripts -p "test_*.py"` (459 Python tests).
    On Windows the Python run needs WSL, because the Ghost engine tests use
    `os.pwrite` and `os.statvfs`. Always list what you didn't run. CI doesn't
    run R8 on pull requests and nothing runs on a phone.

@@ -137,7 +137,7 @@ android {
         applicationId = "com.sleeve.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 204_010_400
+        versionCode = 205_000_400
         check(versionCode == currentVersionCode)
 
         versionName = baseVersionName

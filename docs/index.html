@@ -55,7 +55,7 @@
             "name": "How do I verify that a Sleeve APK is authentic?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Download from GitHub Releases, Obtainium, or Orion Store, check the APK hash against SHA256SUMS, and verify the signing certificate with apksigner. Official releases carry DN CN=Sleeve, O=Burry071 and certificate SHA-256 2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3."
+              "text": "Download from GitHub Releases, Obtainium, or Orion Store, check the APK hash against SHA256SUMS, and run apksigner verify --verbose --print-certs. Every official release is signed with APK Signature Scheme v2 and v3 by one signer, DN CN=Sleeve, O=Burry071, certificate SHA-256 2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3; both scheme lines should print true."
             }
           },
           {
@@ -63,7 +63,7 @@
             "name": "How does Ghost resume interrupted downloads without corrupting files?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Ghost writes segment byte offsets atomically to .sleeve.meta.json without storing headers, cookies, or URL query strings. On resume, it checks that Content-Length and a strong ETag or Last-Modified match the current server probe, restarting cleanly if the remote file changed."
+              "text": "Ghost writes segment byte offsets atomically to .sleeve.meta.json without storing headers, cookies, or URL query strings, and rewrites the journal after about 4 MB of new bytes instead of on a timer. On resume, it checks that the saved URL hash matches the URL and that Content-Length and a strong ETag or Last-Modified match the current server probe, restarting cleanly if the remote file changed. Pause keeps the journal; Cancel, a finished failover to yt-dlp, or deleting the task removes it."
             }
           },
           {
@@ -87,7 +87,15 @@
             "name": "How does Sleeve download Spotify playlists and Audible audiobooks?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Sleeve reads public playlist or catalog metadata, ranks matching YouTube audio tracks by title, artist, duration, and live/remix penalties, and downloads the best match. Matched Audible chapters are muxed into a single .m4b file with chapter markers."
+              "text": "Sleeve reads Spotify's public embed page and its anonymous session token, loads playlists up to 1000 tracks (the picker says Showing 100 of 150 when capped), and pins songs with an ISRC through one Deezer lookup with a strict 4-second runtime guard. YouTube Music searches are paced, a rate-limited row fails with a clear message and pauses the rest of the playlist after three failures in a row, and matching takes at most two songs at a time. Matched Audible chapters are muxed into a single .m4b file with chapter markers."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Android shows a Play Protect warning when I install Sleeve. Is that real?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sideloaded GPL builds that Google has not scanned often trigger a Play Protect warning (tracked in open issue #61). Before installing, check the APK SHA-256 against the release SHA256SUMS file and check the signer with apksigner verify --verbose --print-certs. Only install builds from GitHub Releases, Obtainium, or Orion Store. If you have confirmed the hash and signer, report the false positive from the Play Protect prompt or through Google's false-positive form."
             }
           }
         ]
@@ -1054,7 +1062,7 @@
       <div class="wrap split">
         <div class="split-head">
           <h2 id="new-title">What's New in v2.4.1</h2>
-          <p class="intro">Fixes for the in-app browser and music matching, plus the network guard now covers gallery downloads.</p>
+          <p class="intro">Faster Ghost resume, multi-link share, cleaner Spotify and YouTube Music matching, and stricter release signing.</p>
           <aside class="snapshot" aria-label="v2.4.1 release snapshot">
             <dl>
               <div>
@@ -1074,19 +1082,22 @@
         </div>
         <ul class="rows notes">
           <li>
-            <p><strong>The Sniff &amp; Grab browser accepts normal addresses again.</strong> Typing or pasting an https address, or tapping a link on a page, no longer fails with "Only http and https links are allowed". A trailing space or newline is trimmed.</p>
+            <p><strong>Ghost keeps its place, faster.</strong> The <code>.sleeve.meta.json</code> journal is rewritten after about 4 MB of new bytes instead of every second, routine journal writes no longer sync the data file, and a resume also requires the saved URL hash to match. Pause now keeps the checkpoint; only Cancel or Delete removes it, and a checkpoint is deleted as soon as a later engine finishes the same download.</p>
           </li>
           <li>
-            <p><strong>Music matching searches YouTube Music.</strong> Sleeve now uses the YouTube Music search page, which yt-dlp supports, so music results join the candidate list.</p>
+            <p><strong>Share several links at once.</strong> Every http or https link in shared text is queued, <code>HTTPS://</code> is accepted, and balanced parentheses inside a link are kept. HLS and DASH are detected by file extension, manifest query keys, or Content-Type, so plain files like <code>.../dashboard/clip.mp4</code> stay on Ghost.</p>
           </li>
           <li>
-            <p><strong>Gallery downloads go through the network guard.</strong> gallery-dl now runs through GuardProxy, the same private-network check as video downloads.</p>
+            <p><strong>Spotify playlists past 100 tracks.</strong> Playlists load up to 1000 tracks, the picker says "Showing 100 of 150" when capped, and song rows with an ISRC are pinned through one Deezer lookup with a strict 4-second runtime guard.</p>
           </li>
           <li>
-            <p><strong>Shared links must be plain web addresses.</strong> A link opened from another app starts a download only when it is a single-line http or https address.</p>
+            <p><strong>YouTube Music searches are paced.</strong> Searches send a <code>visitorData</code> with a burst of 3 then a short pause; a rate limit fails the row with a clear message instead of widening to YouTube, and three failures in a row pause the rest of the playlist.</p>
           </li>
           <li>
-            <p><strong>Proxy credentials stay out of logs.</strong> They are masked in error messages and logs.</p>
+            <p><strong>Signing you can check.</strong> Release APKs are signed with APK Signature Scheme v2 and v3 by one signer; CI verifies both schemes, the pinned certificate, and no Play dependency metadata, and release notes list the certificate fingerprint and per-APK SHA-256.</p>
+          </li>
+          <li>
+            <p><strong>Headers stay safe.</strong> Captured Referer and Cookie headers can reach yt-dlp with credential lines stripped; <code>Authorization</code> and <code>Proxy-Authorization</code> never do, and GuardProxy masks them in tool output.</p>
           </li>
         </ul>
       </div>
@@ -1185,8 +1196,10 @@
             <p class="engine-lead">Public playlists and audiobooks, matched to the right audio.</p>
           </div>
           <ul>
+            <li>Playlists over 100 tracks load up to 1000, and the picker says "Showing 100 of 150" when a playlist is capped.</li>
+            <li>Song rows with an ISRC are pinned through one Deezer lookup with a strict 4-second runtime guard.</li>
+            <li>Searches YouTube Music with paced requests and a <code>visitorData</code>; a rate-limited search says so and does not widen to YouTube, and three failures in a row pause the rest of the playlist.</li>
             <li>Ranks candidates by title, artist, and duration, with penalties for live and remix uploads, at a strictness you choose.</li>
-            <li>Searches YouTube Music first, and widens to YouTube when the music results are weak.</li>
             <li>Muxes matched Audible chapters into one <code>.m4b</code> file with chapter markers.</li>
           </ul>
         </article>
@@ -1202,11 +1215,11 @@
         <ul class="rows">
           <li>
             <h3>GuardProxy checks every address</h3>
-            <p>yt-dlp, gallery-dl, playlists, cookie downloads, and custom commands all go through GuardProxy, a local proxy. It resolves each host, refuses private, loopback, link-local, CGNAT, and cloud-metadata addresses, and connects only to the address it checked. If the check cannot run, the download stops.</p>
+            <p>yt-dlp, gallery-dl, playlists, cookie downloads, and custom commands all go through GuardProxy, a local proxy. It resolves each host, refuses private, loopback, link-local, CGNAT, and cloud-metadata addresses, and connects only to the address it checked. If the check cannot run, the download stops. It also masks <code>Authorization</code> and <code>Proxy-Authorization</code> header values in tool output.</p>
           </li>
           <li>
             <h3>A locked-down in-app browser</h3>
-            <p>Sniff &amp; Grab opens only http and https pages, blocks requests to private networks, keeps session headers in memory only, and tears down its WebView when you leave.</p>
+            <p>Sniff &amp; Grab opens only http and https pages, blocks requests to private networks, keeps session headers in memory only, and tears down its WebView when you leave. Captured Referer and Cookie headers may reach yt-dlp with credential lines stripped; <code>Authorization</code> and <code>Proxy-Authorization</code> never do.</p>
           </li>
           <li>
             <h3>No telemetry</h3>
@@ -1338,13 +1351,13 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.4.1</code></pre
               </tr>
               <tr>
                 <th scope="row">Spotify and Audible matching</th>
-                <td>Yes (public metadata, ranked YouTube match, single <code>.m4b</code> chapter mux)</td>
+                <td>Yes (public metadata, ranked YouTube match, playlists up to 1000 tracks, ISRC pin, single <code>.m4b</code> chapter mux)</td>
                 <td>No</td>
                 <td>No</td>
               </tr>
               <tr>
                 <th scope="row">Atomic checkpoint resume</th>
-                <td>Yes (<code>.sleeve.meta.json</code> with strong <code>ETag</code>/<code>Last-Modified</code> + <code>Content-Length</code>)</td>
+                <td>Yes (<code>.sleeve.meta.json</code> with strong <code>ETag</code>/<code>Last-Modified</code> + <code>Content-Length</code>; Pause keeps the checkpoint)</td>
                 <td><code>yt-dlp</code> <code>.part</code> resume</td>
                 <td><code>yt-dlp</code> / <code>aria2c</code> <code>.part</code> resume</td>
               </tr>
@@ -1378,11 +1391,11 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.4.1</code></pre
           </details>
           <details>
             <summary>How do I verify that a Sleeve APK is authentic?</summary>
-            <p>Download from GitHub Releases, Obtainium, or Orion Store, check the APK hash against the release <code>SHA256SUMS</code> file, and run <code>apksigner verify --print-certs</code>. Every official build is signed with <code>CN=Sleeve, O=Burry071</code> and certificate SHA-256 <code>2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3</code>.</p>
+            <p>Download from GitHub Releases, Obtainium, or Orion Store, check the APK hash against the release <code>SHA256SUMS</code> file, and run <code>apksigner verify --verbose --print-certs</code>. Every official build is signed with APK Signature Scheme v2 and v3 by one signer, <code>CN=Sleeve, O=Burry071</code>, certificate SHA-256 <code>2d5fd54b83c2b24d5fc267b8d082c936c44fd113db4267eb1c2f573a36adcad3</code>; both scheme lines should print <code>true</code>.</p>
           </details>
           <details>
             <summary>How does Ghost resume interrupted downloads without corrupting files?</summary>
-            <p>Ghost writes segment byte offsets atomically to <code>.sleeve.meta.json</code> without storing cookies, auth headers, or URL query strings. Before resuming, it verifies that <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match the current server response; if they differ, Ghost restarts cleanly.</p>
+            <p>Ghost writes segment byte offsets atomically to <code>.sleeve.meta.json</code> without storing cookies, auth headers, or URL query strings, and rewrites the journal after about 4 MB of new bytes instead of on a timer. Before resuming, it verifies that the saved URL hash matches the URL and that <code>Content-Length</code> and a strong <code>ETag</code> or <code>Last-Modified</code> match the current server response; if they differ, Ghost restarts cleanly. Pause keeps the journal; Cancel, a finished failover to yt-dlp, or deleting the task removes it.</p>
           </details>
           <details>
             <summary>Can Sleeve grab streams from websites that yt-dlp does not support?</summary>
@@ -1394,7 +1407,11 @@ python3 scripts/verify_release.py --channel auto --expect-tag v2.4.1</code></pre
           </details>
           <details>
             <summary>How does Sleeve download Spotify playlists and Audible audiobooks?</summary>
-            <p>Sleeve reads public track or chapter metadata, ranks matching YouTube audio streams by title, artist, duration, and live/remix penalties, and downloads the best match. Matched Audible chapters are muxed into a single <code>.m4b</code> file with chapter markers.</p>
+            <p>Sleeve reads Spotify's public embed page and its anonymous session token, loads playlists up to 1000 tracks (the picker says <code>Showing 100 of 150</code> when capped), and pins songs with an ISRC through one Deezer lookup with a strict 4-second runtime guard. YouTube Music searches are paced, a rate-limited row fails with a clear message and pauses the rest of the playlist after three failures in a row, and matching takes at most two songs at a time. Matched Audible chapters are muxed into a single <code>.m4b</code> file with chapter markers.</p>
+          </details>
+          <details>
+            <summary>Android shows a Play Protect warning when I install Sleeve. Is that real?</summary>
+            <p>Sideloaded GPL builds that Google has not scanned often trigger a Play Protect warning (tracked in open <a href="https://github.com/Burry071/sleeve/issues/61">issue #61</a>). Before installing, check the APK SHA-256 against the release <code>SHA256SUMS</code> file and check the signer with <code>apksigner verify --verbose --print-certs</code>. Only install builds from GitHub Releases, Obtainium, or Orion Store. If you have confirmed the hash and signer, report the false positive from the Play Protect prompt or through Google's false-positive form.</p>
           </details>
         </div>
       </div>
