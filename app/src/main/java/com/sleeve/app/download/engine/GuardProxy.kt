@@ -61,16 +61,23 @@ internal object GuardProxy {
 
     /**
      * [text] with the proxy secret masked, for logging tool command lines and
-     * tool output. Covers the secret itself (as in the `--proxy` URL) and the
-     * base64 `user:secret` pair a `Proxy-Authorization: Basic` header carries.
+     * tool output. Covers the secret itself (as in the `--proxy` URL), the
+     * base64 `user:secret` pair a `Proxy-Authorization: Basic` header carries,
+     * and any forwarded Authorization / Proxy-Authorization header value.
      */
     fun redact(text: String): String {
         var out = text
         for (user in listOf(USER_ANY, USER_V4)) {
             out = out.replace(Credentials.basic(user, secret).removePrefix("Basic "), "***")
         }
+        out = SENSITIVE_HEADER_REGEX.replace(out) { match ->
+            "${match.groupValues[1]}: ***"
+        }
         return out.replace(secret, "***")
     }
+
+    private val SENSITIVE_HEADER_REGEX =
+        Regex("""(?i)\b(Authorization|Proxy-Authorization)\s*:\s*([^\r\n'"]+)""")
 
     /**
      * [error] with the secret masked in its message and its causes. Returns the

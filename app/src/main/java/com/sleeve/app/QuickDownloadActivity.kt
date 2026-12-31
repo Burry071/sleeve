@@ -55,6 +55,7 @@ import com.sleeve.app.util.SleeveQuickDownload
 import com.sleeve.app.util.ToastUtil
 import com.sleeve.app.util.isHttpEntryUrl
 import com.sleeve.app.util.isTrustedQuickIntent
+import com.sleeve.app.util.matchAllUrlsFromSharedText
 import com.sleeve.app.util.matchUrlFromSharedText
 import com.sleeve.app.util.setLanguage
 import kotlinx.coroutines.launch
@@ -107,16 +108,16 @@ class QuickDownloadActivity : ComponentActivity() {
         }
     }
 
-    private fun Intent.getSharedURL(): String? {
+    private fun Intent.getSharedURLs(): List<String> {
         val intent = this
 
         return when (intent.action) {
             Intent.ACTION_VIEW -> {
                 // Explicit intents bypass the manifest's scheme filter.
-                intent.dataString?.trim()?.takeIf { isHttpEntryUrl(it) }
+                intent.dataString?.trim()?.takeIf { isHttpEntryUrl(it) }?.let(::listOf)
                     ?: run {
                         Log.w(TAG, "ignored a VIEW intent without an http(s) URL")
-                        null
+                        emptyList()
                     }
             }
 
@@ -128,12 +129,15 @@ class QuickDownloadActivity : ComponentActivity() {
                             ?.joinToString("\n")
                 sharedContent?.let {
                     intent.removeExtra(Intent.EXTRA_TEXT)
-                    matchUrlFromSharedText(it)
-                }
+                    matchAllUrlsFromSharedText(it)
+                        .split("\n")
+                        .map { line -> line.trim() }
+                        .filter { line -> line.isNotBlank() && isHttpEntryUrl(line) }
+                } ?: emptyList()
             }
 
             else -> {
-                null
+                emptyList()
             }
         }
     }
@@ -219,12 +223,12 @@ class QuickDownloadActivity : ComponentActivity() {
         if (action == ACTION_QUICK_CLIPBOARD) {
             return if (isTrustedQuick()) QuickLaunch.Clipboard else QuickLaunch.Confirm(null)
         }
-        val url = getSharedURL()?.takeIf { it.isNotBlank() }
-        if (url == null && !getBooleanExtra(EXTRA_QUICK_DOWNLOAD, false)) return null
+        val urls = getSharedURLs()
+        if (urls.isEmpty() && !getBooleanExtra(EXTRA_QUICK_DOWNLOAD, false)) return null
         // Silent quick mode needs a nonce-carrying, non-share launch; the
         // launcher shortcut is a share, so it opens the sheet instead.
-        return if (isTrustedQuick() && url != null) QuickLaunch.Silent(url)
-        else QuickLaunch.Confirm(url?.let(::listOf))
+        return if (isTrustedQuick() && urls.size == 1) QuickLaunch.Silent(urls.single())
+        else QuickLaunch.Confirm(urls.ifEmpty { null })
     }
 
     private fun handleClipboardQuickDownload() {

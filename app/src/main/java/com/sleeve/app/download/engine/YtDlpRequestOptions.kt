@@ -86,17 +86,25 @@ internal fun YoutubeDLRequest.maybeRedditUserAgent(
 /**
  * Headers the in-app browser sent for a captured stream. Without the Referer a
  * hotlink-protected CDN answers 403. yt-dlp scopes a Cookie header to the URL's
- * own domain, so it never reaches another host.
+ * own domain, so it never reaches another host. Authorization and
+ * Proxy-Authorization come from the same-origin vault lookup, and their values
+ * must never be logged.
  */
 internal fun YoutubeDLRequest.addCaptureHeaders(
     referer: String,
     userAgent: String,
     cookie: String,
+    authorization: String = "",
+    proxyAuthorization: String = "",
 ): YoutubeDLRequest =
     apply {
         if (referer.isNotBlank()) addOption("--add-headers", "Referer:$referer")
         if (userAgent.isNotBlank() && !hasOption("--user-agent")) addOption("--user-agent", userAgent)
         if (cookie.isNotBlank()) addOption("--add-headers", "Cookie:$cookie")
+        if (authorization.isNotBlank()) addOption("--add-headers", "Authorization:$authorization")
+        if (proxyAuthorization.isNotBlank()) {
+            addOption("--add-headers", "Proxy-Authorization:$proxyAuthorization")
+        }
     }
 
 internal fun YoutubeDLRequest.enableProxy(proxyUrl: String): YoutubeDLRequest =

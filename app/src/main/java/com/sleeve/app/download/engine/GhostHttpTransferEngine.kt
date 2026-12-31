@@ -319,12 +319,8 @@ internal object GhostHttpTransferEngine : TransferEngine {
      * so N_m3u8DL-RE or yt-dlp handles segment assembly instead of downloading
      * the raw playlist text.
      */
-    internal fun isManifestCandidate(format: Format, extractorKey: String? = null): Boolean {
-        if (extractorKey.equals("SleeveManifest", ignoreCase = true)) return true
-        if (format.ext?.lowercase() in setOf("m3u8", "mpd")) return true
-        val lower = format.url.orEmpty().lowercase()
-        return listOf("m3u8", "mpd", "manifest", "hls", "dash").any { it in lower }
-    }
+    internal fun isManifestCandidate(format: Format, extractorKey: String? = null): Boolean =
+        ManifestDetection.isManifestCandidate(format, extractorKey)
 
     /** @return null when this download was NOT handled (caller falls back). */
     override suspend fun transfer(job: TransferJob): Result<List<String>>? {

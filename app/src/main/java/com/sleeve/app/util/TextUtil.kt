@@ -70,8 +70,11 @@ fun String.isNumberInRange(start: Int, end: Int): Boolean {
         this.toInt() <= end
 }
 
+// Case-insensitive scheme so shared text with `HTTPS://` is still a link.
+// Parentheses are allowed inside the path because Wikipedia-style URLs carry
+// them; trailing unbalanced ones are trimmed afterwards (sentence wrappers).
 private const val URL_REGEX_PATTERN =
-    "(http|https)://[\\w\\-_]+(\\.[\\w\\-_]+)+([\\w\\-+.,;@?^=%&:/~+#]*[\\w\\-+@?^=%&/~+#])?"
+    "(?i)(http|https)://[\\w\\-_]+(\\.[\\w\\-_]+)+([\\w\\-+.,;@?^=%&:/~+#()]*[\\w\\-+@?^=%&/~+#()])?"
 
 fun String.isNumberInRange(range: IntRange): Boolean = this.isNumberInRange(range.first, range.last)
 
@@ -141,14 +144,40 @@ fun splitFusedUrls(token: String): List<String> =
         .plus(embeddedSchemeIndices(token))
         .plus(token.length)
         .zipWithNext { a, b -> token.substring(a, b) }
-        .filter { it.startsWith("https://") || it.startsWith("http://") }
+        .map(::trimTrailingUrlTail)
+        .filter { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
 
 private fun embeddedSchemeIndices(s: String): List<Int> =
-    Regex("https?://")
+    Regex("(?i)https?://")
         .findAll(s)
         .map { it.range.first }
         .filter { i -> i > 0 && s[i - 1] !in "?=&" }
         .toList()
+
+/**
+ * Drops sentence punctuation and closing parentheses that are not balanced
+ * inside the URL, so `(https://en.wikipedia.org/wiki/Foo_(bar))` keeps the
+ * wiki URL intact while `(see https://example.com/a)` loses the wrapper.
+ */
+private fun trimTrailingUrlTail(url: String): String {
+    var end = url.length
+    while (end > 0) {
+        val last = url[end - 1]
+        if (last in ".,;:!?") {
+            end--
+            continue
+        }
+        if (last == ')') {
+            val prefix = url.substring(0, end)
+            if (prefix.count { it == ')' } > prefix.count { it == '(' }) {
+                end--
+                continue
+            }
+        }
+        break
+    }
+    return url.substring(0, end)
+}
 
 fun Number?.toBitrateText(): String {
     val br = this?.toFloat() ?: return ""

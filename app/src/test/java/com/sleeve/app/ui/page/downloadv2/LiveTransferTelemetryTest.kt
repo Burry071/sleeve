@@ -3,6 +3,7 @@ package com.sleeve.app.ui.page.downloadv2
 import com.sleeve.app.ghostengine.GhostEngine.EngineProgress
 import com.sleeve.app.ghostengine.GhostEngine.SegmentProgress
 import com.sleeve.app.ghostengine.GhostEngine.TaskState
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -28,6 +29,18 @@ class LiveTransferTelemetryTest {
         assertEquals("512 B/s", formatTransferSpeed(512L))
         assertEquals("500 KB/s", formatTransferSpeed(500L * 1_024L))
         assertEquals("12.5 MB/s", formatTransferSpeed((12.5 * 1_048_576.0).toLong()))
+    }
+
+    @Test
+    fun `formatProgressPercent keeps a dot decimal under German locale`() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMAN)
+            assertEquals("59.0%", formatProgressPercent(0.59f))
+            assertEquals("100.0%", formatProgressPercent(1f))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     @Test

@@ -170,10 +170,14 @@ internal object YtDlpTransferEngine : TransferEngine {
                                     ""
                                 }
                             }
+                        val sessionHeaders =
+                            SessionHeaderVault.headersForTarget(job.taskId, url)
                         addCaptureHeaders(
                             referer = directReferer,
                             userAgent = if (referer.isNotBlank() && !cookies) userAgentString else "",
-                            cookie = SessionHeaderVault.headersForTarget(job.taskId, url)["Cookie"].orEmpty(),
+                            cookie = sessionHeaders["Cookie"].orEmpty(),
+                            authorization = sessionHeaders["Authorization"].orEmpty(),
+                            proxyAuthorization = sessionHeaders["Proxy-Authorization"].orEmpty(),
                         )
                         if (restrictFilenames) {
                             addOption("--restrict-filenames")
