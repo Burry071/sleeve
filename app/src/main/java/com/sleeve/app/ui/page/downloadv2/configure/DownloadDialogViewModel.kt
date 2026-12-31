@@ -751,6 +751,7 @@ class DownloadDialogViewModel(
                     cover = track.cover,
                     trackNumber = track.trackNumber,
                     trackId = track.trackId,
+                    deezerDurationMs = track.deezerDurationMs,
                 )
             }
         val tasks =

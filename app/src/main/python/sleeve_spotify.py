@@ -708,6 +708,10 @@ _VARIANT_WORDS = (
 
 # Seconds a music candidate may differ from the catalogue length.
 _MUSIC_DURATION_TOLERANCE_S = 3.0
+# Seconds a strict music candidate may differ from the album length the Deezer
+# ISRC lookup reported. A second opinion, not a replacement: it catches rows
+# whose catalogue length itself is wrong.
+_DEEZER_DURATION_TOLERANCE_S = 4.0
 # A few seconds more (a longer fade, a second of silence) are accepted only when the title
 # and the artist both match strongly; past this the upload is another recording.
 _MUSIC_DURATION_STRETCH_S = 7.0
@@ -954,7 +958,7 @@ def _duration_score(track_ms, cand_s):
 def rank_candidates(track_json, candidates_json, strictness=1, top_n=3):
     """Pick the best YouTube candidate for a metadata track.
 
-    track_json: {"title","artist","album","durationMs"}
+    track_json: {"title","artist","album","durationMs","deezerDurationMs"}
     candidates_json: [{"id","url","title","uploader","channel","duration"}]
     strictness: 0=loose, 1=normal, 2=strict
     top_n: how many ranked candidates to keep for the review sheet.
@@ -971,6 +975,7 @@ def rank_candidates(track_json, candidates_json, strictness=1, top_n=3):
         title = track.get("title", "")
         artist = track.get("artist", "")
         duration_ms = track.get("durationMs", 0)
+        deezer_ms = track.get("deezerDurationMs", 0)
         try:
             keep = max(1, int(top_n))
         except (TypeError, ValueError):
@@ -1027,6 +1032,19 @@ def rank_candidates(track_json, candidates_json, strictness=1, top_n=3):
                         )
                         continue
                     needs_strong = True
+                # The Deezer ISRC lookup pinned the album's own runtime. A
+                # strict music match has to sit within a few seconds of it
+                # too; past that the upload is a different recording even
+                # when the catalogue length agrees.
+                deezer_s = (deezer_ms or 0) / 1000.0
+                if deezer_s > 0 and cand_s is not None and float(cand_s) > 0:
+                    deezer_delta = abs(float(cand_s) - deezer_s)
+                    if deezer_delta > _DEEZER_DURATION_TOLERANCE_S:
+                        rejected.append(
+                            {"index": i, "id": cand.get("id") or "", "title": cand_title,
+                             "reason": "album length off by %ds" % round(deezer_delta)}
+                        )
+                        continue
             name = _name_score(title, artist, cand_title, long_form=long_form)
             name_floor = {0: 50.0, 1: 60.0, 2: 75.0}.get(strictness, 60.0)
             if name < name_floor:
