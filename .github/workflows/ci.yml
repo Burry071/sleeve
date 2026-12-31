@@ -239,21 +239,13 @@ jobs:
           expected_cert=$(python scripts/release_guard.py --print-cert)
           for apk in dist/*.apk; do
             "$bt/apksigner" verify --verbose --print-certs "$apk" > verify.txt
-            grep -q "^Verified using v2 scheme (APK Signature Scheme v2): true$" verify.txt \
-              || { echo "::error::$apk is not signed with APK Signature Scheme v2"; cat verify.txt; exit 1; }
-            grep -q "^Verified using v3 scheme (APK Signature Scheme v3): true$" verify.txt \
-              || { echo "::error::$apk is not signed with APK Signature Scheme v3"; cat verify.txt; exit 1; }
-            signers=$(grep -c '^Signer #[0-9]\+ certificate SHA-256 digest:' verify.txt || true)
-            if [ "$signers" != "1" ]; then
-              echo "::error::$apk must have exactly one signer, found $signers"
-              cat verify.txt
-              exit 1
-            fi
-            actual_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]\{64\}\)$/\1/p' verify.txt | tr 'A-F' 'a-f')
-            if [ "$actual_cert" != "$expected_cert" ]; then
-              echo "::error::$apk signer $actual_cert does not match the pinned certificate $expected_cert"
-              exit 1
-            fi
+            # apksigner 36 prints "Signer #1 certificate SHA-256 digest:";
+            # apksigner 37 prints "V3.0 Signer: certificate SHA-256 digest:"
+            # and "Number of signers:". The parser accepts both.
+            actual_cert=$(python3 scripts/apk_signer_gate.py \
+              --expect-cert "$expected_cert" \
+              --apk "$apk" \
+              verify.txt)
             python3 - "$apk" <<'PY'
           import struct
           import sys

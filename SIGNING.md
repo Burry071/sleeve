@@ -53,6 +53,9 @@ Before publishing, the release job runs `apksigner verify --verbose --print-cert
 on every APK and fails unless both APK Signature Scheme v2 and v3 verify, there
 is exactly one signer and its certificate SHA-256 matches the pinned value, and
 the APK Signing Block carries no Play dependency-metadata entry (`0x504B4453`).
+`scripts/apk_signer_gate.py` reads the certificate from either
+`Signer #1 certificate SHA-256 digest:` (apksigner 36 and earlier) or
+`V3.0 Signer: certificate SHA-256 digest:` (apksigner 37).
 The generated release notes list the signing certificate fingerprint and a
 SHA-256 table for every APK. v3 also carries the key-rotation lineage that
 `UpdateVerifier` reads.
