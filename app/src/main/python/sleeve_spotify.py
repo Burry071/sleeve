@@ -21,11 +21,14 @@ Public surface (JSON strings, like sleeve_engine):
 urllib only, so it runs on Chaquopy as-is.
 """
 
+import concurrent.futures
 import datetime
 import email.utils
 import json
+import os
 import random
 import re
+import tempfile
 import threading
 import time
 import unicodedata
@@ -33,7 +36,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-MAX_TRACKS = 100
+MAX_TRACKS = 1000
+_SPCLIENT_PLAYLIST_URL = "https://spclient.wg.spotify.com/playlist/v2/playlist/%s?format=json"
+_EMBED_TRACK_URL = "https://open.spotify.com/embed/track/%s"
+_URI_CACHE_TTL_S = 30 * 24 * 3600
+_URI_WORKERS = 4
 _TIMEOUT = 15
 _UA = (
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
@@ -134,6 +141,103 @@ def _api_get(url, token):
     return json.loads(_http_get(url, {"Authorization": "Bearer " + token}))
 
 
+# ------------------------------------------------------ playlist pagination
+def _session_token_from_page(page):
+    session = ((page.get("state") or {}).get("settings") or {}).get("session") or {}
+    return session.get("accessToken") or ""
+
+
+def _embed_session_token(kind, obj_id):
+    """Anonymous session accessToken from the embed page's __NEXT_DATA__."""
+    html = _http_get("https://open.spotify.com/embed/%s/%s" % (kind, obj_id))
+    m = _NEXT_DATA_RE.search(html)
+    if not m:
+        raise RuntimeError("spclient: no __NEXT_DATA__")
+    page = ((json.loads(m.group(1)).get("props") or {}).get("pageProps") or {})
+    token = _session_token_from_page(page)
+    if not token:
+        raise RuntimeError("spclient: no session accessToken")
+    return token
+
+
+def _playlist_uris(playlist_id, token):
+    """Ordered track ids of a playlist from spclient's playlist/v2 endpoint."""
+    if not re.fullmatch(r"[A-Za-z0-9]+", playlist_id or ""):
+        return []
+    payload = _api_get(_SPCLIENT_PLAYLIST_URL % playlist_id, token)
+    items = (payload.get("contents") or {}).get("items") or []
+    uris = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        tid = _uri_id(item.get("uri") or "")
+        if tid:
+            uris.append(tid)
+    return uris[:MAX_TRACKS]
+
+
+def _uri_cache_path(playlist_id):
+    return os.path.join(tempfile.gettempdir(), "sleeve-playlist-uris", playlist_id + ".json")
+
+
+def _cached_playlist_uris(playlist_id, ttl=_URI_CACHE_TTL_S):
+    """30-day cached track ids; [] on miss or expiry."""
+    try:
+        path = _uri_cache_path(playlist_id)
+        with open(path, encoding="utf-8") as f:
+            cached = json.load(f)
+        if not isinstance(cached, dict) or time.time() - cached.get("ts", 0) > ttl:
+            return []
+        uris = cached.get("uris")
+        return uris if isinstance(uris, list) else []
+    except Exception:  # noqa: BLE001 cache is an optimization only
+        return []
+
+
+def _write_cached_uris(playlist_id, uris):
+    try:
+        path = _uri_cache_path(playlist_id)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"ts": time.time(), "uris": uris}, f)
+    except Exception:  # noqa: BLE001 cache is an optimization only
+        pass
+
+
+def _embed_track_dto(track_id):
+    """One track's catalogue row from its public /embed/track page."""
+    html = _http_get(_EMBED_TRACK_URL % track_id)
+    m = _NEXT_DATA_RE.search(html)
+    if not m:
+        return None
+    entity = (
+        (((json.loads(m.group(1)).get("props") or {}).get("pageProps") or {}).get("state") or {})
+        .get("data")
+        or {}
+    ).get("entity") or {}
+    if not entity:
+        return None
+    return _track_dto(
+        title=entity.get("title") or entity.get("name") or "",
+        artist=", ".join(
+            (a.get("name") if isinstance(a, dict) else str(a)) or ""
+            for a in (entity.get("artists") or [])
+        ),
+        duration_ms=entity.get("duration") or 0,
+        cover=_entity_cover(entity),
+        track_id=track_id,
+    )
+
+
+def _fetch_embed_tracks(track_ids):
+    """Fetch remaining rows with a 4-worker thread pool, keeping playlist order."""
+    if not track_ids:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_URI_WORKERS) as pool:
+        rows = list(pool.map(_embed_track_dto, track_ids))
+    return [row for row in rows if row is not None]
+
+
 # ---------------------------------------------------------------- strategy 1
 def _embed_page(kind, obj_id):
     """__NEXT_DATA__ pageProps of one public embed page."""
@@ -223,6 +327,22 @@ def _via_embed(kind, obj_id):
         )
         for pos, t in enumerate(track_list[:MAX_TRACKS])
     ]
+    uris = []
+    if kind == "playlist" and (raw_total >= 100 or not isinstance(entity_total, int)):
+        try:
+            token = _session_token_from_page(page) or _embed_session_token(kind, obj_id)
+            uris = _cached_playlist_uris(obj_id)
+            if not uris:
+                uris = _playlist_uris(obj_id, token)
+                if uris:
+                    _write_cached_uris(obj_id, uris)
+        except Exception:  # noqa: BLE001 spclient pagination is best-effort
+            uris = []
+        if uris:
+            total_tracks = max(len(uris), total_tracks)
+            known = {t["trackId"] for t in tracks if t["trackId"]}
+            remaining = [tid for tid in uris if tid not in known][: MAX_TRACKS - len(tracks)]
+            tracks.extend(_fetch_embed_tracks(remaining))
     title = entity.get("name") or ""
     return {
         "ok": True,

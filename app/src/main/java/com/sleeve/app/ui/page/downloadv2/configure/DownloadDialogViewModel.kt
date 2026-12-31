@@ -122,6 +122,10 @@ class DownloadDialogViewModel(
             val tracks: List<SpotifyTrack>,
             /** Rows the catalogue returned with nothing to match; they are not listed. */
             val skipped: Int = 0,
+            /** Full catalogue row count before the 1000-row cap. */
+            val totalTracks: Int = tracks.size,
+            /** True when the catalogue held more rows than [tracks]. */
+            val truncated: Boolean = false,
         ) : SelectionState
     }
 
@@ -696,7 +700,13 @@ class DownloadDialogViewModel(
                     )
                     .onSuccess { resolved ->
                         withContext(Dispatchers.Main) {
-                            pickOrQueueTracks("Spotify", resolved.title, resolved.tracks)
+                            pickOrQueueTracks(
+                                "Spotify",
+                                resolved.title,
+                                resolved.tracks,
+                                totalTracks = resolved.totalTracks,
+                                truncated = resolved.truncated,
+                            )
                         }
                     }
                     .onFailure { th ->
@@ -713,7 +723,13 @@ class DownloadDialogViewModel(
     }
 
     /** Same rule as a yt-dlp list: one track queues at once, several open the picker. */
-    private fun pickOrQueueTracks(provider: String, title: String, allTracks: List<SpotifyTrack>) {
+    private fun pickOrQueueTracks(
+        provider: String,
+        title: String,
+        allTracks: List<SpotifyTrack>,
+        totalTracks: Int = allTracks.size,
+        truncated: Boolean = false,
+    ) {
         // Unresolvable rows would arrive pre-checked and inflate the count of what will download.
         val (tracks, skipped) = partitionSelectableTracks(allTracks)
         if (tracks.size == 1) {
@@ -726,6 +742,8 @@ class DownloadDialogViewModel(
                 playlistTitle = title,
                 tracks = tracks,
                 skipped = skipped,
+                totalTracks = maxOf(totalTracks, allTracks.size),
+                truncated = truncated,
             )
         }
         hideDialog()

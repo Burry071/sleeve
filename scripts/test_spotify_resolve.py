@@ -12,6 +12,7 @@ import datetime
 import json
 import os
 import sys
+import tempfile
 import unittest
 import urllib.error
 from unittest import mock
@@ -283,16 +284,16 @@ class SpotifyResolveTest(unittest.TestCase):
                 for i in range(count)
             ]
 
-        # > 100 tracks in trackList -> truncated=True, totalTracks=135
+        # MAX_TRACKS is now 1000, so 135 rows are returned in full.
         html_over = _embed_html({"name": "Huge Mix", "trackList": make_items(135)})
         with mock.patch.object(sleeve_spotify, "_http_get", return_value=html_over):
             parsed = json.loads(
                 sleeve_spotify.resolve("https://open.spotify.com/playlist/PLOVER135")
             )
         self.assertTrue(parsed["ok"])
-        self.assertEqual(100, len(parsed["tracks"]))
+        self.assertEqual(135, len(parsed["tracks"]))
         self.assertEqual(135, parsed["totalTracks"])
-        self.assertTrue(parsed["truncated"])
+        self.assertFalse(parsed["truncated"])
 
         # Embed capped to 100 items with entity.total=180 -> truncated=True, totalTracks=180
         html_total = _embed_html(
@@ -356,12 +357,32 @@ class SpotifyResolveTest(unittest.TestCase):
             {"name": f"B{i}", "artists": [{"name": "Band"}], "duration_ms": 150000}
             for i in range(50)
         ]
+        album_items_p3 = [
+            {"name": f"C{i}", "artists": [{"name": "Band"}], "duration_ms": 150000}
+            for i in range(20)
+        ]
+        playlist_items_p2 = [
+            {
+                "track": {
+                    "name": f"Song {100 + i}",
+                    "artists": [{"name": "Band"}],
+                    "album": {"name": "LP"},
+                    "duration_ms": 200000,
+                    "external_ids": {"isrc": f"ISRC{100 + i:04d}"},
+                }
+            }
+            for i in range(150)
+        ]
         api_map = {
             "https://api.spotify.com/v1/playlists/PLBIG/items?limit=100": {
                 "name": "Mega Playlist",
                 "total": 250,
                 "items": playlist_items,
                 "next": "https://api.spotify.com/v1/playlists/PLBIG/items?offset=100",
+            },
+            "https://api.spotify.com/v1/playlists/PLBIG/items?offset=100": {
+                "items": playlist_items_p2,
+                "next": None,
             },
             "https://api.spotify.com/v1/playlists/PLSMALL/items?limit=100": {
                 "name": "Small Playlist",
@@ -383,6 +404,11 @@ class SpotifyResolveTest(unittest.TestCase):
                 "items": album_items_p2,
                 "next": "https://api.spotify.com/v1/albums/ALBBIG/tracks?offset=100",
             },
+            "https://api.spotify.com/v1/albums/ALBBIG/tracks?offset=100": {
+                "total": 120,
+                "items": album_items_p3,
+                "next": None,
+            },
         }
 
         def fake_get_anon(req_url, headers=None):
@@ -402,17 +428,17 @@ class SpotifyResolveTest(unittest.TestCase):
                 sleeve_spotify.resolve("https://open.spotify.com/album/ALBBIG")
             )
 
-        self.assertEqual(100, len(pl_big["tracks"]))
+        self.assertEqual(250, len(pl_big["tracks"]))
         self.assertEqual(250, pl_big["totalTracks"])
-        self.assertTrue(pl_big["truncated"])
+        self.assertFalse(pl_big["truncated"])
 
         self.assertEqual(12, len(pl_small["tracks"]))
         self.assertEqual(12, pl_small["totalTracks"])
         self.assertFalse(pl_small["truncated"])
 
-        self.assertEqual(100, len(alb_big["tracks"]))
+        self.assertEqual(120, len(alb_big["tracks"]))
         self.assertEqual(120, alb_big["totalTracks"])
-        self.assertTrue(alb_big["truncated"])
+        self.assertFalse(alb_big["truncated"])
 
         # Client-credentials strategy also exposes totalTracks and truncated.
         def fake_get_cc(req_url, headers=None):
@@ -436,9 +462,98 @@ class SpotifyResolveTest(unittest.TestCase):
             )
 
         self.assertTrue(cc_big["ok"])
-        self.assertEqual(100, len(cc_big["tracks"]))
+        self.assertEqual(250, len(cc_big["tracks"]))
         self.assertEqual(250, cc_big["totalTracks"])
-        self.assertTrue(cc_big["truncated"])
+        self.assertFalse(cc_big["truncated"])
+
+    def test_playlist_uris_and_30_day_cache(self):
+        calls = []
+
+        def fake_get(url, headers=None):
+            calls.append((url, headers))
+            return json.dumps(
+                {
+                    "contents": {
+                        "items": [
+                            {"uri": "spotify:track:AAA"},
+                            {"uri": "spotify:track:BBB"},
+                            {"uri": "spotify:track:CCC"},
+                        ]
+                    }
+                }
+            )
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get):
+            self.assertEqual(
+                ["AAA", "BBB", "CCC"], sleeve_spotify._playlist_uris("PL123", "session-tok")
+            )
+        self.assertEqual(
+            [
+                (
+                    "https://spclient.wg.spotify.com/playlist/v2/playlist/PL123?format=json",
+                    {"Authorization": "Bearer session-tok"},
+                )
+            ],
+            calls,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "PL123.json")
+            with mock.patch.object(sleeve_spotify, "_uri_cache_path", return_value=path), \
+                 mock.patch.object(sleeve_spotify.time, "time", return_value=1_000_000.0):
+                sleeve_spotify._write_cached_uris("PL123", ["AAA", "BBB"])
+                self.assertEqual(["AAA", "BBB"], sleeve_spotify._cached_playlist_uris("PL123"))
+            with mock.patch.object(sleeve_spotify, "_uri_cache_path", return_value=path), \
+                 mock.patch.object(
+                     sleeve_spotify.time, "time", return_value=1_000_000.0 + 30 * 24 * 3600 + 1
+                 ):
+                self.assertEqual([], sleeve_spotify._cached_playlist_uris("PL123"))
+
+    def test_embed_pagination_fetches_missing_rows_with_four_workers(self):
+        total = 150
+        first = 100
+        uris = [f"spotify:track:T{i:03d}" for i in range(total)]
+        track_list = [
+            {"title": f"Initial {i}", "artists": [{"name": "A"}], "duration": 120000, "uri": uris[i]}
+            for i in range(first)
+        ]
+        html = _embed_html(
+            {"name": "Long Mix", "total": total, "trackList": track_list}, token="session-tok"
+        )
+        requested = []
+
+        def fake_get(url, headers=None):
+            if url == "https://open.spotify.com/embed/playlist/PLLONG":
+                return html
+            if url == "https://spclient.wg.spotify.com/playlist/v2/playlist/PLLONG?format=json":
+                self.assertEqual("Bearer session-tok", (headers or {}).get("Authorization"))
+                return json.dumps({"contents": {"items": [{"uri": u} for u in uris]}})
+            if url.startswith("https://open.spotify.com/embed/track/"):
+                requested.append(url)
+                tid = url.rsplit("/", 1)[-1]
+                return _embed_html(
+                    {
+                        "type": "track",
+                        "title": "Extra " + tid,
+                        "artists": [{"name": "B"}],
+                        "duration": 180000,
+                    }
+                )
+            raise AssertionError("unexpected url: " + url)
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_uri_cache_path", return_value=os.path.join(tempfile.gettempdir(), "sleeve-test-missing", "PLLONG.json")):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLLONG"))
+
+        self.assertEqual(4, sleeve_spotify._URI_WORKERS)
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(150, len(parsed["tracks"]))
+        self.assertEqual(150, parsed["totalTracks"])
+        self.assertFalse(parsed["truncated"])
+        self.assertEqual(50, len(requested))
+        self.assertEqual("Initial 0", parsed["tracks"][0]["title"])
+        self.assertEqual("Extra T100", parsed["tracks"][100]["title"])
+        self.assertEqual("Extra T149", parsed["tracks"][149]["title"])
 
 
     def test_v1_playlist_accepts_legacy_tracks_and_falls_back_to_embed_on_403(self):
