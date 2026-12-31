@@ -276,6 +276,43 @@ class StrictMusicMatchTest(unittest.TestCase):
         self.assertNotIn("version", " ".join(veto_reasons(result)))
 
 
+class DeezerAlbumLengthCheckTest(unittest.TestCase):
+    TRACK = {"title": "Song Name", "artist": "The Artist", "album": "", "durationMs": 200_000}
+
+    def strict(self, candidates, track=None):
+        return rank(track or self.TRACK, candidates, strictness=2)
+
+    def test_a_candidate_far_from_the_deezer_length_is_refused(self):
+        # Catalogue and upload agree at 200 s, but the ISRC lookup pinned the
+        # release at 210 s: the upload is not the recording on the album.
+        track = dict(self.TRACK, deezerDurationMs=210_000)
+        result = self.strict([candidate("Song Name", 200.0, uploader="The Artist")], track)
+        self.assertFalse(result["ok"])
+        self.assertEqual(veto_reasons(result), ["album length off by 10s"])
+
+    def test_a_candidate_within_four_seconds_of_the_deezer_length_survives(self):
+        track = dict(self.TRACK, deezerDurationMs=203_000)
+        result = self.strict([candidate("Song Name", 200.0, uploader="The Artist")], track)
+        self.assertTrue(result["ok"], result)
+
+    def test_a_candidate_with_an_unknown_length_stays_neutral(self):
+        track = dict(self.TRACK, deezerDurationMs=210_000)
+        result = self.strict([candidate("Song Name", None, uploader="The Artist")], track)
+        self.assertTrue(result["ok"], result)
+
+    def test_no_deezer_length_changes_nothing(self):
+        track = dict(self.TRACK, deezerDurationMs=0)
+        result = self.strict([candidate("Song Name", 200.0, uploader="The Artist")], track)
+        self.assertTrue(result["ok"], result)
+        plain = self.strict([candidate("Song Name", 200.0, uploader="The Artist")])
+        self.assertEqual(result["score"], plain["score"])
+
+    def test_the_check_is_strict_mode_only(self):
+        track = dict(self.TRACK, deezerDurationMs=210_000)
+        result = rank(track, [candidate("Song Name", 200.0, uploader="The Artist")], strictness=1)
+        self.assertTrue(result["ok"], result)
+
+
 class CandidateMetadataEchoTest(unittest.TestCase):
     def test_every_kept_candidate_and_best_echo_uploader_channel_duration(self):
         result = rank(

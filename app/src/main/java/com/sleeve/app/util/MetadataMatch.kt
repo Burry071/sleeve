@@ -134,17 +134,6 @@ internal object MetadataMatch {
     /** The Songs section only: no music videos, live cuts or fan uploads. */
     internal fun musicSongsUrl(query: String): String = musicSearchUrl(query) + "#songs"
 
-    /**
-     * The ISRC to search before the text query, or null. Audiobooks have none,
-     * and a user-edited query means the catalogue data was not good enough.
-     */
-    internal fun isrcQuery(metadata: Task.TypeInfo.MetadataTrack, queryOverride: String): String? =
-        metadata.isrc.trim().takeIf {
-            it.isNotEmpty() &&
-                queryOverride.isBlank() &&
-                !metadata.provider.equals("audible", ignoreCase = true)
-        }
-
     /** True when a YouTube Music reply reports the rate gate instead of rows. */
     internal fun isRateLimitedReply(reply: String): Boolean =
         runCatching {
@@ -394,6 +383,7 @@ internal object MetadataMatch {
                     cover = effectiveMetadata.cover,
                     trackNumber = effectiveMetadata.trackNumber,
                     trackId = effectiveMetadata.trackId,
+                    deezerDurationMs = effectiveMetadata.deezerDurationMs,
                 )
             val query =
                 queryOverride.trim().takeIf { it.isNotBlank() }
@@ -440,20 +430,13 @@ internal object MetadataMatch {
                     .getOrElse { emptyList() }
             }
 
-            // The recording code finds the exact release when YouTube Music has
-            // it; the ranker still checks title, artist and duration.
-            val byIsrc =
-                isrcQuery(effectiveMetadata, queryOverride)?.let { isrc ->
-                    ranked {
-                        musicSongEntries(isrc, songsSearch) {
-                            musicVideoEntries(search(musicSongsUrl(isrc), playlistEnd = MUSIC_POOL_SIZE))
-                        }
-                    }
-                }
+            // The ISRC no longer drives a YouTube Music search: a bare ISRC
+            // string is not a query people search with, and YouTube Music
+            // answers it with unrelated rows. Identity data comes from the
+            // Deezer ISRC lookup inside the enricher instead.
             if (!isActive()) return matchCanceled()
             val ranked =
-                byIsrc?.sortedByDescending { it.score }?.take(poolLimit)?.ifEmpty { null }
-                    ?: matchBestCandidates(
+                matchBestCandidates(
                     isActive = isActive,
                     musicSearch = {
                         ranked {

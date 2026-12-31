@@ -29,6 +29,7 @@ import okhttp3.Request
 internal object MetadataEnricher {
 
     internal const val DEEZER_SEARCH_URL = "https://api.deezer.com/search"
+    internal const val DEEZER_ISRC_URL = "https://api.deezer.com/track/isrc:"
     internal const val ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
     internal const val REQUEST_TIMEOUT_MS = 3_500L
     private const val MAX_RESULTS = 5
@@ -62,6 +63,8 @@ internal object MetadataEnricher {
         val isrc: String = "",
     )
 
+    private val DEEZER_ISRC_FORMAT = Regex("^[A-Za-z0-9]+$")
+
     private val AUDIBLE_PROVIDER = "audible"
     private val ISRC_FORMAT = Regex("^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
     private val DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
@@ -85,35 +88,63 @@ internal object MetadataEnricher {
     internal fun enrichIfNeeded(
         metadata: Task.TypeInfo.MetadataTrack,
         deezerBaseUrl: String = DEEZER_SEARCH_URL,
+        deezerIsrcBaseUrl: String = DEEZER_ISRC_URL,
         itunesBaseUrl: String = ITUNES_SEARCH_URL,
         httpClient: OkHttpClient = defaultHttpClient,
         enforceSsrfCheck: Boolean = true,
     ): Task.TypeInfo.MetadataTrack {
         if (!needsEnrichment(metadata)) return metadata
 
-        val primaryArtist = extractArtists(metadata.artist).firstOrNull().orEmpty()
-        val query = listOf(primaryArtist, metadata.title).filter { it.isNotBlank() }.joinToString(" ").trim()
-        if (query.isBlank()) return metadata
-
         var current = metadata
 
-        val deezerUrl = buildDeezerUrl(deezerBaseUrl, query)
-        val deezerCandidates =
-            fetchJson(deezerUrl, httpClient, enforceSsrfCheck)?.let(::parseDeezerCandidates).orEmpty()
-        pickBestCandidate(current, deezerCandidates)?.let { match ->
-            current = mergeMissingFields(current, match)
+        // A bare ISRC is an identity, not a search term: one Deezer lookup pins
+        // the exact release (album, runtime) without any text matching, and its
+        // runtime doubles as a second duration check for the ranker. Deezer
+        // also exposes release_date, but the catalogue row has nowhere to keep
+        // it, so it is not read.
+        if (current.isrc.isNotBlank()) {
+            val identityUrl = buildDeezerIsrcUrl(deezerIsrcBaseUrl, current.isrc)
+            if (identityUrl != null) {
+                fetchJson(identityUrl, httpClient, enforceSsrfCheck)
+                    ?.let(::parseDeezerIsrcTrack)
+                    ?.let { match ->
+                        current = mergeMissingFields(current, match).copy(
+                            deezerDurationMs = match.durationMs,
+                        )
+                    }
+            }
         }
 
-        if (needsFollowUp(current)) {
-            val itunesUrl = buildItunesUrl(itunesBaseUrl, query)
-            val itunesCandidates =
-                fetchJson(itunesUrl, httpClient, enforceSsrfCheck)?.let(::parseItunesCandidates).orEmpty()
-            pickBestCandidate(current, itunesCandidates)?.let { match ->
-                current = mergeMissingFields(current, match)
+        // The text-search legs only run when the identity lookup left something
+        // missing (or there was no ISRC to look up at all).
+        if (current.isrc.isBlank() || needsFollowUp(current)) {
+            val primaryArtist = extractArtists(current.artist).firstOrNull().orEmpty()
+            val query = listOf(primaryArtist, current.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+            if (query.isNotBlank()) {
+                val deezerUrl = buildDeezerUrl(deezerBaseUrl, query)
+                val deezerCandidates =
+                    fetchJson(deezerUrl, httpClient, enforceSsrfCheck)?.let(::parseDeezerCandidates).orEmpty()
+                pickBestCandidate(current, deezerCandidates)?.let { match ->
+                    current = mergeMissingFields(current, match)
+                }
+
+                if (needsFollowUp(current)) {
+                    val itunesUrl = buildItunesUrl(itunesBaseUrl, query)
+                    val itunesCandidates =
+                        fetchJson(itunesUrl, httpClient, enforceSsrfCheck)?.let(::parseItunesCandidates).orEmpty()
+                    pickBestCandidate(current, itunesCandidates)?.let { match ->
+                        current = mergeMissingFields(current, match)
+                    }
+                }
             }
         }
 
         return current
+    }
+
+    internal fun buildDeezerIsrcUrl(baseUrl: String, isrc: String): String? {
+        if (!DEEZER_ISRC_FORMAT.matches(isrc.trim())) return null
+        return baseUrl + isrc.trim().uppercase(Locale.ROOT)
     }
 
     private fun needsFollowUp(metadata: Task.TypeInfo.MetadataTrack): Boolean =
@@ -189,6 +220,40 @@ internal object MetadataEnricher {
                 isrc = isrc,
             )
         }
+    }
+
+    /**
+     * The one track Deezer's `/track/isrc:{isrc}` identity endpoint returns,
+     * or null when the reply is an error object or carries no title.
+     */
+    internal fun parseDeezerIsrcTrack(body: String): Candidate? {
+        val obj =
+            runCatching { json.parseToJsonElement(body).jsonObject }
+                .getOrNull()
+                ?: return null
+        if (obj["error"] != null) return null
+        val title =
+            obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                .ifBlank { obj["title_short"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty() }
+        if (title.isBlank()) return null
+        val artistObj = obj["artist"] as? JsonObject
+        val albumObj = obj["album"] as? JsonObject
+        val durationSec = obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+        val cover =
+            listOf("cover_xl", "cover_big", "cover_medium", "cover")
+                .firstNotNullOfOrNull { key ->
+                    albumObj?.get(key)?.jsonPrimitive?.contentOrNull?.trim()
+                        ?.takeIf(::isSafeHttpsUrl)
+                }
+                .orEmpty()
+        return Candidate(
+            title = title,
+            artist = artistObj?.get("name")?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+            album = albumObj?.get("title")?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+            durationMs = if (durationSec > 0L) durationSec * 1_000L else 0L,
+            cover = cover,
+            isrc = normalizeIsrc(obj["isrc"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+        )
     }
 
     internal fun parseItunesCandidates(body: String): List<Candidate> {

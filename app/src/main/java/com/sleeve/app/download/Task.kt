@@ -147,13 +147,20 @@ data class Task(
              * Appended last so every positional caller still compiles.
              */
             val directUrl: Boolean = false,
-            /** Recording code from the catalogue; searched first when present. */
+            /** Recording code from the catalogue; pinned to its release via a Deezer identity lookup. */
             val isrc: String = "",
             /** Largest album art URL from the catalogue; blank when it had none. */
             val cover: String = "",
             val trackNumber: Int = 0,
             /** Catalogue id of the song, used to look up art a playlist listing lacks. */
             val trackId: String = "",
+            /**
+             * Runtime the Deezer ISRC identity lookup reported, in ms. A
+             * second duration check for the ranker: strict music matching
+             * refuses uploads more than 4 s away from it. 0 when unknown.
+             * Appended last so older backups decode.
+             */
+            val deezerDurationMs: Long = 0L,
         ) : TypeInfo
 
         @Serializable data object URL : TypeInfo

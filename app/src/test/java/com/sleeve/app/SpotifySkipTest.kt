@@ -4,13 +4,13 @@ import com.sleeve.app.download.MatchPhase
 import com.sleeve.app.download.MatchResult
 import com.sleeve.app.download.Task
 import com.sleeve.app.download.phase
+import com.sleeve.app.ghostengine.GhostEngine
 import com.sleeve.app.ui.page.downloadv2.matchBadgeRes
 import com.sleeve.app.util.DownloadUtil
 import com.sleeve.app.util.MetadataMatch
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,11 +46,17 @@ class SpotifySkipTest {
     }
 
     @Test
-    fun `isrc is searched first for songs only`() {
-        assertEquals("USRC17607839", MetadataMatch.isrcQuery(song, queryOverride = ""))
-        assertNull(MetadataMatch.isrcQuery(song, queryOverride = "my own terms"))
-        assertNull(MetadataMatch.isrcQuery(song.copy(provider = "audible"), queryOverride = ""))
-        assertNull(MetadataMatch.isrcQuery(song.copy(isrc = " "), queryOverride = ""))
+    fun `isrc is identity data and never becomes a search term`() {
+        val track =
+            GhostEngine.SpotifyTrack(
+                title = song.title,
+                artist = song.artist,
+                album = song.album,
+                durationMs = song.durationMs,
+                isrc = song.isrc,
+            )
+        assertFalse(MetadataMatch.buildMusicQuery(track).contains(song.isrc))
+        assertFalse(MetadataMatch.buildMetadataQuery(track, song.provider).contains(song.isrc))
     }
 
     @Test

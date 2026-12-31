@@ -3,7 +3,6 @@ package com.sleeve.app
 import com.sleeve.app.download.Task
 import com.sleeve.app.pythonbridge.SpotifyBridge
 import com.sleeve.app.util.MetadataEnricher
-import com.sleeve.app.util.MetadataMatch
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -190,7 +189,6 @@ class MetadataEnricherTest {
                 "https://cdn-images.dzcdn.net/images/cover/afterhours/1000x1000.jpg",
                 enriched.cover,
             )
-            assertEquals("USUG11904206", MetadataMatch.isrcQuery(enriched, ""))
             assertEquals(1, srv.requestCount.get())
 
             // Existing non-empty fields from the catalogue are never overwritten.
@@ -301,7 +299,7 @@ class MetadataEnricherTest {
                     enforceSsrfCheck = false,
                 )
             assertEquals(original, result)
-            assertNull(MetadataMatch.isrcQuery(result, ""))
+            assertTrue(result.isrc.isEmpty())
         }
     }
 
@@ -470,7 +468,187 @@ class MetadataEnricherTest {
 
             assertEquals(original, result)
             assertTrue(result.isrc.isEmpty())
-            assertNull(MetadataMatch.isrcQuery(result, ""))
         }
+    }
+
+    @Test
+    fun `an isrc row is pinned by one identity lookup with no text search`() {
+        val server =
+            LocalHttpServer { path, out ->
+                when {
+                    // The URL builder must have uppercased the code end to end.
+                    path == "/isrc:USUG11904206" ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "title": "Blinding Lights",
+                              "duration": 200,
+                              "isrc": "usug11904206",
+                              "artist": {"name": "The Weeknd"},
+                              "album": {
+                                "title": "After Hours",
+                                "cover_xl": "https://cdn-images.dzcdn.net/images/cover/afterhours/1000x1000.jpg"
+                              }
+                            }
+                            """.trimIndent(),
+                        )
+                    else ->
+                        // Any other path (including the text-search legs)
+                        // reaching this server is a bug.
+                        writeHttpResponse(out, "200 OK", """{"error": {"type": "DataException"}}""")
+                }
+            }
+
+        server.use { srv ->
+            val client = MetadataEnricher.buildHttpClient(timeoutMs = 1_500L, enforceSsrfDns = false)
+            val missing =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Blinding Lights",
+                    artist = "The Weeknd",
+                    durationMs = 0L,
+                    isrc = "usug11904206",
+                    cover = "",
+                )
+            val enriched =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = missing,
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                )
+
+            assertEquals("usug11904206", enriched.isrc)
+            assertEquals("After Hours", enriched.album)
+            assertEquals(200_000L, enriched.durationMs)
+            assertEquals(
+                "https://cdn-images.dzcdn.net/images/cover/afterhours/1000x1000.jpg",
+                enriched.cover,
+            )
+            // The identity runtime doubles as the ranker's second duration check.
+            assertEquals(200_000L, enriched.deezerDurationMs)
+            assertEquals(1, srv.requestCount.get())
+        }
+    }
+
+    @Test
+    fun `a failed identity lookup falls back to the text search legs`() {
+        val server =
+            LocalHttpServer { path, out ->
+                when {
+                    path.startsWith("/isrc/") ->
+                        writeHttpResponse(out, "200 OK", """{"error": {"type": "DataException"}}""")
+                    path.startsWith("/deezer") ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "data": [
+                                {
+                                  "title": "Blinding Lights",
+                                  "duration": 200,
+                                  "isrc": "USUG11904206",
+                                  "artist": {"name": "The Weeknd"},
+                                  "album": {"title": "After Hours"}
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    else -> writeHttpResponse(out, "200 OK", """{"results": []}""")
+                }
+            }
+
+        server.use { srv ->
+            val client = MetadataEnricher.buildHttpClient(timeoutMs = 1_500L, enforceSsrfDns = false)
+            val missing =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Blinding Lights",
+                    artist = "The Weeknd",
+                    durationMs = 0L,
+                    isrc = "USUG11904206",
+                    cover = "",
+                )
+            val enriched =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = missing,
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                )
+
+            assertEquals("USUG11904206", enriched.isrc)
+            assertEquals("After Hours", enriched.album)
+            assertEquals(200_000L, enriched.durationMs)
+            assertEquals(0L, enriched.deezerDurationMs)
+            // Identity lookup + Deezer search + iTunes follow-up (the search
+            // found no cover, so the iTunes leg still runs).
+            assertEquals(3, srv.requestCount.get())
+        }
+    }
+
+    @Test
+    fun `the isrc url builder validates the code and uppercases it`() {
+        assertEquals(
+            MetadataEnricher.DEEZER_ISRC_URL + "USUG11904206",
+            MetadataEnricher.buildDeezerIsrcUrl(MetadataEnricher.DEEZER_ISRC_URL, " usug11904206 "),
+        )
+        assertNull(MetadataEnricher.buildDeezerIsrcUrl(MetadataEnricher.DEEZER_ISRC_URL, ""))
+        assertNull(MetadataEnricher.buildDeezerIsrcUrl(MetadataEnricher.DEEZER_ISRC_URL, "US-UG1-1904-206"))
+        assertNull(
+            MetadataEnricher.buildDeezerIsrcUrl(
+                MetadataEnricher.DEEZER_ISRC_URL,
+                "USUG11904206; rm -rf /",
+            )
+        )
+    }
+
+    @Test
+    fun `the identity parser refuses error replies and unsafe covers`() {
+        assertNull(MetadataEnricher.parseDeezerIsrcTrack("""{"error": {"type": "DataException"}}"""))
+        assertNull(MetadataEnricher.parseDeezerIsrcTrack("""{"title": "  "}"""))
+        assertNull(MetadataEnricher.parseDeezerIsrcTrack("not json at all"))
+        // A plain-http cover is dropped, but the track itself stays usable.
+        val noSafeCover =
+            MetadataEnricher.parseDeezerIsrcTrack(
+                """
+                {
+                  "title": "Blinding Lights",
+                  "duration": 200,
+                  "artist": {"name": "The Weeknd"},
+                  "album": {"title": "After Hours", "cover_xl": "http://cdn.example/cover.jpg"}
+                }
+                """.trimIndent()
+            )
+        assertEquals("Blinding Lights", noSafeCover?.title)
+        assertEquals("", noSafeCover?.cover)
+        val parsed =
+            MetadataEnricher.parseDeezerIsrcTrack(
+                """
+                {
+                  "title": "Blinding Lights",
+                  "duration": 200,
+                  "isrc": "usug11904206",
+                  "artist": {"name": "The Weeknd"},
+                  "album": {
+                    "title": "After Hours",
+                    "cover_medium": "https://cdn-images.dzcdn.net/images/cover/afterhours/250x250.jpg"
+                  }
+                }
+                """.trimIndent()
+            )
+        assertEquals("Blinding Lights", parsed?.title)
+        assertEquals("The Weeknd", parsed?.artist)
+        assertEquals("After Hours", parsed?.album)
+        assertEquals(200_000L, parsed?.durationMs)
+        assertEquals("USUG11904206", parsed?.isrc)
     }
 }

@@ -156,6 +156,11 @@ object GhostEngine {
         val cover: String = "",
         val trackNumber: Int = 0,
         val trackId: String = "",
+        /**
+         * Album length Deezer reported for this ISRC, 0 when unknown. The
+         * strict ranker uses it as a second duration check.
+         */
+        val deezerDurationMs: Long = 0L,
     )
 
     @Serializable
