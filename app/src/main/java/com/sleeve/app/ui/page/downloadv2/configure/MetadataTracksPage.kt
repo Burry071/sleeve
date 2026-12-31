@@ -39,6 +39,13 @@ import com.sleeve.app.ui.component.SealModalBottomSheet
 import com.sleeve.app.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import kotlinx.coroutines.launch
 
+/** Header count for a resolved catalogue list, telling the user when it was capped. */
+internal fun metadataTrackCountLabel(shown: Int, totalTracks: Int, truncated: Boolean): String {
+    val total = maxOf(totalTracks, shown)
+    if (truncated && total > shown) return "Showing $shown of $total"
+    return if (total == 1) "1 track" else "$total tracks"
+}
+
 /**
  * Track list for a resolved Spotify playlist/album/track:
  * metadata shown from Spotify, audio downloaded from YouTube via yt-dlp
@@ -95,8 +102,11 @@ fun MetadataTracksPage(
                     Text(
                         text =
                             state.provider + " → YouTube • " +
-                                state.tracks.size.toString() +
-                                (if (state.tracks.size == 1) " track" else " tracks") +
+                                metadataTrackCountLabel(
+                                    shown = state.tracks.size,
+                                    totalTracks = state.totalTracks,
+                                    truncated = state.truncated,
+                                ) +
                                 (if (state.skipped > 0)
                                     " • " + stringResource(R.string.tracks_skipped_no_metadata, state.skipped)
                                 else ""),

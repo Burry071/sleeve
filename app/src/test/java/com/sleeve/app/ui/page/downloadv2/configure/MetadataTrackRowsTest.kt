@@ -66,4 +66,12 @@ class MetadataTrackRowsTest {
         assertEquals("Single Artist", displayArtists("  Single Artist "))
         assertEquals("", displayArtists(""))
     }
+
+    @Test
+    fun `track count header shows the catalogue total and the capped range`() {
+        assertEquals("150 tracks", metadataTrackCountLabel(150, 150, false))
+        assertEquals("150 tracks", metadataTrackCountLabel(1, 150, false))
+        assertEquals("Showing 100 of 150", metadataTrackCountLabel(100, 150, true))
+        assertEquals("1 track", metadataTrackCountLabel(1, 1, false))
+    }
 }
