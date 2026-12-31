@@ -8,6 +8,7 @@ client-credentials fallback) emit a JSON object with {"ok", "kind", "title",
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import sys
@@ -21,12 +22,15 @@ sys.path.insert(0, os.path.join(_ROOT, "app", "src", "main", "python"))
 import sleeve_spotify
 
 
-def _embed_html(entity):
+def _embed_html(entity, token=""):
     payload = {
         "props": {
             "pageProps": {
                 "status": 200,
-                "state": {"data": {"entity": entity}},
+                "state": {
+                    "data": {"entity": entity},
+                    "settings": {"session": {"accessToken": token}},
+                },
             }
         }
     }
@@ -148,24 +152,22 @@ class SpotifyResolveTest(unittest.TestCase):
                 "playlist",
                 "Road Trip",
                 {
-                    "https://api.spotify.com/v1/playlists/PL789?fields=name,tracks(total)": {
-                        "name": "Road Trip",
-                        "tracks": {"total": 1},
-                    },
-                    "https://api.spotify.com/v1/playlists/PL789/tracks?limit=100": {
-                        "items": [
-                            {
-                                "track": {
-                                    "name": "Dreams",
-                                    "artists": [{"name": "Fleetwood Mac"}],
-                                    "album": {"name": "Rumours"},
-                                    "duration_ms": 257800,
-                                    "external_ids": {"isrc": "USWB10100123"},
-                                }
+                "https://api.spotify.com/v1/playlists/PL789/items?limit=100": {
+                    "name": "Road Trip",
+                    "total": 1,
+                    "items": [
+                        {
+                            "track": {
+                                "name": "Dreams",
+                                "artists": [{"name": "Fleetwood Mac"}],
+                                "album": {"name": "Rumours"},
+                                "duration_ms": 257800,
+                                "external_ids": {"isrc": "USWB10100123"},
                             }
-                        ],
-                        "next": None,
-                    },
+                        }
+                    ],
+                    "next": None,
+                },
                 },
                 1,
             ),
@@ -174,10 +176,9 @@ class SpotifyResolveTest(unittest.TestCase):
         for url, expected_kind, expected_title, api_map, expected_count in cases:
             with self.subTest(kind=expected_kind):
                 def fake_get(req_url, headers=None):
+                    self.assertNotIn("get_access_token", req_url)
                     if "/embed/" in req_url:
-                        raise RuntimeError("embed blocked")
-                    if "get_access_token" in req_url:
-                        return json.dumps({"accessToken": "anon-tok-123"})
+                        return _embed_html({"name": expected_title}, token="anon-tok-123")
                     self.assertEqual("Bearer anon-tok-123", (headers or {}).get("Authorization"))
                     return json.dumps(api_map[req_url])
 
@@ -200,10 +201,9 @@ class SpotifyResolveTest(unittest.TestCase):
         post_calls = []
 
         def fake_get(req_url, headers=None):
+            self.assertNotIn("get_access_token", req_url)
             if "/embed/" in req_url:
                 raise urllib.error.HTTPError(req_url, 403, "Forbidden", {}, None)
-            if "get_access_token" in req_url:
-                raise urllib.error.HTTPError(req_url, 401, "Unauthorized", {}, None)
             self.assertEqual("Bearer cc-tok-999", (headers or {}).get("Authorization"))
             self.assertEqual("https://api.spotify.com/v1/tracks/CC123", req_url)
             return json.dumps(
@@ -269,6 +269,8 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertIn("embed:", parsed["error"])
         self.assertIn("anon-token:", parsed["error"])
         self.assertIn("Settings > Spotify", parsed["error"])
+        self.assertIn("Personal-tier", parsed["error"])
+        self.assertNotIn("get_access_token", parsed["error"])
 
     def test_embed_reports_total_tracks_and_truncated_flag(self):
         def make_items(count):
@@ -355,19 +357,15 @@ class SpotifyResolveTest(unittest.TestCase):
             for i in range(50)
         ]
         api_map = {
-            "https://api.spotify.com/v1/playlists/PLBIG?fields=name,tracks(total)": {
+            "https://api.spotify.com/v1/playlists/PLBIG/items?limit=100": {
                 "name": "Mega Playlist",
-                "tracks": {"total": 250},
-            },
-            "https://api.spotify.com/v1/playlists/PLBIG/tracks?limit=100": {
+                "total": 250,
                 "items": playlist_items,
-                "next": "https://api.spotify.com/v1/playlists/PLBIG/tracks?offset=100",
+                "next": "https://api.spotify.com/v1/playlists/PLBIG/items?offset=100",
             },
-            "https://api.spotify.com/v1/playlists/PLSMALL?fields=name,tracks(total)": {
+            "https://api.spotify.com/v1/playlists/PLSMALL/items?limit=100": {
                 "name": "Small Playlist",
-                "tracks": {"total": 12},
-            },
-            "https://api.spotify.com/v1/playlists/PLSMALL/tracks?limit=100": {
+                "total": 12,
                 "items": playlist_items[:12],
                 "next": None,
             },
@@ -388,10 +386,9 @@ class SpotifyResolveTest(unittest.TestCase):
         }
 
         def fake_get_anon(req_url, headers=None):
+            self.assertNotIn("get_access_token", req_url)
             if "/embed/" in req_url:
-                raise RuntimeError("embed unavailable")
-            if "get_access_token" in req_url:
-                return json.dumps({"accessToken": "anon-tok"})
+                return _embed_html({}, token="anon-tok")
             return json.dumps(api_map[req_url])
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_anon):
@@ -419,7 +416,8 @@ class SpotifyResolveTest(unittest.TestCase):
 
         # Client-credentials strategy also exposes totalTracks and truncated.
         def fake_get_cc(req_url, headers=None):
-            if "/embed/" in req_url or "get_access_token" in req_url:
+            self.assertNotIn("get_access_token", req_url)
+            if "/embed/" in req_url:
                 raise RuntimeError("blocked")
             return json.dumps(api_map[req_url])
 
@@ -441,6 +439,116 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertEqual(100, len(cc_big["tracks"]))
         self.assertEqual(250, cc_big["totalTracks"])
         self.assertTrue(cc_big["truncated"])
+
+
+    def test_v1_playlist_accepts_legacy_tracks_and_falls_back_to_embed_on_403(self):
+        legacy_page = {
+            "name": "Legacy Mix",
+            "tracks": {
+                "total": 2,
+                "items": [
+                    {
+                        "name": "Legacy Song",
+                        "artists": [{"name": "Legacy Artist"}],
+                        "duration_ms": 180000,
+                    }
+                ],
+                "next": None,
+            },
+        }
+        requests = []
+
+        def fake_get(req_url, headers=None):
+            requests.append(req_url)
+            self.assertNotIn("get_access_token", req_url)
+            if "/embed/playlist/PLLEGACY" in req_url:
+                return _embed_html({}, token="anon-tok")
+            if "/embed/playlist/PLFORBIDDEN" in req_url:
+                return _embed_html(
+                    {
+                        "name": "Embed Fallback",
+                        "trackList": [
+                            {"title": "Fallback Song", "artists": [{"name": "A"}], "duration": 120000}
+                        ],
+                    },
+                    token="anon-tok",
+                )
+            if req_url == "https://api.spotify.com/v1/playlists/PLLEGACY/items?limit=100":
+                return json.dumps(legacy_page)
+            if req_url == "https://api.spotify.com/v1/playlists/PLFORBIDDEN/items?limit=100":
+                raise urllib.error.HTTPError(req_url, 403, "Forbidden", {}, None)
+            if req_url == "https://api.spotify.com/v1/playlists/PLMISSING/items?limit=100":
+                raise urllib.error.HTTPError(req_url, 404, "Not Found", {}, None)
+            raise AssertionError("unexpected url: " + req_url)
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get):
+            legacy = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLLEGACY"))
+            forbidden = json.loads(
+                sleeve_spotify.resolve("https://open.spotify.com/playlist/PLFORBIDDEN")
+            )
+            missing = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLMISSING"))
+
+        self.assertTrue(legacy["ok"])
+        self.assertEqual("anon-token", legacy["source"])
+        self.assertEqual("Legacy Mix", legacy["title"])
+        self.assertEqual("Legacy Song", legacy["tracks"][0]["title"])
+        self.assertEqual(2, legacy["totalTracks"])
+        self.assertTrue(legacy["truncated"])
+        self.assertTrue(forbidden["ok"])
+        self.assertEqual("embed", forbidden["source"])
+        self.assertEqual("Embed Fallback", forbidden["title"])
+        self.assertEqual("Fallback Song", forbidden["tracks"][0]["title"])
+        self.assertFalse(missing["ok"])
+        self.assertNotIn("get_access_token", " ".join(requests))
+
+    def test_retry_after_drives_429_sleep_without_a_fixed_delay(self):
+        sleeps = []
+
+        def fake_get(req_url, headers=None):
+            if "/embed/" in req_url:
+                return _embed_html({}, token="anon-tok")
+            raise urllib.error.HTTPError(
+                req_url, 429, "Too Many Requests", {"Retry-After": "4"}, None
+            )
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/track/RL123"))
+
+        self.assertFalse(parsed["ok"])
+        self.assertIn("retry after 4s", parsed["error"])
+        self.assertEqual([4], sleeps)
+
+        sleeps.clear()
+
+        def no_header(url, headers=None):
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=no_header), \
+             mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append) as sleeper:
+            sleeve_spotify.resolve("https://open.spotify.com/track/RL456")
+        self.assertFalse(sleeper.called)
+
+        self.assertEqual(7, sleeve_spotify._retry_after_seconds({"Retry-After": "7"}))
+        self.assertEqual(0, sleeve_spotify._retry_after_seconds({"Retry-After": "soon"}))
+        self.assertEqual(
+            2,
+            sleeve_spotify._retry_after_seconds(
+                {"Retry-After": "Wed, 21 Oct 2015 07:28:05 GMT"},
+                now=datetime.datetime(2015, 10, 21, 7, 28, 3, tzinfo=datetime.timezone.utc).timestamp(),
+            ),
+        )
+
+    def test_resolve_reports_embed_source(self):
+        html = _embed_html(
+            {
+                "name": "Source Mix",
+                "trackList": [{"title": "One", "artists": [{"name": "A"}], "duration": 120000}],
+            }
+        )
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLSRC"))
+        self.assertEqual("embed", parsed["source"])
 
 
 class SpotifyCoverTest(unittest.TestCase):

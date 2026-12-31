@@ -694,9 +694,9 @@ class DownloadDialogViewModel(
                         clientId = SPOTIFY_CLIENT_ID.getString(),
                         clientSecret = SPOTIFY_CLIENT_SECRET.getString(),
                     )
-                    .onSuccess { (playlistTitle, tracks) ->
+                    .onSuccess { resolved ->
                         withContext(Dispatchers.Main) {
-                            pickOrQueueTracks("Spotify", playlistTitle, tracks)
+                            pickOrQueueTracks("Spotify", resolved.title, resolved.tracks)
                         }
                     }
                     .onFailure { th ->

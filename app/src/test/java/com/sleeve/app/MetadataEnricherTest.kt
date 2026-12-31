@@ -89,6 +89,9 @@ class MetadataEnricherTest {
               "ok": true,
               "kind": "playlist",
               "title": "Test Playlist",
+              "totalTracks": 150,
+              "truncated": true,
+              "source": "anon-token",
               "tracks": [
                 {
                   "title": "Blinding Lights",
@@ -118,12 +121,15 @@ class MetadataEnricherTest {
             }
             """.trimIndent()
 
-        val (playlistTitle, tracks) = SpotifyBridge.decodeSpotifyResolveReply(reply).getOrThrow()
-        assertEquals("Test Playlist", playlistTitle)
-        assertEquals(3, tracks.size)
-        assertEquals("USUG11904206", tracks[0].isrc)
-        assertEquals("", tracks[1].isrc)
-        assertEquals("", tracks[2].isrc)
+        val resolved = SpotifyBridge.decodeSpotifyResolveReply(reply).getOrThrow()
+        assertEquals("Test Playlist", resolved.title)
+        assertEquals(3, resolved.tracks.size)
+        assertEquals(150, resolved.totalTracks)
+        assertTrue(resolved.truncated)
+        assertEquals("anon-token", resolved.source)
+        assertEquals("USUG11904206", resolved.tracks[0].isrc)
+        assertEquals("", resolved.tracks[1].isrc)
+        assertEquals("", resolved.tracks[2].isrc)
     }
 
     @Test
