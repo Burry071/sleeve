@@ -83,29 +83,41 @@ internal fun YoutubeDLRequest.maybeRedditUserAgent(
         }
     }
 
+private val CREDENTIAL_HEADER_LINE = Regex("""(?i)^\s*(Authorization|Proxy-Authorization)\s*:""")
+
 /**
  * Headers the in-app browser sent for a captured stream. Without the Referer a
  * hotlink-protected CDN answers 403. yt-dlp scopes a Cookie header to the URL's
- * own domain, so it never reaches another host. Authorization and
- * Proxy-Authorization come from the same-origin vault lookup, and their values
- * must never be logged.
+ * own domain, so it never reaches another host.
+ *
+ * Authorization and Proxy-Authorization are deliberately never passed to
+ * yt-dlp: `--add-headers` applies to every request in the run, including CDNs,
+ * HLS/DASH fragments, keys and redirects, so a bearer token scoped by
+ * SessionHeaderVault to one origin would leak to other hosts. Proxy credentials
+ * belong in the proxy URL or config, never in origin headers. Host-scoped
+ * Authorization needs a host-scoped proxy/GuardProxy injection in a follow-up.
  */
 internal fun YoutubeDLRequest.addCaptureHeaders(
     referer: String,
     userAgent: String,
     cookie: String,
-    authorization: String = "",
-    proxyAuthorization: String = "",
 ): YoutubeDLRequest =
     apply {
-        if (referer.isNotBlank()) addOption("--add-headers", "Referer:$referer")
+        if (referer.isNotBlank()) addCaptureHeader("Referer", referer)
         if (userAgent.isNotBlank() && !hasOption("--user-agent")) addOption("--user-agent", userAgent)
-        if (cookie.isNotBlank()) addOption("--add-headers", "Cookie:$cookie")
-        if (authorization.isNotBlank()) addOption("--add-headers", "Authorization:$authorization")
-        if (proxyAuthorization.isNotBlank()) {
-            addOption("--add-headers", "Proxy-Authorization:$proxyAuthorization")
-        }
+        if (cookie.isNotBlank()) addCaptureHeader("Cookie", cookie)
     }
+
+/** Fail closed if a captured value carries a credential header line. */
+private fun YoutubeDLRequest.addCaptureHeader(name: String, value: String) {
+    val safeValue =
+        value
+            .split(Regex("""\r?\n"""))
+            .filterNot { CREDENTIAL_HEADER_LINE.containsMatchIn(it) }
+            .joinToString("\r\n")
+            .trim()
+    if (safeValue.isNotBlank()) addOption("--add-headers", "$name:$safeValue")
+}
 
 internal fun YoutubeDLRequest.enableProxy(proxyUrl: String): YoutubeDLRequest =
     this.addOption("--proxy", proxyUrl)
