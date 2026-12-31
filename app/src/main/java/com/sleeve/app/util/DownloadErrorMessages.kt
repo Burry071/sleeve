@@ -72,6 +72,14 @@ object DownloadErrorMessages {
         IllegalStateException(message)
 
     /**
+     * YouTube Music's Songs search refused the run (HTTP 403/429). Widening to
+     * more searches would make it worse, so the row fails with
+     * [ErrorReason.RATE_LIMIT] and counts toward the playlist circuit breaker.
+     */
+    class MusicRateLimitedError(val retryAfterSeconds: Int) :
+        IllegalStateException("YouTube Music is rate limiting searches right now")
+
+    /**
      * The move into the chosen SD-card folder failed for at least one file.
      * The typed fields drive both the card copy and the "Share kept file"
      * action, so neither parses the message. [cause] is nullable because a
@@ -98,6 +106,7 @@ object DownloadErrorMessages {
             is PlaylistShiftedError -> ErrorReason.PLAYLIST_SHIFTED
             is AlreadyDownloadedError -> ErrorReason.ALREADY_DOWNLOADED
             is BotCheckError -> ErrorReason.BOT_CHECK
+            is MusicRateLimitedError -> ErrorReason.RATE_LIMIT
             is LoginRequiredError -> ErrorReason.LOGIN_REQUIRED
             is NotReadyError ->
                 when (throwable.reasonRes) {
@@ -210,6 +219,7 @@ object DownloadErrorMessages {
         if (throwable is StorageMoveError) return throwable
         if (throwable is ExtractorBrokenError) return throwable
         if (throwable is LoginRequiredError) return throwable
+        if (throwable is MusicRateLimitedError) return throwable
         val message = friendly(throwable)
         return when (classify(throwable.message ?: "")) {
             // The bot wall is cured the same way a login wall is: the account

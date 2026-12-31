@@ -554,5 +554,121 @@ class MusicSongsParseTest(unittest.TestCase):
         finally:
             sleeve_spotify.urllib.request.urlopen = original
 
+
+class MusicSearchGateTest(unittest.TestCase):
+    def setUp(self):
+        sleeve_spotify._rate_state["burst"] = sleeve_spotify._RATE_BURST
+        sleeve_spotify._rate_state["last"] = 0.0
+        sleeve_spotify._music_visitor_data = ""
+
+    def tearDown(self):
+        sleeve_spotify._rate_state["burst"] = sleeve_spotify._RATE_BURST
+        sleeve_spotify._rate_state["last"] = 0.0
+        sleeve_spotify._music_visitor_data = ""
+
+    def test_music_songs_sends_visitor_id_and_client_headers(self):
+        captured = {}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({}).encode()
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["headers"] = dict(req.header_items())
+            captured["body"] = req.data.decode()
+            return FakeResponse()
+
+        with mock.patch.object(sleeve_spotify, "_bootstrap_visitor_data", return_value="VIS-123"), \
+             mock.patch.object(sleeve_spotify.urllib.request, "urlopen", side_effect=fake_urlopen):
+            self.assertEqual("[]", sleeve_spotify.music_songs("artist song"))
+
+        headers = {k.lower(): v for k, v in captured["headers"].items()}
+        self.assertEqual("VIS-123", headers["x-goog-visitor-id"])
+        self.assertEqual("67", headers["x-youtube-client-name"])
+        self.assertEqual(sleeve_spotify._MUSIC_CLIENT["clientVersion"], headers["x-youtube-client-version"])
+        self.assertIn("visitorData", captured["body"])
+        self.assertIn("VIS-123", captured["body"])
+
+    def test_music_songs_returns_rate_limited_with_retry_after_on_429(self):
+        def fake_urlopen(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "9"}, None)
+
+        with mock.patch.object(sleeve_spotify, "_bootstrap_visitor_data", return_value="VIS-1"), \
+             mock.patch.object(sleeve_spotify.urllib.request, "urlopen", side_effect=fake_urlopen):
+            parsed = json.loads(sleeve_spotify.music_songs("artist song"))
+
+        self.assertEqual("rate_limited", parsed["error"])
+        self.assertEqual(9, parsed["retryAfter"])
+
+    def test_music_songs_refreshes_visitor_once_on_403(self):
+        bootstraps = []
+
+        def fake_bootstrap():
+            bootstraps.append(len(bootstraps))
+            return "VIS-%d" % (len(bootstraps))
+
+        def fake_urlopen(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {"Retry-After": "5"}, None)
+
+        with mock.patch.object(sleeve_spotify, "_bootstrap_visitor_data", side_effect=fake_bootstrap), \
+             mock.patch.object(sleeve_spotify.urllib.request, "urlopen", side_effect=fake_urlopen):
+            parsed = json.loads(sleeve_spotify.music_songs("artist song"))
+
+        self.assertEqual("rate_limited", parsed["error"])
+        self.assertEqual(5, parsed["retryAfter"])
+        self.assertEqual(2, len(bootstraps))
+
+    def test_music_songs_rate_gate_bursts_three_then_sleeps(self):
+        waits = [
+            sleeve_spotify._rate_gate_wait(now=10.0),
+            sleeve_spotify._rate_gate_wait(now=10.0),
+            sleeve_spotify._rate_gate_wait(now=10.0),
+        ]
+        self.assertEqual([0.0, 0.0, 0.0], waits)
+        fourth = sleeve_spotify._rate_gate_wait(now=10.0)
+        self.assertGreaterEqual(fourth, 0.8)
+        self.assertLessEqual(fourth, 1.6)
+
+        sleeps = []
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({}).encode()
+
+        sleeve_spotify._music_visitor_data = "VIS-1"
+        with mock.patch.object(sleeve_spotify, "_rate_gate_wait", return_value=1.3), \
+             mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append), \
+             mock.patch.object(sleeve_spotify.urllib.request, "urlopen", return_value=FakeResponse()):
+            sleeve_spotify.music_songs("artist song")
+        self.assertEqual([1.3], sleeps)
+
+    def test_music_songs_empty_reply_stays_an_empty_list(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"contents": {}}).encode()
+
+        with mock.patch.object(sleeve_spotify, "_bootstrap_visitor_data", return_value="VIS-1"), \
+             mock.patch.object(sleeve_spotify.urllib.request, "urlopen", return_value=FakeResponse()):
+            self.assertEqual("[]", sleeve_spotify.music_songs("artist song"))
+
 if __name__ == "__main__":
     unittest.main()

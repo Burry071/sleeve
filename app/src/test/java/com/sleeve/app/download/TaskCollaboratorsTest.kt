@@ -261,6 +261,47 @@ class TaskCollaboratorsTest {
     // --- TaskScheduler ---
 
     @Test
+    fun `TaskScheduler caps concurrent metadata matching at two`() {
+        val store = TaskStore(sendApplyNotifications = {})
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            fun metadataTask(id: String): Task =
+                Task(
+                    url = "metadata://$id",
+                    type = Task.TypeInfo.MetadataTrack(index = 0, title = "Song $id", artist = "A"),
+                    preferences = DownloadPreferences.EMPTY,
+                    id = id,
+                )
+            val tasks = (1..4).map { metadataTask("m-$it") }
+            tasks.forEach { store.put(it, state(Idle)) }
+
+            val scheduler =
+                TaskScheduler(
+                    store = store,
+                    scope = scope,
+                    maxConcurrencyProvider = { 3 },
+                    canStartDownloads = { true },
+                    canStartTask = { true },
+                    startService = {},
+                    stopService = {},
+                    onPrepare = { t ->
+                        store.applyTransition(t, FetchingInfo(Job(), t.id)) { it == Idle }
+                    },
+                    onDownload = {},
+                    onRestart = {},
+                )
+
+            assertTrue(scheduler.doYourWork())
+            assertTrue(scheduler.doYourWork())
+            // Two matches are already running; a third metadata song waits.
+            assertFalse(scheduler.doYourWork())
+            assertEquals(2, store.taskStateMap.countRunning())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `TaskScheduler never exceeds maxConcurrency even under concurrent wakeups`() {
         val store = TaskStore(sendApplyNotifications = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

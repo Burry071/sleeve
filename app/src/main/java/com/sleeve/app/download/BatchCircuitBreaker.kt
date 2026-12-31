@@ -5,11 +5,11 @@ import com.sleeve.app.download.Task.DownloadState.Error
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Tracks consecutive bot-check failures per playlist batch and trips once
- * [threshold] tracks hit a bot wall without an intervening completion.
+ * Tracks consecutive bot-check and rate-limit failures per playlist batch and
+ * trips once [threshold] tracks hit a wall without an intervening completion.
  *
- * Single-item downloads (`batchId == null`) and non-bot-check failures are
- * ignored so unrelated errors or transient 404s never pause a playlist.
+ * Single-item downloads (`batchId == null`) and other failures are ignored so
+ * unrelated errors or transient 404s never pause a playlist.
  */
 internal class BatchCircuitBreaker(
     private val threshold: Int = DEFAULT_THRESHOLD,
@@ -26,11 +26,12 @@ internal class BatchCircuitBreaker(
     }
 
     /**
-     * Records a failure on [batchId]. Only [ErrorReason.BOT_CHECK] counts toward
-     * the circuit breaker; all other failure reasons are ignored.
+     * Records a failure on [batchId]. Only [ErrorReason.BOT_CHECK] and
+     * [ErrorReason.RATE_LIMIT] count toward the circuit breaker; all other
+     * failure reasons are ignored.
      */
     fun recordFailure(batchId: String?, reason: ErrorReason?): Boolean {
-        if (reason != ErrorReason.BOT_CHECK) return false
+        if (reason != ErrorReason.BOT_CHECK && reason != ErrorReason.RATE_LIMIT) return false
         return recordBotCheck(batchId)
     }
 
@@ -71,7 +72,7 @@ internal class BatchCircuitBreaker(
 
 /**
  * True when [batchId] was paused by the bot-check circuit breaker (either live in
- * [trippedBatches] or restored with at least [threshold] [ErrorReason.BOT_CHECK]
+ * [trippedBatches] or restored with at least [threshold] bot-check or rate-limit
  * rows and paused tracks remaining).
  */
 internal fun isBotCheckPausedBatch(
@@ -84,7 +85,9 @@ internal fun isBotCheckPausedBatch(
     val hasPaused = entries.any { (it.second.downloadState as? Canceled)?.paused == true }
     if (batchId in trippedBatches && (hasPaused || summary.failed > 0)) return true
     if (summary.unfinished != 0 || !hasPaused) return false
-    val botErrors =
-        entries.count { (it.second.downloadState as? Error)?.reason == ErrorReason.BOT_CHECK }
-    return botErrors >= threshold
+    val breakerErrors =
+        entries.count { (it.second.downloadState as? Error)?.reason?.let { reason ->
+                    reason == ErrorReason.BOT_CHECK || reason == ErrorReason.RATE_LIMIT
+                } == true }
+    return breakerErrors >= threshold
 }

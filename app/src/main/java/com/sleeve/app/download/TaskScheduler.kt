@@ -19,6 +19,12 @@ import kotlinx.coroutines.launch
 private const val TAG = "TaskScheduler"
 
 internal const val MAX_CONCURRENCY = 3
+
+/**
+ * Metadata matching spawns one yt-dlp search per song inside each running
+ * task; two matches at a time keeps those process storms off the other lanes.
+ */
+internal const val METADATA_MATCH_CONCURRENCY = 2
 private const val LOW_RAM_THRESHOLD_BYTES = 4L * 1024 * 1024 * 1024
 private const val METERED_LOG_THROTTLE_MS = 30_000L
 
@@ -168,6 +174,13 @@ internal class TaskScheduler(
     }
 
     /** Processes pending tasks, prioritizing downloads with info already ready. */
+    /** Call the enclosing [store.stateLock] before reading. */
+    private fun metadataMatchingRuns(): Int =
+        store.taskStateMap.count { (task, state) ->
+            task.type is Task.TypeInfo.MetadataTrack &&
+                state.downloadState is Task.DownloadState.FetchingInfo
+        }
+
     fun doYourWork(): Boolean {
         synchronized(scheduleLock) {
             // The one enforcement point for the metered gate. It sits here, above
@@ -197,7 +210,12 @@ internal class TaskScheduler(
                             (state.downloadState == ReadyWithInfo || state.downloadState == Idle) &&
                                 // A permit granted from one card names its tasks: another
                                 // parked burst must not ride it.
-                                canStartTask(task.id)
+                                canStartTask(task.id) &&
+                                // A metadata song that still needs its catalogue match
+                                // waits for one of the two match slots to free up.
+                                (state.downloadState != Idle ||
+                                    task.type !is Task.TypeInfo.MetadataTrack ||
+                                    metadataMatchingRuns() < METADATA_MATCH_CONCURRENCY)
                         }
                         ?.let { (task, state) -> task to state.downloadState }
                 } ?: return false

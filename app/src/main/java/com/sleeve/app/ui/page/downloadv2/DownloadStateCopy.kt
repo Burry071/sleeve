@@ -32,6 +32,7 @@ fun statusLine(state: DownloadState): Int? {
         ErrorReason.ALREADY_DOWNLOADED -> R.string.status_already_downloaded
         ErrorReason.LOGIN_REQUIRED -> R.string.status_login_required
         ErrorReason.BOT_CHECK -> R.string.status_cookies_required
+        ErrorReason.RATE_LIMIT -> R.string.site_rate_limited
         ErrorReason.STREAM_ENDED -> R.string.error_stream_just_ended
         ErrorReason.STREAM_UPCOMING -> R.string.error_stream_upcoming
         null -> null

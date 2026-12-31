@@ -49,6 +49,7 @@ enum class ErrorReason {
     ALREADY_DOWNLOADED,
     LOGIN_REQUIRED,
     BOT_CHECK,
+    RATE_LIMIT,
     STREAM_ENDED,
     STREAM_UPCOMING,
 }
