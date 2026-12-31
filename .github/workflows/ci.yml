@@ -215,7 +215,6 @@ jobs:
 
           expected_code=$(python scripts/release_guard.py --print-base-code)
           previous_code=$(python scripts/release_guard.py --print-previous-code)
-          expected_cert=$(python scripts/release_guard.py --print-cert)
           expected_name="${GITHUB_REF_NAME#v}"
 
           python scripts/apk_gate.py \
@@ -229,15 +228,67 @@ jobs:
             --require-name Sleeve-generic-release.apk \
             dist/*.apk
 
-          for apk in dist/*.apk; do
-            "$bt/apksigner" verify --print-certs "$apk" > certs.txt
-            grep -qi "$expected_cert" certs.txt \
-              || { echo "::error::$apk signer certificate does not match the recorded identity"; exit 1; }
-          done
-
           ( cd dist && sha256sum *.apk > SHA256SUMS )
           cat dist/SHA256SUMS
           echo "verified: 3 artifacts, package=com.sleeve.app versionName=$expected_name versionCode=$expected_code (previous $previous_code)"
+
+      - name: Verify APK signing schemes, single signer, and no dependency metadata
+        run: |
+          set -euo pipefail
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          expected_cert=$(python scripts/release_guard.py --print-cert)
+          for apk in dist/*.apk; do
+            "$bt/apksigner" verify --verbose --print-certs "$apk" > verify.txt
+            grep -q "^Verified using v2 scheme (APK Signature Scheme v2): true$" verify.txt \
+              || { echo "::error::$apk is not signed with APK Signature Scheme v2"; cat verify.txt; exit 1; }
+            grep -q "^Verified using v3 scheme (APK Signature Scheme v3): true$" verify.txt \
+              || { echo "::error::$apk is not signed with APK Signature Scheme v3"; cat verify.txt; exit 1; }
+            signers=$(grep -c '^Signer #[0-9]\+ certificate SHA-256 digest:' verify.txt || true)
+            if [ "$signers" != "1" ]; then
+              echo "::error::$apk must have exactly one signer, found $signers"
+              cat verify.txt
+              exit 1
+            fi
+            actual_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-fA-F]\{64\}\)$/\1/p' verify.txt | tr 'A-F' 'a-f')
+            if [ "$actual_cert" != "$expected_cert" ]; then
+              echo "::error::$apk signer $actual_cert does not match the pinned certificate $expected_cert"
+              exit 1
+            fi
+            python3 - "$apk" <<'PY'
+          import struct
+          import sys
+
+          path = sys.argv[1]
+          with open(path, "rb") as handle:
+              data = handle.read()
+          magic = b"APK Sig Block 42"
+          magic_pos = data.rfind(magic)
+          if magic_pos < 8:
+              sys.exit(f"error::{path}: APK Signing Block magic not found")
+          footer_size = struct.unpack_from("<Q", data, magic_pos - 8)[0]
+          block_start = magic_pos + len(magic) - (footer_size + 8)
+          if block_start < 0 or block_start + 8 > len(data):
+              sys.exit(f"error::{path}: APK Signing Block size is invalid")
+          header_size = struct.unpack_from("<Q", data, block_start)[0]
+          if header_size != footer_size:
+              sys.exit(f"error::{path}: APK Signing Block size header mismatch")
+          offset = block_start + 8
+          pairs_end = magic_pos - 8
+          while offset < pairs_end:
+              if offset + 12 > pairs_end:
+                  sys.exit(f"error::{path}: APK Signing Block pair header is truncated")
+              pair_len = struct.unpack_from("<Q", data, offset)[0]
+              pair_id = struct.unpack_from("<I", data, offset + 8)[0]
+              if pair_id == 0x504B4453:
+                  sys.exit(f"error::{path}: Play dependency metadata block 0x504B4453 is present")
+              if pair_len < 4 or offset + 8 + pair_len > pairs_end:
+                  sys.exit(f"error::{path}: APK Signing Block pair length is invalid")
+              offset += 8 + pair_len
+          if offset != pairs_end:
+              sys.exit(f"error::{path}: APK Signing Block pairs are malformed")
+          PY
+            echo "signed: $apk v2=true v3=true signers=1 cert=$actual_cert no-dependency-metadata"
+          done
 
       - name: Publish GitHub release
         env:
@@ -250,6 +301,7 @@ jobs:
             *-alpha*|*-beta*|*-rc*) channel_flag=(--prerelease) ;;
             *) channel_flag=(--latest) ;;
           esac
+          expected_cert=$(python scripts/release_guard.py --print-cert)
           cat > release-notes.md <<'NOTES'
           ## Which APK do I download?
 
@@ -266,9 +318,19 @@ jobs:
 
           Tested on Wi-Fi marked metered: the "Allow downloading with cellular?"
           prompt appears before any transfer, and no media bytes move until you
-          allow it. The track list itself is fetched before the prompt so the
+          allow it.           The track list itself is fetched before the prompt so the
           sheet can show the book and its duration.
           NOTES
+          {
+            echo ""
+            echo "## APK SHA-256 checksums and signing certificate"
+            echo ""
+            echo "Signing certificate SHA-256 fingerprint: \`$expected_cert\`"
+            echo ""
+            echo "| APK | SHA-256 |"
+            echo "| --- | --- |"
+            awk '{printf "| `%s` | `%s` |\n", $2, $1}' dist/SHA256SUMS
+          } >> release-notes.md
           cd dist
           gh release create "$GITHUB_REF_NAME" \
             Sleeve-arm64-release.apk \
