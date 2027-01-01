@@ -9,6 +9,7 @@ client-credentials fallback) emit a JSON object with {"ok", "kind", "title",
 from __future__ import annotations
 
 import datetime
+import inspect
 import json
 import os
 import sys
@@ -664,6 +665,146 @@ class SpotifyResolveTest(unittest.TestCase):
         with mock.patch.object(sleeve_spotify, "_http_get", return_value=html):
             parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLSRC"))
         self.assertEqual("embed", parsed["source"])
+
+    def test_http_get_retries_502_503_504_and_timeout_once_with_jitter_never_long_429(self):
+        sig = inspect.signature(sleeve_spotify._http_get)
+        self.assertEqual(["url", "headers"], list(sig.parameters))
+
+        for code in (502, 503, 504):
+            calls = []
+            sleeps = []
+
+            class FakeResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return b"ok-body"
+
+            def fake_urlopen(req, timeout=None):
+                calls.append(req.full_url)
+                if len(calls) == 1:
+                    raise urllib.error.HTTPError(req.full_url, code, "Err", {}, None)
+                return FakeResp()
+
+            with mock.patch.object(sleeve_spotify.urllib.request, "urlopen", side_effect=fake_urlopen), \
+                 mock.patch.object(sleeve_spotify.random, "uniform", return_value=0.65), \
+                 mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append):
+                body = sleeve_spotify._http_get("https://open.spotify.com/embed/track/T1")
+            self.assertEqual("ok-body", body)
+            self.assertEqual(2, len(calls))
+            self.assertEqual([0.65], sleeps)
+
+        # Transient timeout retries once with jitter.
+        timeout_calls = []
+        timeout_sleeps = []
+
+        class FakeRespTimeout:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"recovered"
+
+        def fake_timeout_urlopen(req, timeout=None):
+            timeout_calls.append(req.full_url)
+            if len(timeout_calls) == 1:
+                raise TimeoutError("timed out")
+            return FakeRespTimeout()
+
+        with mock.patch.object(sleeve_spotify.urllib.request, "urlopen", side_effect=fake_timeout_urlopen), \
+             mock.patch.object(sleeve_spotify.random, "uniform", return_value=0.5), \
+             mock.patch.object(sleeve_spotify.time, "sleep", side_effect=timeout_sleeps.append):
+            self.assertEqual("recovered", sleeve_spotify._http_get("https://open.spotify.com/embed/track/T2"))
+        self.assertEqual(2, len(timeout_calls))
+        self.assertEqual([0.5], timeout_sleeps)
+
+        # HTTP 429 with Retry-After > 5s is never retried.
+        rl_calls = []
+        rl_sleeps = []
+
+        def fake_429(req, timeout=None):
+            rl_calls.append(req.full_url)
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", {"Retry-After": "71412"}, None
+            )
+
+        with mock.patch.object(sleeve_spotify.urllib.request, "urlopen", side_effect=fake_429), \
+             mock.patch.object(sleeve_spotify.time, "sleep", side_effect=rl_sleeps.append):
+            with self.assertRaises(urllib.error.HTTPError):
+                sleeve_spotify._http_get("https://open.spotify.com/embed/track/T3")
+        self.assertEqual(1, len(rl_calls))
+        self.assertEqual([], rl_sleeps)
+
+    def test_embed_page_memoized_per_resolve_for_failure_and_success(self):
+        embed_calls = []
+        sleeps = []
+
+        def fake_get_429(url, headers=None):
+            embed_calls.append(url)
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {"Retry-After": "71412"}, None)
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_429), \
+             mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append):
+            first = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PL429"))
+            second = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PL429"))
+
+        # Each resolve() makes exactly 1 embed HTTP request (memoized on failure across strategies, not across resolves).
+        self.assertEqual(2, len(embed_calls))
+        self.assertFalse(first["ok"])
+        self.assertFalse(second["ok"])
+        self.assertNotIn("71412s", first["error"])
+        self.assertIn("Wi-Fi", first["error"])
+        self.assertIn("Settings > Spotify", first["error"])
+        self.assertEqual([], sleeps)
+
+        # Success memoization: empty trackList + token reuses single embed fetch in anon-token.
+        ok_calls = []
+
+        def fake_get_ok(url, headers=None):
+            ok_calls.append(url)
+            if "/embed/" in url:
+                return _embed_html({"name": "Memo Mix"}, token="ephemeral-tok")
+            return json.dumps(
+                {
+                    "name": "Memo Mix",
+                    "total": 1,
+                    "items": [
+                        {"track": {"name": "Song", "artists": [{"name": "A"}], "duration_ms": 180000}}
+                    ],
+                }
+            )
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_ok):
+            res = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLOK"))
+        self.assertTrue(res["ok"])
+        self.assertEqual(1, sum(1 for u in ok_calls if "/embed/" in u))
+
+    def test_embed_http_200_pageprops_404_is_clean_not_found(self):
+        payload = {"props": {"pageProps": {"status": 404, "state": {}}}}
+        html = (
+            '<html><body><script id="__NEXT_DATA__" type="application/json">'
+            + json.dumps(payload)
+            + "</script></body></html>"
+        )
+        calls = []
+
+        def fake_get(url, headers=None):
+            calls.append(url)
+            return html
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLGONE"))
+        self.assertFalse(parsed["ok"])
+        self.assertEqual("not_found", parsed.get("errorCode"))
+        self.assertIn("not_found", parsed["error"])
+        self.assertEqual(1, len(calls))
 
 
 class SpotifyCoverTest(unittest.TestCase):

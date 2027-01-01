@@ -28,6 +28,7 @@ import json
 import os
 import random
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -115,12 +116,54 @@ def cover_for_track(track_id):
         return ""
 
 
+_TRANSIENT_HTTP_CODES = (502, 503, 504)
+_resolve_state = threading.local()
+
+
+class SpotifyNotFoundError(RuntimeError):
+    """Raised when Spotify indicates the entity is missing, deleted, or private."""
+
+
+def _is_transient_timeout(err):
+    if isinstance(err, (TimeoutError, socket.timeout)):
+        return True
+    if isinstance(err, urllib.error.URLError):
+        reason = getattr(err, "reason", None)
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            return True
+        if reason is not None and "timed out" in str(reason).lower():
+            return True
+    return False
+
+
+def _request_with_retry(make_req, timeout=_TIMEOUT):
+    """Execute one urllib request, retrying transient 502/503/504 or timeout once.
+
+    HTTP 429 is never retried here (especially long Retry-After blocks > 5s).
+    """
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(make_req(), timeout=timeout) as resp:
+                return resp.read().decode()
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                raise
+            if e.code in _TRANSIENT_HTTP_CODES and attempt == 0:
+                time.sleep(random.uniform(0.4, 0.9))
+                continue
+            raise
+        except Exception as e:
+            if _is_transient_timeout(e) and attempt == 0:
+                time.sleep(random.uniform(0.4, 0.9))
+                continue
+            raise
+
+
 def _http_get(url, headers=None):
-    req = urllib.request.Request(
-        url, headers={"User-Agent": _UA, **(headers or {})}
+    return _request_with_retry(
+        lambda: urllib.request.Request(url, headers={"User-Agent": _UA, **(headers or {})}),
+        timeout=_TIMEOUT,
     )
-    with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
-        return resp.read().decode()
 
 
 def _http_post_form(url, fields, timeout=_TIMEOUT):
@@ -148,12 +191,8 @@ def _session_token_from_page(page):
 
 
 def _embed_session_token(kind, obj_id):
-    """Anonymous session accessToken from the embed page's __NEXT_DATA__."""
-    html = _http_get("https://open.spotify.com/embed/%s/%s" % (kind, obj_id))
-    m = _NEXT_DATA_RE.search(html)
-    if not m:
-        raise RuntimeError("spclient: no __NEXT_DATA__")
-    page = ((json.loads(m.group(1)).get("props") or {}).get("pageProps") or {})
+    """Anonymous session accessToken from the memoized embed page's __NEXT_DATA__."""
+    page = _embed_page(kind, obj_id)
     token = _session_token_from_page(page)
     if not token:
         raise RuntimeError("spclient: no session accessToken")
@@ -239,16 +278,39 @@ def _fetch_embed_tracks(track_ids):
 
 
 # ---------------------------------------------------------------- strategy 1
-def _embed_page(kind, obj_id):
-    """__NEXT_DATA__ pageProps of one public embed page."""
+def _fetch_embed_page_uncached(kind, obj_id):
+    """Fetch and validate __NEXT_DATA__ pageProps of one public embed page."""
     html = _http_get("https://open.spotify.com/embed/%s/%s" % (kind, obj_id))
     m = _NEXT_DATA_RE.search(html)
     if not m:
         raise RuntimeError("embed: no __NEXT_DATA__")
     data = json.loads(m.group(1))
     page = (data.get("props") or {}).get("pageProps") or {}
-    if str(page.get("status")) not in (None, "None", "200"):
-        raise RuntimeError("embed: page status %s" % page.get("status"))
+    status = page.get("status")
+    if str(status) == "404":
+        raise SpotifyNotFoundError("not_found: Spotify link not found or is private")
+    if str(status) not in (None, "None", "200"):
+        raise RuntimeError("embed: page status %s" % status)
+    return page
+
+
+def _embed_page(kind, obj_id, bypass_memo=False):
+    """__NEXT_DATA__ pageProps, memoized per resolve() for both success and failure."""
+    memo = getattr(_resolve_state, "embed_memo", None)
+    key = (kind, obj_id)
+    if memo is not None and not bypass_memo and key in memo:
+        ok, val = memo[key]
+        if ok:
+            return val
+        raise val
+    try:
+        page = _fetch_embed_page_uncached(kind, obj_id)
+    except Exception as exc:
+        if memo is not None:
+            memo[key] = (False, exc)
+        raise
+    if memo is not None:
+        memo[key] = (True, page)
     return page
 
 
@@ -580,26 +642,39 @@ def resolve(url, client_id="", client_secret=""):
         )
 
     errors = []
-    for name, fn in attempts:
-        try:
-            result = fn()
-            result.setdefault("source", name)
-            return json.dumps(result)
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                retry_after = _retry_after_seconds(e.headers)
-                errors.append("%s: HTTP 429 (rate limited, retry after %ds)" % (name, retry_after))
-                if retry_after > 0:
-                    time.sleep(min(retry_after, 30))
-            else:
-                errors.append("%s: HTTP %s" % (name, e.code))
-        except Exception as e:  # noqa: BLE001 — every failure feeds the next attempt
-            errors.append("%s: %s" % (name, e))
+    _resolve_state.embed_memo = {}
+    try:
+        for name, fn in attempts:
+            try:
+                result = fn()
+                result.setdefault("source", name)
+                return json.dumps(result)
+            except SpotifyNotFoundError as e:
+                return json.dumps({"ok": False, "error": str(e), "errorCode": "not_found"})
+            except urllib.error.HTTPError as e:
+                if e.code == 429:
+                    retry_after = _retry_after_seconds(e.headers)
+                    if retry_after > 5:
+                        errors.append(
+                            "%s: HTTP 429 (rate limited: switch Wi-Fi/mobile data or add free "
+                            "Personal-tier credentials in Settings > Spotify)" % name
+                        )
+                    elif retry_after > 0:
+                        errors.append("%s: HTTP 429 (rate limited, retry after %ds)" % (name, retry_after))
+                        time.sleep(retry_after)
+                    else:
+                        errors.append("%s: HTTP 429 (rate limited)" % name)
+                else:
+                    errors.append("%s: HTTP %s" % (name, e.code))
+            except Exception as e:  # noqa: BLE001; every failure feeds the next attempt
+                errors.append("%s: %s" % (name, e))
+    finally:
+        _resolve_state.embed_memo = None
 
     hint = ""
     if not (client_id or "").strip():
         hint = (
-            " (optional fix: paste free Personal-tier client credentials from "
+            " (switch Wi-Fi/mobile data or paste free Personal-tier client credentials from "
             "developer.spotify.com in Settings > Spotify)"
         )
     return json.dumps(
