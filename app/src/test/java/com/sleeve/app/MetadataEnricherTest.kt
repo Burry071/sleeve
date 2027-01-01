@@ -8,6 +8,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,6 +80,8 @@ class MetadataEnricherTest {
         out.write(headers)
         out.write(bytes)
     }
+
+    private fun freshCache() = MetadataEnricher.MemoryCache()
 
     @Test
     fun `spotifyResolve preserves isrc when present and defaults cleanly when absent`() {
@@ -180,6 +183,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
 
             assertEquals("USUG11904206", enriched.isrc)
@@ -204,6 +208,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
             assertEquals("Catalogue Album", enrichedPartial.album)
             assertEquals("https://catalogue.example/existing.jpg", enrichedPartial.cover)
@@ -263,12 +268,13 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
 
             assertEquals("", enriched.isrc)
             assertEquals("After Hours", enriched.album)
             assertEquals(200_040L, enriched.durationMs)
-            assertEquals("https://is1-ssl.mzstatic.com/image/original/100x100bb.jpg", enriched.cover)
+            assertEquals("https://is1-ssl.mzstatic.com/image/original/1200x1200bb.jpg", enriched.cover)
         }
     }
 
@@ -297,6 +303,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
             assertEquals(original, result)
             assertTrue(result.isrc.isEmpty())
@@ -328,6 +335,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = shortTimeoutClient,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
             assertEquals(original, result)
             assertEquals(2, srv.requestCount.get())
@@ -352,6 +360,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
             assertEquals(original, result)
         }
@@ -382,6 +391,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
             assertEquals(completeTrack, completeResult)
 
@@ -400,6 +410,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
             assertEquals(audibleTrack, audibleResult)
             assertEquals(0, srv.requestCount.get())
@@ -464,6 +475,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
 
             assertEquals(original, result)
@@ -520,6 +532,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
 
             assertEquals("usug11904206", enriched.isrc)
@@ -583,6 +596,7 @@ class MetadataEnricherTest {
                     itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
                     httpClient = client,
                     enforceSsrfCheck = false,
+                    cache = freshCache(),
                 )
 
             assertEquals("USUG11904206", enriched.isrc)
@@ -650,5 +664,520 @@ class MetadataEnricherTest {
         assertEquals("After Hours", parsed?.album)
         assertEquals(200_000L, parsed?.durationMs)
         assertEquals("USUG11904206", parsed?.isrc)
+    }
+
+    @Test
+    fun `deezer query is title first`() {
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server =
+            LocalHttpServer { path, out ->
+                paths.add(path)
+                writeHttpResponse(out, "200 OK", """{"data": []}""")
+            }
+
+        server.use { srv ->
+            MetadataEnricher.enrichIfNeeded(
+                metadata = Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Lamhay",
+                    artist = "Jal -The Band",
+                ),
+                deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                httpClient = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false),
+                enforceSsrfCheck = false,
+                cache = freshCache(),
+            )
+        }
+
+        val deezerQuery = paths.first { it.startsWith("/deezer") }.lowercase()
+        val titleAt = deezerQuery.indexOf("lamhay")
+        val artistAt = deezerQuery.indexOf("jal")
+        assertTrue(titleAt in 0 until artistAt)
+    }
+
+    @Test
+    fun `deezer quota error is transient and itunes still runs`() {
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server =
+            LocalHttpServer { path, out ->
+                paths.add(path)
+                when {
+                    path.startsWith("/deezer") ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """{"error": {"type": "DataException", "message": "Quota limit exceeded", "code": 800}}""",
+                        )
+                    else ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "results": [
+                                {
+                                  "trackName": "Lamhay",
+                                  "artistName": "Jal -The Band",
+                                  "collectionName": "Aadat",
+                                  "trackTimeMillis": 325000
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                }
+            }
+
+        server.use { srv ->
+            val metadata =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Lamhay",
+                    artist = "Jal -The Band",
+                )
+            val enriched =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = metadata,
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false),
+                    enforceSsrfCheck = false,
+                    cache = freshCache(),
+                )
+            assertEquals("Aadat", enriched.album)
+
+            // A quota block is not a miss: the next track asks Deezer again.
+            MetadataEnricher.enrichIfNeeded(
+                metadata = metadata,
+                deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                httpClient = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false),
+                enforceSsrfCheck = false,
+                cache = freshCache(),
+            )
+        }
+
+        assertEquals(2, paths.count { it.startsWith("/deezer") })
+        assertTrue(MetadataEnricher.isDeezerQuotaError("""{"error": {"code": 800}}"""))
+        assertTrue(MetadataEnricher.isDeezerQuotaError("""{"error": {"code": "4"}}"""))
+        assertFalse(MetadataEnricher.isDeezerQuotaError("""{"error": {"code": 2}}"""))
+        assertFalse(MetadataEnricher.isDeezerQuotaError("""{"data": []}"""))
+        assertFalse(MetadataEnricher.isDeezerQuotaError("not json"))
+    }
+
+    @Test
+    fun `itunes pins the US storefront upgrades artwork and seeds the album cache`() {
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server =
+            LocalHttpServer { path, out ->
+                paths.add(path)
+                when {
+                    path.startsWith("/deezer") -> writeHttpResponse(out, "200 OK", """{"data": []}""")
+                    path.startsWith("/itunes/lookup") ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "results": [
+                                {
+                                  "trackName": "Lamhay",
+                                  "artistName": "Jal -The Band",
+                                  "collectionName": "Aadat",
+                                  "trackTimeMillis": 325000,
+                                  "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg"
+                                },
+                                {
+                                  "trackName": "Ik Din",
+                                  "artistName": "Jal -The Band",
+                                  "collectionName": "Aadat",
+                                  "trackTimeMillis": 280000,
+                                  "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/other/100x100bb.jpg"
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    else ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "results": [
+                                {
+                                  "trackName": "Lamhay",
+                                  "artistName": "Jal -The Band",
+                                  "collectionName": "Aadat",
+                                  "collectionId": 999,
+                                  "trackTimeMillis": 325000,
+                                  "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg"
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                }
+            }
+
+        server.use { srv ->
+            val client = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false)
+            // The second song of the same record is answered by the album
+            // cache: zero iTunes requests for it.
+            val shared = freshCache()
+            val enriched =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = Task.TypeInfo.MetadataTrack(
+                        provider = "Spotify",
+                        title = "Lamhay",
+                        artist = "Jal -The Band",
+                    ),
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                    cache = shared,
+                    nowMs = 1_000_000L,
+                )
+            assertEquals("Aadat", enriched.album)
+            assertEquals(325_000L, enriched.durationMs)
+            assertTrue(enriched.cover.contains("1200x1200bb"))
+            assertTrue(enriched.cover.contains("https://"))
+            assertTrue(paths.any { it.startsWith("/itunes?") && it.contains("country=US") })
+            assertTrue(paths.any { it.startsWith("/itunes/lookup?id=999&entity=song") })
+
+            val fromCache =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = Task.TypeInfo.MetadataTrack(
+                        provider = "Spotify",
+                        title = "Ik Din",
+                        artist = "Jal -The Band",
+                        album = "Aadat",
+                    ),
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                    cache = shared,
+                    nowMs = 1_000_000L + 1,
+                )
+            assertEquals("Aadat", fromCache.album)
+            assertEquals(280_000L, fromCache.durationMs)
+            val itunesHits = paths.count { it.startsWith("/itunes") }
+            assertEquals(2, itunesHits)
+        }
+    }
+
+    @Test
+    fun `album cache hits expire after thirty days and misses after twenty four hours`() {
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server =
+            LocalHttpServer { path, out ->
+                paths.add(path)
+                when {
+                    path.startsWith("/deezer") -> writeHttpResponse(out, "200 OK", """{"data": []}""")
+                    else ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "results": [
+                                {
+                                  "trackName": "Lamhay",
+                                  "artistName": "Jal -The Band",
+                                  "collectionName": "Aadat",
+                                  "collectionId": 999,
+                                  "trackTimeMillis": 325000
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                }
+            }
+
+        server.use { srv ->
+            val client = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false)
+            val sharedCache = freshCache()
+            val base = 1_000_000L
+            val metadata =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Lamhay",
+                    artist = "Jal -The Band",
+                    album = "Aadat",
+                )
+            val call: (Long) -> Unit = { now ->
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = metadata,
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                    cache = sharedCache,
+                    nowMs = now,
+                )
+            }
+
+            call(base)
+            assertEquals(2, paths.count { it.startsWith("/itunes") })
+            val afterSeeding = paths.count { it.startsWith("/itunes") }
+
+            // Inside the 30 day window the album answers offline.
+            call(base + MetadataEnricher.ALBUM_HIT_TTL_MS - 1)
+            assertEquals(afterSeeding, paths.count { it.startsWith("/itunes") })
+
+            // Past it the search and the lookup re-seed the album.
+            call(base + MetadataEnricher.ALBUM_HIT_TTL_MS + 1)
+            assertEquals(afterSeeding + 2, paths.count { it.startsWith("/itunes") })
+        }
+    }
+
+    @Test
+    fun `a bare itunes miss caches for twenty four hours and errors never cache`() {
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server =
+            LocalHttpServer { path, out ->
+                paths.add(path)
+                when {
+                    path.startsWith("/deezer") -> writeHttpResponse(out, "200 OK", """{"data": []}""")
+                    else -> writeHttpResponse(out, "200 OK", """{"results": []}""")
+                }
+            }
+
+        server.use { srv ->
+            val client = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false)
+            val metadata =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Unknown Song",
+                    artist = "Unknown Artist",
+                )
+            val call: (Long, MetadataEnricher.EnrichmentCache) -> Unit = { now, cache ->
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = metadata,
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                    cache = cache,
+                    nowMs = now,
+                )
+            }
+            val base = 1_000_000L
+            val shared = freshCache()
+
+            call(base, shared)
+            assertEquals(1, paths.count { it.startsWith("/itunes") })
+            // Fresh miss: no second iTunes request within 24 h.
+            call(base + MetadataEnricher.MISS_TTL_MS - 1, shared)
+            assertEquals(1, paths.count { it.startsWith("/itunes") })
+            // Expired miss: the search runs again.
+            call(base + MetadataEnricher.MISS_TTL_MS + 1, shared)
+            assertEquals(2, paths.count { it.startsWith("/itunes") })
+
+            // Deezer quota blocks are errors: every call retries the network.
+            paths.clear()
+            val quotaServer =
+                LocalHttpServer { path, out ->
+                    paths.add(path)
+                    when {
+                        path.startsWith("/deezer") ->
+                            writeHttpResponse(out, "200 OK", """{"error": {"code": 800}}""")
+                        else -> writeHttpResponse(out, "200 OK", """{"results": []}""")
+                    }
+                }
+            quotaServer.use { qsrv ->
+                val quotaCache = freshCache()
+                repeat(2) {
+                    MetadataEnricher.enrichIfNeeded(
+                        metadata = metadata,
+                        deezerBaseUrl = "http://127.0.0.1:${qsrv.port}/deezer",
+                        deezerIsrcBaseUrl = "http://127.0.0.1:${qsrv.port}/isrc:",
+                        itunesBaseUrl = "http://127.0.0.1:${qsrv.port}/itunes",
+                        httpClient = client,
+                        enforceSsrfCheck = false,
+                        cache = quotaCache,
+                        nowMs = base,
+                    )
+                }
+                assertEquals(2, paths.count { it.startsWith("/deezer") })
+            }
+        }
+    }
+
+    @Test
+    fun `a candidate more than three seconds off the runtime is refused`() {
+        val seconds = java.util.concurrent.atomic.AtomicInteger(204)
+        val server =
+            LocalHttpServer { path, out ->
+                when {
+                    path.startsWith("/deezer") ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "data": [
+                                {
+                                  "title": "Lamhay",
+                                  "duration": ${seconds.get()},
+                                  "artist": {"name": "Jal -The Band"},
+                                  "album": {"title": "Aadat"}
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    else -> writeHttpResponse(out, "200 OK", """{"results": []}""")
+                }
+            }
+
+        server.use { srv ->
+            val client = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false)
+            val metadata =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Lamhay",
+                    artist = "Jal",
+                    durationMs = 200_000L,
+                )
+            // 204 s is 4 s off: refused, nothing is filled in.
+            val rejected =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = metadata,
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                    cache = freshCache(),
+                )
+            assertEquals(metadata, rejected)
+
+            // 202 s is 2 s off: accepted, the album fills in.
+            seconds.set(202)
+            val accepted =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = metadata,
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = client,
+                    enforceSsrfCheck = false,
+                    cache = freshCache(),
+                )
+            assertEquals("Aadat", accepted.album)
+        }
+    }
+
+    @Test
+    fun `an exact album match wins the tie break`() {
+        val server =
+            LocalHttpServer { path, out ->
+                when {
+                    path.startsWith("/deezer") ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "data": [
+                                {
+                                  "title": "Lamhay",
+                                  "duration": 200,
+                                  "artist": {"name": "Jal -The Band"},
+                                  "album": {"title": "Something Else", "cover_medium": "https://cdn.example/wrong.jpg"}
+                                },
+                                {
+                                  "title": "Lamhay",
+                                  "duration": 200,
+                                  "artist": {"name": "Jal -The Band"},
+                                  "album": {"title": "Aadat", "cover_medium": "https://cdn.example/aadat.jpg"}
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    else -> writeHttpResponse(out, "200 OK", """{"results": []}""")
+                }
+            }
+
+        server.use { srv ->
+            val enriched =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = Task.TypeInfo.MetadataTrack(
+                        provider = "Spotify",
+                        title = "Lamhay",
+                        artist = "Jal",
+                        album = "Aadat",
+                        durationMs = 200_000L,
+                    ),
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false),
+                    enforceSsrfCheck = false,
+                    cache = freshCache(),
+                )
+            assertEquals("https://cdn.example/aadat.jpg", enriched.cover)
+        }
+    }
+
+    @Test
+    fun `a slowed variant is refused like remixes and covers`() {
+        val server =
+            LocalHttpServer { path, out ->
+                when {
+                    path.startsWith("/deezer") ->
+                        writeHttpResponse(
+                            out,
+                            "200 OK",
+                            """
+                            {
+                              "data": [
+                                {
+                                  "title": "Lamhay (Slowed + Reverb)",
+                                  "duration": 200,
+                                  "artist": {"name": "Jal -The Band"},
+                                  "album": {"title": "Aadat"}
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    else -> writeHttpResponse(out, "200 OK", """{"results": []}""")
+                }
+            }
+
+        server.use { srv ->
+            val metadata =
+                Task.TypeInfo.MetadataTrack(
+                    provider = "Spotify",
+                    title = "Lamhay",
+                    artist = "Jal",
+                    durationMs = 200_000L,
+                )
+            val enriched =
+                MetadataEnricher.enrichIfNeeded(
+                    metadata = metadata,
+                    deezerBaseUrl = "http://127.0.0.1:${srv.port}/deezer",
+                    deezerIsrcBaseUrl = "http://127.0.0.1:${srv.port}/isrc:",
+                    itunesBaseUrl = "http://127.0.0.1:${srv.port}/itunes",
+                    httpClient = MetadataEnricher.buildHttpClient(1_500L, enforceSsrfDns = false),
+                    enforceSsrfCheck = false,
+                    cache = freshCache(),
+                )
+            assertEquals(metadata, enriched)
+        }
     }
 }
