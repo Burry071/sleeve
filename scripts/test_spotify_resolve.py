@@ -184,7 +184,8 @@ class SpotifyResolveTest(unittest.TestCase):
                     self.assertEqual("Bearer anon-tok-123", (headers or {}).get("Authorization"))
                     return json.dumps(api_map[req_url])
 
-                with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get):
+                with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+                     mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
                     parsed = json.loads(sleeve_spotify.resolve(url))
 
                 self.assertIsInstance(parsed, dict)
@@ -285,7 +286,7 @@ class SpotifyResolveTest(unittest.TestCase):
                 for i in range(count)
             ]
 
-        # MAX_TRACKS is now 1000, so 135 rows are returned in full.
+        # Embed capped at 100+ items without total -> v251 embed-100 degrade marks truncated=True
         html_over = _embed_html({"name": "Huge Mix", "trackList": make_items(135)})
         with mock.patch.object(sleeve_spotify, "_http_get", return_value=html_over):
             parsed = json.loads(
@@ -294,7 +295,7 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertTrue(parsed["ok"])
         self.assertEqual(135, len(parsed["tracks"]))
         self.assertEqual(135, parsed["totalTracks"])
-        self.assertFalse(parsed["truncated"])
+        self.assertTrue(parsed["truncated"])
 
         # Embed capped to 100 items with entity.total=180 -> truncated=True, totalTracks=180
         html_total = _embed_html(
@@ -309,7 +310,7 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertEqual(180, parsed_total["totalTracks"])
         self.assertTrue(parsed_total["truncated"])
 
-        # Exactly 100 tracks -> truncated=False, totalTracks=100
+        # Exactly 100 embed playlist rows -> embed-100 degrade marks truncated=True
         html_exact = _embed_html({"name": "Exact 100", "trackList": make_items(100)})
         with mock.patch.object(sleeve_spotify, "_http_get", return_value=html_exact):
             parsed_exact = json.loads(
@@ -318,7 +319,7 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertTrue(parsed_exact["ok"])
         self.assertEqual(100, len(parsed_exact["tracks"]))
         self.assertEqual(100, parsed_exact["totalTracks"])
-        self.assertFalse(parsed_exact["truncated"])
+        self.assertTrue(parsed_exact["truncated"])
 
         # Single track -> totalTracks=1, truncated=False
         html_single = _embed_html(
@@ -418,7 +419,8 @@ class SpotifyResolveTest(unittest.TestCase):
                 return _embed_html({}, token="anon-tok")
             return json.dumps(api_map[req_url])
 
-        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_anon):
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_anon), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
             pl_big = json.loads(
                 sleeve_spotify.resolve("https://open.spotify.com/playlist/PLBIG")
             )
@@ -449,6 +451,7 @@ class SpotifyResolveTest(unittest.TestCase):
             return json.dumps(api_map[req_url])
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_cc), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")), \
              mock.patch.object(
                  sleeve_spotify,
                  "_http_post_form",
@@ -544,7 +547,7 @@ class SpotifyResolveTest(unittest.TestCase):
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
              mock.patch.object(sleeve_spotify, "_uri_cache_path", return_value=os.path.join(tempfile.gettempdir(), "sleeve-test-missing", "PLLONG.json")):
-            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLLONG"))
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLLONG", mode="v250"))
 
         self.assertEqual(4, sleeve_spotify._URI_WORKERS)
         self.assertTrue(parsed["ok"])
@@ -597,7 +600,8 @@ class SpotifyResolveTest(unittest.TestCase):
                 raise urllib.error.HTTPError(req_url, 404, "Not Found", {}, None)
             raise AssertionError("unexpected url: " + req_url)
 
-        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get):
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
             legacy = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLLEGACY"))
             forbidden = json.loads(
                 sleeve_spotify.resolve("https://open.spotify.com/playlist/PLFORBIDDEN")
@@ -781,7 +785,8 @@ class SpotifyResolveTest(unittest.TestCase):
                 }
             )
 
-        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_ok):
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_ok), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
             res = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLOK"))
         self.assertTrue(res["ok"])
         self.assertEqual(1, sum(1 for u in ok_calls if "/embed/" in u))
@@ -1033,6 +1038,233 @@ class MusicSearchGateTest(unittest.TestCase):
         with mock.patch.object(sleeve_spotify, "_bootstrap_visitor_data", return_value="VIS-1"), \
              mock.patch.object(sleeve_spotify.urllib.request, "urlopen", return_value=FakeResponse()):
             self.assertEqual("[]", sleeve_spotify.music_songs("artist song"))
+
+
+def _pathfinder_body(offset, limit, total, pl_name="Pathfinder Mix"):
+    """One fetchPlaylist GraphQL page: rows [offset, offset + limit) of a total."""
+    items = []
+    for i in range(offset, min(offset + limit, total)):
+        items.append(
+            {
+                "itemV2": {
+                    "__typename": "TrackResponseWrapper",
+                    "data": {
+                        "uri": "spotify:track:TR%d" % i,
+                        "name": "Path Song %d" % i,
+                        "trackNumber": i + 1,
+                        "trackDuration": {"totalMilliseconds": 180000 + i},
+                        "artists": {"items": [{"profile": {"name": "Path Artist"}}]},
+                        "albumOfTrack": {
+                            "name": "Path Album",
+                            "coverArt": {
+                                "sources": [
+                                    {"url": "https://cover.example/%d.jpg" % i, "width": 640, "height": 640}
+                                ]
+                            },
+                        },
+                    },
+                }
+            }
+        )
+    return {
+        "data": {"playlistV2": {"name": pl_name, "content": {"totalCount": total, "items": items}}},
+    }
+
+
+class PathfinderPagerTest(unittest.TestCase):
+    def setUp(self):
+        sleeve_spotify._pathfinder_heal_state["hash"] = ""
+        sleeve_spotify._pathfinder_heal_state["failed_at"] = 0.0
+
+    def tearDown(self):
+        sleeve_spotify._pathfinder_heal_state["hash"] = ""
+        sleeve_spotify._pathfinder_heal_state["failed_at"] = 0.0
+
+    def test_pathfinder_paginates_every_page_and_skips_non_track_rows(self):
+        offsets = []
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            self.assertIn("api-partner.spotify.com/pathfinder/v1/query", url)
+            self.assertEqual("fetchPlaylist", payload["operationName"])
+            self.assertEqual("Bearer tok-1", (headers or {}).get("Authorization"))
+            offset = payload["variables"]["offset"]
+            offsets.append(offset)
+            page = _pathfinder_body(offset, 200, 205)
+            if offset == 0:
+                # An episode and a local-file row are not tracks: they are
+                # dropped, but the offset still advances past them.
+                page["data"]["playlistV2"]["content"]["items"][0] = {
+                    "itemV2": {"__typename": "EpisodeResponseWrapper"}
+                }
+                page["data"]["playlistV2"]["content"]["items"][1] = {
+                    "itemV2": {"__typename": "TrackResponseWrapper", "data": {"uri": "spotify:local:x"}}
+                }
+            return json.dumps(page)
+
+        html = _embed_html({}, token="tok-1")
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post), \
+             mock.patch.object(sleeve_spotify.time, "sleep"):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLPATH"))
+
+        self.assertTrue(parsed["ok"])
+        self.assertEqual("pathfinder", parsed["source"])
+        self.assertEqual("Pathfinder Mix", parsed["title"])
+        self.assertEqual(203, len(parsed["tracks"]))
+        self.assertEqual(203, parsed["totalTracks"])
+        self.assertFalse(parsed["truncated"])
+        self.assertEqual([0, 200], offsets)
+        self.assertEqual("Path Song 2", parsed["tracks"][0]["title"])
+        self.assertEqual("Path Song 204", parsed["tracks"][-1]["title"])
+        self.assertEqual("https://cover.example/204.jpg", parsed["tracks"][-1]["cover"])
+
+    def test_pqnf_on_every_hash_falls_back_to_the_embed_degrade(self):
+        post_calls = []
+        heal_calls = []
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            post_calls.append(payload["extensions"]["persistedQuery"]["sha256Hash"])
+            return json.dumps({"errors": [{"message": "PersistedQueryNotFound"}]})
+
+        def fake_heal():
+            heal_calls.append(1)
+            return ""
+
+        html = _embed_html(
+            {"name": "Embed Still Works", "trackList": [{"title": "E", "artists": [{"name": "A"}], "duration": 1000}]},
+            token="tok-1",
+        )
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post), \
+             mock.patch.object(sleeve_spotify, "_heal_pathfinder_hash", side_effect=fake_heal), \
+             mock.patch.object(sleeve_spotify.time, "sleep"):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLPQNF"))
+
+        self.assertTrue(parsed["ok"])
+        self.assertEqual("embed", parsed["source"])
+        self.assertEqual("Embed Still Works", parsed["title"])
+        self.assertEqual(1, len(parsed["tracks"]))
+        self.assertEqual(len(sleeve_spotify._PATHFINDER_HASHES), len(post_calls))
+        self.assertEqual([1], heal_calls)
+
+    def test_a_healed_hash_rescues_the_ring(self):
+        healed = "f" * 64
+        home_html = (
+            '<html><body><script src="https://open.spotify.com/web-player/web-player.js"></script></body></html>'
+        )
+        bundle_js = '{"queries":{"fetchPlaylist","sha256Hash":"%s"}};' % healed
+
+        def fake_get(url, headers=None):
+            if url == "https://open.spotify.com/":
+                return home_html
+            if url == "https://open.spotify.com/web-player/web-player.js":
+                return bundle_js
+            if "/embed/playlist/PLHEAL" in url:
+                return _embed_html({}, token="tok-1")
+            raise AssertionError("unexpected url: " + url)
+
+        post_calls = []
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            h = payload["extensions"]["persistedQuery"]["sha256Hash"]
+            post_calls.append(h)
+            if h == healed:
+                return json.dumps(_pathfinder_body(0, 200, 1))
+            return json.dumps({"errors": [{"extensions": {"code": "PERSISTED_QUERY_NOT_FOUND"}}]})
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post), \
+             mock.patch.object(sleeve_spotify.time, "sleep"):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLHEAL"))
+
+        self.assertTrue(parsed["ok"])
+        self.assertEqual("pathfinder", parsed["source"])
+        self.assertEqual(1, len(parsed["tracks"]))
+        self.assertEqual(healed, sleeve_spotify._pathfinder_heal_state["hash"])
+        self.assertEqual(len(sleeve_spotify._PATHFINDER_HASHES) + 1, len(post_calls))
+
+    def test_a_fatal_graphql_error_stops_the_ring_and_falls_back(self):
+        post_calls = []
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            post_calls.append(1)
+            return json.dumps({"errors": [{"message": "schema changed badly"}]})
+
+        html = _embed_html(
+            {"name": "Embed After Fatal", "trackList": [{"title": "E", "artists": [{"name": "A"}], "duration": 1000}]},
+            token="tok-1",
+        )
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post), \
+             mock.patch.object(sleeve_spotify.time, "sleep"):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLFATAL"))
+
+        self.assertTrue(parsed["ok"])
+        self.assertEqual("embed", parsed["source"])
+        # The ring stops on the first fatal error: one POST, no retries.
+        self.assertEqual(1, len(post_calls))
+
+    def test_a_missing_playlist_is_reported_as_not_found(self):
+        def fake_post(url, payload, headers=None, timeout=15):
+            return json.dumps(
+                {"data": {"playlistV2": {"__typename": "NotFound"}}}
+            )
+
+        html = _embed_html({}, token="tok-1")
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post), \
+             mock.patch.object(sleeve_spotify.time, "sleep"):
+            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLGONE"))
+
+        self.assertFalse(parsed["ok"])
+        self.assertEqual("not_found", parsed["errorCode"])
+
+    def test_embed_only_mode_never_posts_to_pathfinder(self):
+        def fake_post(url, payload, headers=None, timeout=15):
+            raise AssertionError("embed_only must not call the pathfinder endpoint")
+
+        html = _embed_html(
+            {"name": "Embed Only", "trackList": [{"title": "E", "artists": [{"name": "A"}], "duration": 1000}]},
+            token="tok-1",
+        )
+        with mock.patch.object(sleeve_spotify, "_http_get", return_value=html), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post):
+            parsed = json.loads(
+                sleeve_spotify.resolve("https://open.spotify.com/playlist/PLEMBED", mode="embed_only")
+            )
+
+        self.assertTrue(parsed["ok"])
+        self.assertEqual("embed", parsed["source"])
+        self.assertEqual(1, len(parsed["tracks"]))
+
+    def test_track_rows_that_are_not_songs_are_dropped(self):
+        self.assertIsNone(sleeve_spotify._pathfinder_track_from_row(None))
+        self.assertIsNone(sleeve_spotify._pathfinder_track_from_row({"itemV2": {"__typename": "EpisodeResponseWrapper"}}))
+        self.assertIsNone(
+            sleeve_spotify._pathfinder_track_from_row(
+                {"itemV2": {"__typename": "TrackResponseWrapper", "data": {"uri": "spotify:episode:xyz"}}}
+            )
+        )
+        row = {
+            "itemV2": {
+                "__typename": "TrackResponseWrapper",
+                "data": {
+                    "uri": "spotify:track:TR1",
+                    "name": "Song",
+                    "trackNumber": 4,
+                    "duration": {"totalMilliseconds": 9000},
+                    "artists": {"items": [{"name": "Flat Artist"}]},
+                    "albumOfTrack": {"name": "Album"},
+                },
+            }
+        }
+        dto = sleeve_spotify._pathfinder_track_from_row(row)
+        self.assertEqual("Song", dto["title"])
+        self.assertEqual("Flat Artist", dto["artist"])
+        self.assertEqual("Album", dto["album"])
+        self.assertEqual(9000, dto["durationMs"])
+        self.assertEqual(4, dto["trackNumber"])
+        self.assertEqual("TR1", dto["trackId"])
 
 if __name__ == "__main__":
     unittest.main()
