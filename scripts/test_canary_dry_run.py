@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline unit tests for .github/canary/dry_run.py and .github/workflows/extractor-canary.yml."""
+"""Offline unit tests for .github/canary/dry_run.py, the extractor canary
+workflow, and the spotify pathfinder canary workflow."""
 
 from __future__ import annotations
 
@@ -19,7 +20,6 @@ from unittest import mock
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DRY_RUN_PATH = os.path.join(_ROOT, ".github", "canary", "dry_run.py")
-_WORKFLOW_PATH = os.path.join(_ROOT, ".github", "workflows", "extractor-canary.yml")
 
 _SPEC = importlib.util.spec_from_file_location("sleeve_canary_dry_run", _DRY_RUN_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
@@ -456,6 +456,182 @@ class MockedOnlineLaneContractTest(unittest.TestCase):
             self.assertIn("anon_v1 regression", detail)
             self.assertIn("api.spotify.com", detail)
 
+    # --- sleeve-spotify-pathfinder lane ---
+
+    def _embed_page_html(self, entity, token):
+        payload = {
+            "props": {
+                "pageProps": {
+                    "status": 200,
+                    "state": {"data": {"entity": entity}, "settings": {"session": {"accessToken": token}}},
+                }
+            }
+        }
+        return (
+            '<html><body><script id="__NEXT_DATA__" type="application/json">'
+            + json.dumps(payload)
+            + "</script></body></html>"
+        )
+
+    def _pf_page(self, offset, limit, total):
+        items = []
+        for i in range(offset, min(offset + limit, total)):
+            is_lamhay = i == 7
+            items.append(
+                {
+                    "itemV2": {
+                        "__typename": "TrackResponseWrapper",
+                        "data": {
+                            "uri": "spotify:track:PF%d" % i,
+                            "name": "Lamhay" if is_lamhay else "Song %d" % i,
+                            "trackNumber": i + 1,
+                            "trackDuration": {"totalMilliseconds": 180000 + i},
+                            "artists": {"items": [{"profile": {"name": "Jal -The Band" if is_lamhay else "Artist"}}]},
+                            "albumOfTrack": {
+                                "name": "Aadat" if is_lamhay else "Album %d" % (i % 20),
+                                "coverArt": {"sources": [{"url": "https://cover.example/%d.jpg" % i, "width": 640}]},
+                            },
+                        },
+                    }
+                }
+            )
+        return {
+            "data": {
+                "playlistV2": {
+                    "name": "Pathfinder Canary Mix",
+                    "content": {"totalCount": total, "items": items},
+                }
+            }
+        }
+
+    def test_pathfinder_lane_passes_within_budget(self):
+        import sleeve_spotify
+
+        def fake_get(url, headers=None):
+            self.assertIn("/embed/playlist/", url)
+            return self._embed_page_html({}, token="canary-tok")
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            self.assertIn("api-partner.spotify.com/pathfinder/v1/query", url)
+            self.assertIn("Bearer canary-tok", (headers or {}).get("Authorization"))
+            offset = payload["variables"]["offset"]
+            return json.dumps(self._pf_page(offset, 200, dry_run.SPOTIFY_PATHFINDER_TOTAL_TRACKS))
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post):
+            status, cls, version, detail = dry_run.check_spotify_pathfinder()
+
+        self.assertEqual(dry_run.STATUS_PASS, status, detail)
+        self.assertEqual(dry_run.CLASS_OK, cls)
+        self.assertEqual("in-repo", version)
+        self.assertIn(f"page1={dry_run.SPOTIFY_PATHFINDER_TOTAL_TRACKS}/{dry_run.SPOTIFY_PATHFINDER_TOTAL_TRACKS} rows", detail)
+        self.assertIn("requests=2", detail)
+        self.assertIn("hash_live=OK", detail)
+        self.assertIn("lamhay=Aadat", detail)
+
+    def test_pathfinder_lane_warns_when_ring_retries_burn_budget(self):
+        import sleeve_spotify
+
+        post_calls = []
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            post_calls.append(payload["extensions"]["persistedQuery"]["sha256Hash"])
+            if len(post_calls) == 1:
+                return json.dumps({"errors": [{"message": "PersistedQueryNotFound"}]})
+            return json.dumps(self._pf_page(0, 200, dry_run.SPOTIFY_PATHFINDER_TOTAL_TRACKS))
+
+        with mock.patch.object(
+            sleeve_spotify, "_http_get", return_value=self._embed_page_html({}, token="canary-tok")
+        ), mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post):
+            status, cls, _, detail = dry_run.check_spotify_pathfinder()
+
+        self.assertEqual(dry_run.STATUS_WARN, status, detail)
+        self.assertEqual(dry_run.CLASS_OK, cls)
+        self.assertIn("spent 3 requests", detail)
+
+    def test_pathfinder_lane_fails_on_total_count_drift(self):
+        import sleeve_spotify
+
+        with mock.patch.object(
+            sleeve_spotify, "_http_get", return_value=self._embed_page_html({}, token="canary-tok")
+        ), mock.patch.object(
+            sleeve_spotify,
+            "_http_post_json",
+            return_value=json.dumps(self._pf_page(0, 200, dry_run.SPOTIFY_PATHFINDER_TOTAL_TRACKS - 1)),
+        ):
+            status, cls, _, detail = dry_run.check_spotify_pathfinder()
+
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+        self.assertEqual(dry_run.CLASS_SCHEMA, cls)
+        self.assertIn("totalCount drift", detail)
+
+    def test_pathfinder_lane_fails_when_the_strategy_loses_to_embed(self):
+        import sleeve_spotify
+
+        def fake_get(url, headers=None):
+            return self._embed_page_html(
+                {
+                    "name": "Embed Won",
+                    "trackList": [{"title": "E", "artists": [{"name": "A"}], "duration": 1000}],
+                },
+                token="canary-tok",
+            )
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            return json.dumps({"errors": [{"message": "field 'playlistV2' does not exist"}]})
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post):
+            status, cls, _, detail = dry_run.check_spotify_pathfinder()
+
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+        self.assertEqual(dry_run.CLASS_SCHEMA, cls)
+        self.assertIn("pathfinder strategy did not win", detail)
+        self.assertIn("embed", detail)
+
+    def test_pathfinder_lane_fails_on_hash_rotation(self):
+        import sleeve_spotify
+
+        healed = "f" * 64
+        home_html = '<html><body><script src="https://open.spotify.com/web-player/web-player.js"></script></body></html>'
+        bundle_js = '{"queries":{"fetchPlaylist","sha256Hash":"%s"}};' % healed
+
+        def fake_get(url, headers=None):
+            if url == "https://open.spotify.com/":
+                return home_html
+            if url == "https://open.spotify.com/web-player/web-player.js":
+                return bundle_js
+            return self._embed_page_html({}, token="canary-tok")
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            h = payload["extensions"]["persistedQuery"]["sha256Hash"]
+            if h == healed:
+                return json.dumps(self._pf_page(0, 200, dry_run.SPOTIFY_PATHFINDER_TOTAL_TRACKS))
+            return json.dumps({"errors": [{"message": "PersistedQueryNotFound"}]})
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post):
+            status, cls, _, detail = dry_run.check_spotify_pathfinder()
+
+        self.assertEqual(dry_run.STATUS_FAIL, status)
+        self.assertEqual(dry_run.CLASS_SCHEMA, cls)
+        self.assertIn("hash rotation", detail)
+
+    def test_pathfinder_lane_warns_on_429(self):
+        import sleeve_spotify
+
+        def fake_post(url, payload, headers=None, timeout=15):
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+        with mock.patch.object(
+            sleeve_spotify, "_http_get", return_value=self._embed_page_html({}, token="canary-tok")
+        ), mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=fake_post):
+            status, cls, _, detail = dry_run.check_spotify_pathfinder()
+
+        self.assertEqual(dry_run.STATUS_WARN, status, detail)
+        self.assertEqual(dry_run.CLASS_BOT_429, cls)
+        self.assertIn("HTTP 429", detail)
+
     def test_yt_dlp_ladder_tests_all_three_rungs_and_both_searches(self):
         calls: list[list[str]] = []
 
@@ -682,9 +858,15 @@ def unpinned_uses_entries(workflow_text: str) -> list[str]:
     return problems
 
 
-class WorkflowYamlHygieneTest(unittest.TestCase):
+class _WorkflowYamlHygieneMixin:
+    """Shared workflow-file hygiene: SHA pins, YAML shape, embedded bash."""
+
+    workflow_file = ""
+    workflow_name = ""
+
     def setUp(self):
-        with open(_WORKFLOW_PATH, encoding="utf-8") as fh:
+        self.workflow_path = os.path.join(_ROOT, ".github", "workflows", self.workflow_file)
+        with open(self.workflow_path, encoding="utf-8") as fh:
             self.raw = fh.read()
         self.lines = self.raw.splitlines()
 
@@ -693,7 +875,7 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
         for idx, line in enumerate(self.lines, 1):
             self.assertFalse(
                 line.startswith("\t"),
-                f"tab indentation at {_WORKFLOW_PATH}:{idx}",
+                f"tab indentation at {self.workflow_path}:{idx}",
             )
         # Required top-level workflow keys.
         for key in ("name:", "on:", "permissions:", "concurrency:", "jobs:"):
@@ -709,7 +891,7 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
         if yaml is not None:
             doc = yaml.safe_load(self.raw)
             self.assertIsInstance(doc, dict)
-            self.assertEqual("extractor-canary", doc.get("name"))
+            self.assertEqual(self.workflow_name, doc.get("name"))
 
     def test_all_actions_are_sha_pinned_with_no_unpinned_tags(self):
         uses_lines = [
@@ -747,31 +929,11 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
     def test_dependabot_style_40_char_sha_passes(self):
         dependabot = (
             "jobs:\n"
-            "  test:\n"
-            "    steps:\n"
+            "  test:\n    steps:\n"
             "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n"
             "      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n"
         )
         self.assertEqual([], unpinned_uses_entries(dependabot))
-
-    def test_timeouts_reporting_and_debounce_hygiene_present(self):
-        self.assertRegex(self.raw, r"(?m)^\s{4}timeout-minutes:\s*15\s*$")
-        self.assertGreaterEqual(
-            len(re.findall(r"(?m)^\s{8}timeout-minutes:\s*5\s*$", self.raw)),
-            2,
-            "expected timeout-minutes: 5 on network steps",
-        )
-        self.assertIn("--json canary-report.json", self.raw)
-        self.assertIn("--summary-md canary-summary.md", self.raw)
-        self.assertIn("GITHUB_STEP_SUMMARY", self.raw)
-        self.assertIn("retention-days: 30", self.raw)
-        self.assertIn('in:title "upstream-canary"', self.raw)
-        self.assertIn("gh run list", self.raw)
-        self.assertIn("--workflow extractor-canary.yml", self.raw)
-        self.assertIn("--limit 2", self.raw)
-        self.assertIn("--json conclusion", self.raw)
-        self.assertIn("IMPORT_ERROR", self.raw)
-        self.assertIn("SCHEMA_BREAK", self.raw)
 
     def test_embedded_bash_scripts_pass_bash_n_syntax_check(self):
         # Extract every multiline `run: |` block and validate syntax with `bash -n`.
@@ -801,7 +963,7 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
                 i += 1
             blocks.append("\n".join(block_lines) + "\n")
 
-        self.assertGreaterEqual(len(blocks), 4)
+        self.assertGreaterEqual(len(blocks), 3)
         for idx, script in enumerate(blocks):
             with self.subTest(block_index=idx):
                 proc = subprocess.run(
@@ -816,6 +978,66 @@ class WorkflowYamlHygieneTest(unittest.TestCase):
                     proc.returncode,
                     f"bash -n failed for run block #{idx}:\n{proc.stderr}\nSCRIPT:\n{script}",
                 )
+
+
+class WorkflowYamlHygieneTest(_WorkflowYamlHygieneMixin, unittest.TestCase):
+    workflow_file = "extractor-canary.yml"
+    workflow_name = "extractor-canary"
+
+    def test_timeouts_reporting_and_debounce_hygiene_present(self):
+        self.assertRegex(self.raw, r"(?m)^\s{4}timeout-minutes:\s*15\s*$")
+        self.assertGreaterEqual(
+            len(re.findall(r"(?m)^\s{8}timeout-minutes:\s*5\s*$", self.raw)),
+            2,
+            "expected timeout-minutes: 5 on network steps",
+        )
+        self.assertIn("--json canary-report.json", self.raw)
+        self.assertIn("--summary-md canary-summary.md", self.raw)
+        self.assertIn("GITHUB_STEP_SUMMARY", self.raw)
+        self.assertIn("retention-days: 30", self.raw)
+        self.assertIn('in:title "upstream-canary"', self.raw)
+        self.assertIn("gh run list", self.raw)
+        self.assertIn("--workflow extractor-canary.yml", self.raw)
+        self.assertIn("--limit 2", self.raw)
+        self.assertIn("--json conclusion", self.raw)
+        self.assertIn("IMPORT_ERROR", self.raw)
+        self.assertIn("SCHEMA_BREAK", self.raw)
+
+
+class PathfinderWorkflowYamlHygieneTest(_WorkflowYamlHygieneMixin, unittest.TestCase):
+    workflow_file = "spotify-pathfinder-canary.yml"
+    workflow_name = "spotify-pathfinder-canary"
+
+    def test_schedule_budget_and_issue_prefix_present(self):
+        self.assertIn('cron: "30 5 * * 2,5"', self.raw)
+        self.assertIn("--only sleeve-spotify-pathfinder", self.raw)
+        self.assertIn("--json canary-report.json", self.raw)
+        self.assertIn("--summary-md canary-summary.md", self.raw)
+        self.assertIn("GITHUB_STEP_SUMMARY", self.raw)
+        self.assertIn("retention-days: 30", self.raw)
+        self.assertRegex(self.raw, r"(?m)^\s{4}timeout-minutes:\s*10\s*$")
+        self.assertRegex(self.raw, r"(?m)^\s{8}timeout-minutes:\s*5\s*$")
+        self.assertIn("SCHEMA_BREAK", self.raw)
+
+    def test_issue_prefix_never_touches_the_upstream_canary_issue(self):
+        self.assertIn('in:title "canary: spotify pathfinder"', self.raw)
+        self.assertNotIn('in:title "upstream-canary"', self.raw)
+        # The alert body talks hash rotation, not extractor lanes.
+        self.assertIn("persisted-query", self.raw)
+
+    def test_no_secrets_and_no_release_job(self):
+        self.assertNotIn("secrets.", self.raw)
+        self.assertNotIn("make-release", self.raw)
+        self.assertNotIn("release.yml", self.raw)
+        # Only the three standard low-risk actions are used.
+        actions = {
+            _USES_LINE_RE.match(line.strip()).group("action")  # type: ignore[union-attr]
+            for line in self.lines
+            if re.match(r"^\s*-?\s*uses:\s+", line)
+        }
+        self.assertEqual(
+            {"actions/checkout", "actions/setup-python", "actions/upload-artifact"}, actions
+        )
 
 class YtDlpMusicSearchProbeTest(unittest.TestCase):
     """The production music probe is the music.youtube.com search page the app fetches."""

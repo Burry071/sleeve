@@ -59,6 +59,13 @@ SPOTIFY_PLAYLIST_ID = "37i9dQZF1DXcBWIGoYBM5M"
 SPOTIFY_PLAYLIST_URL = f"https://open.spotify.com/playlist/{SPOTIFY_PLAYLIST_ID}"
 SPOTIFY_TRACK_ID = "4cOdK2wGLETKBW3PvgPWqT"
 SPOTIFY_TRACK_URL = f"https://open.spotify.com/track/{SPOTIFY_TRACK_ID}"
+# A fixed 111-track playlist: one pathfinder page of 200 covers it whole,
+# so the lane can prove pagination works without spending a second page.
+SPOTIFY_PATHFINDER_PLAYLIST_ID = "4zB1bzB7TuVvDhVtvCXlI4"
+SPOTIFY_PATHFINDER_PLAYLIST_URL = (
+    f"https://open.spotify.com/playlist/{SPOTIFY_PATHFINDER_PLAYLIST_ID}"
+)
+SPOTIFY_PATHFINDER_TOTAL_TRACKS = 111
 AUDIBLE_LETTER_URL = "https://www.audible.com/pd/B002V1OF70"
 AUDIBLE_NUMERIC_URL = "https://www.audible.com/pd/1705047572"
 IG_PUBLIC_URL = "https://www.instagram.com/p/C8xYz9wO_1A/"
@@ -1003,6 +1010,199 @@ def check_spotify() -> tuple[str, str, str, str]:
 
 
 # ---------------------------------------------------------------------------
+# Lane 6b: sleeve-spotify-pathfinder (online, blocking)
+# ---------------------------------------------------------------------------
+
+_PATHFINDER_BUDGET_HAPPY_REQS = 2
+_PATHFINDER_BUDGET_MAX_REQS = 5
+_PATHFINDER_ALBUM_COVERAGE_MIN = 0.9
+
+
+def check_spotify_pathfinder() -> tuple[str, str, str, str]:
+    """One pathfinder page must carry a whole small playlist.
+
+    Budget: the happy path spends exactly 2 requests (the embed page for
+    the session token and one pathfinder POST for page 1); 5 requests is
+    the hard ceiling (ring retries included). Hash rotation or GraphQL
+    schema drift fails with SCHEMA_BREAK; 429/403/5xx/timeouts warn and
+    keep the exit code at 0, like any other upstream hiccup.
+    """
+    import sleeve_spotify
+
+    touched: list[str] = []
+    http_status = {"code": 0}
+    timed_out = {"value": False}
+    healed = {"value": False}
+    real_get = sleeve_spotify._http_get
+    real_post_json = sleeve_spotify._http_post_json
+    real_post_form = sleeve_spotify._http_post_form
+    real_heal = sleeve_spotify._heal_pathfinder_hash
+
+    def spy_get(url, headers=None):
+        touched.append(url)
+        return real_get(url, headers)
+
+    def spy_post_json(url, payload, headers=None, timeout=15):
+        touched.append(url)
+        try:
+            return real_post_json(url, payload, headers, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            http_status["code"] = exc.code
+            raise
+        except (TimeoutError, socket.timeout):
+            timed_out["value"] = True
+            raise
+
+    def spy_post_form(url, fields, timeout=15):
+        touched.append(url)
+        return real_post_form(url, fields, timeout=timeout)
+
+    def spy_heal():
+        healed["value"] = True
+        return real_heal()
+
+    sleeve_spotify._http_get = spy_get
+    sleeve_spotify._http_post_json = spy_post_json
+    sleeve_spotify._http_post_form = spy_post_form
+    sleeve_spotify._heal_pathfinder_hash = spy_heal
+    try:
+        payload = json.loads(sleeve_spotify.resolve(SPOTIFY_PATHFINDER_PLAYLIST_URL))
+    finally:
+        sleeve_spotify._http_get = real_get
+        sleeve_spotify._http_post_json = real_post_json
+        sleeve_spotify._http_post_form = real_post_form
+        sleeve_spotify._heal_pathfinder_hash = real_heal
+
+    def warn_or_fail(raw_err: str) -> tuple[str, str, str, str]:
+        cls = classify_error(raw_err)
+        if cls in (CLASS_BOT_429, CLASS_HTTP_403, CLASS_TIMEOUT):
+            return STATUS_WARN, cls, "in-repo", f"pathfinder degraded: {raw_err}"
+        return STATUS_FAIL, cls, "in-repo", f"pathfinder: {raw_err}"
+
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        raw_err = str(payload.get("error") or "resolve returned no payload") if isinstance(payload, dict) else "resolve returned no payload"
+        if timed_out["value"] or http_status["code"] in (429, 403) or 500 <= http_status["code"] < 600:
+            cls = (
+                CLASS_BOT_429
+                if http_status["code"] == 429
+                else (CLASS_HTTP_403 if http_status["code"] == 403 else CLASS_TIMEOUT)
+            )
+            return STATUS_WARN, cls, "in-repo", f"pathfinder degraded: HTTP {http_status['code'] or 'timeout'}: {raw_err}"
+        return warn_or_fail(raw_err)
+
+    # A 5xx during the pathfinder POST degrades to the embed fallback; the
+    # payload still resolves, but the lane must warn, not pass silently.
+    if payload.get("source") != "pathfinder":
+        if timed_out["value"] or http_status["code"]:
+            cls = (
+                CLASS_BOT_429
+                if http_status["code"] == 429
+                else (CLASS_HTTP_403 if http_status["code"] == 403 else CLASS_TIMEOUT)
+            )
+            return (
+                STATUS_WARN,
+                cls,
+                "in-repo",
+                f"pathfinder degraded to {payload.get('source')}: HTTP {http_status['code'] or 'timeout'}",
+            )
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder strategy did not win: source={payload.get('source')!r}",
+        )
+
+    # A healed ring has already burned its extra requests, so diagnose
+    # rotation before the budget ceiling.
+    if healed["value"]:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            "pathfinder hash rotation: every pinned sha256Hash answered PersistedQueryNotFound",
+        )
+
+    # Budget: 2 requests on the happy path, 5 hard max, page 1 only.
+    embed_track_hits = [u for u in touched if "/embed/track/" in u]
+    if embed_track_hits:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder budget break: {len(embed_track_hits)} /embed/track request(s)",
+        )
+    if len(touched) > _PATHFINDER_BUDGET_MAX_REQS:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder budget break: {len(touched)} requests (max {_PATHFINDER_BUDGET_MAX_REQS})",
+        )
+
+    tracks = payload.get("tracks") or []
+    total = payload.get("totalTracks")
+    if payload.get("truncated"):
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder page 1 truncated the playlist: {len(tracks)}/{total}",
+        )
+    if not isinstance(total, int) or total != SPOTIFY_PATHFINDER_TOTAL_TRACKS:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder totalCount drift: expected {SPOTIFY_PATHFINDER_TOTAL_TRACKS}, got {total!r}",
+        )
+    if len(tracks) != total:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder rows != totalCount: {len(tracks)} != {total}",
+        )
+
+    with_album = sum(1 for t in tracks if isinstance(t, dict) and t.get("album"))
+    coverage = with_album / len(tracks) if tracks else 0.0
+    if coverage < _PATHFINDER_ALBUM_COVERAGE_MIN:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder album coverage {coverage:.0%} below {_PATHFINDER_ALBUM_COVERAGE_MIN:.0%}",
+        )
+
+    if len(touched) != _PATHFINDER_BUDGET_HAPPY_REQS:
+        return (
+            STATUS_WARN,
+            CLASS_OK,
+            "in-repo",
+            f"pathfinder resolved but spent {len(touched)} requests (happy budget {_PATHFINDER_BUDGET_HAPPY_REQS})",
+        )
+
+    lamhay = next((t for t in tracks if t.get("title") == "Lamhay"), None)
+    lamhay_note = ""
+    if lamhay is not None and lamhay.get("album") != "Aadat":
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"pathfinder row drift: Lamhay album={lamhay.get('album')!r}, expected 'Aadat'",
+        )
+    if lamhay is not None:
+        lamhay_note = ", lamhay=Aadat"
+
+    return (
+        STATUS_PASS,
+        CLASS_OK,
+        "in-repo",
+        f"page1={len(tracks)}/{total} rows, album={coverage:.0%}, "
+        f"requests={len(touched)}, hash_live=OK{lamhay_note}",
+    )
+
+
+# ---------------------------------------------------------------------------
 # Lane 7: sleeve-audible (offline gate + online ASIN resolve, blocking)
 # ---------------------------------------------------------------------------
 
@@ -1298,7 +1498,7 @@ def collect_versions(offline_only: bool) -> dict[str, str]:
     return versions
 
 
-def run_all(offline_only: bool = False) -> tuple[dict[str, object], int]:
+def run_all(offline_only: bool = False, only: str = "") -> tuple[dict[str, object], int]:
     lane_specs: list[tuple[str, str, object]] = [
         ("manifest-integrity", TIER_BLOCKING, check_manifest_integrity),
         ("sleeve-segmented-http", TIER_BLOCKING, check_segmented_http),
@@ -1314,6 +1514,7 @@ def run_all(offline_only: bool = False) -> tuple[dict[str, object], int]:
             [
                 ("yt-dlp-ladder", TIER_BLOCKING, check_yt_dlp_ladder),
                 ("sleeve-spotify", TIER_BLOCKING, check_spotify),
+                ("sleeve-spotify-pathfinder", TIER_BLOCKING, check_spotify_pathfinder),
             ]
         )
     lane_specs.append(
@@ -1330,6 +1531,14 @@ def run_all(offline_only: bool = False) -> tuple[dict[str, object], int]:
                 ("reddit-json", TIER_ADVISORY, check_reddit_json),
             ]
         )
+
+    if only:
+        # Dedicated workflows (spotify-pathfinder-canary) run a single lane:
+        # the other lanes would fail on their missing tooling or spend
+        # upstream budget for nothing.
+        lane_specs = [spec for spec in lane_specs if spec[0] == only]
+        if not lane_specs:
+            raise SystemExit(f"unknown lane: {only}")
 
     records: list[dict[str, object]] = []
     for name, tier, fn in lane_specs:
@@ -1368,9 +1577,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run only offline/local-server lanes without live internet access.",
     )
+    parser.add_argument(
+        "--only",
+        dest="only_lane",
+        default="",
+        help="Run a single lane by name (for example sleeve-spotify-pathfinder).",
+    )
     args = parser.parse_args(argv)
 
-    report, exit_code = run_all(offline_only=args.offline_only)
+    report, exit_code = run_all(offline_only=args.offline_only, only=args.only_lane)
 
     if args.json_path:
         parent = os.path.dirname(os.path.abspath(args.json_path))
