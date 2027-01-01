@@ -19,6 +19,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -31,6 +32,17 @@ internal object Nm3u8TransferEngine : TransferEngine {
     internal const val MIN_FREE_DISK_BYTES = 500L * 1024L * 1024L
     private const val DISK_CHECK_INTERVAL_MS = 5_000L
 
+    /** Idle time without stdout output before a non-live download is aborted. */
+    internal const val STALL_WATCHDOG_MS = 25_000L
+
+    /** Grace period the stall watchdog gives destroy() before destroying forcibly. */
+    internal const val STALL_DESTROY_GRACE_MS = 3_000L
+
+    /** Grace period cancel gives destroy() before destroying forcibly. */
+    internal const val CANCEL_DESTROY_GRACE_MS = 3_000L
+
+    private const val WATCHDOG_POLL_MS = 1_000L
+
     /** Live N_m3u8DL-RE processes by task id, so cancel can kill them. */
     private val processes = ConcurrentHashMap<String, Process>()
 
@@ -40,7 +52,68 @@ internal object Nm3u8TransferEngine : TransferEngine {
     /** @return true when a running N_m3u8DL-RE process was terminated. */
     fun cancel(taskId: String): Boolean {
         pausedTasks.remove(taskId)
-        return (processes.remove(taskId)?.also { it.destroy() }) != null
+        val killed = cancelProcess(taskId, processes.remove(taskId))
+        if (killed) {
+            Log.i(TRANSFER_TAG, "N_m3u8DL-RE cancelled task ${taskIdForLog(taskId)}")
+        }
+        return killed
+    }
+
+    /** Testable seam behind [cancel]: escalates destroy when [process] refuses to die. */
+    internal fun cancelProcess(taskId: String, process: Process?): Boolean {
+        if (process == null) return false
+        destroyEscalating(process, CANCEL_DESTROY_GRACE_MS)
+        return true
+    }
+
+    /**
+     * Terminates [process]: first a cooperative destroy, then, when still alive
+     * after [graceMs], a forced kill. A plain destroy is not enough on its own:
+     * N_m3u8DL-RE ignores a soft kill while a segment fetch is wedged, and a
+     * cancelled task that keeps downloading stays on the network and can later
+     * reopen as Downloaded even though the user asked to stop it.
+     */
+    internal fun destroyEscalating(process: Process, graceMs: Long) {
+        runCatching { process.destroy() }
+        if (
+            ProcessCompat.isAlive(process) &&
+                !runCatching { ProcessCompat.waitFor(process, graceMs, TimeUnit.MILLISECONDS) }
+                    .getOrDefault(false)
+        ) {
+            ProcessCompat.destroyForcibly(process)
+        }
+    }
+
+    /**
+     * Starts a daemon thread that terminates [process] when no stdout line has
+     * been seen for [stallThresholdMs]: first a cooperative destroy, then a
+     * forced kill after [stallGraceMs]. [onStall] runs once from the watchdog
+     * thread after the kill; callers use it to log and raise a failover flag.
+     * Live recordings never get a watchdog: they legitimately sit silent
+     * between segments and their own disk-check loop owns the kill switch.
+     */
+    internal fun startStallWatchdog(
+        process: Process,
+        lastActivityMs: AtomicLong,
+        stallThresholdMs: Long = STALL_WATCHDOG_MS,
+        stallGraceMs: Long = STALL_DESTROY_GRACE_MS,
+        onStall: () -> Unit,
+    ): Thread {
+        val thread =
+            Thread {
+                while (ProcessCompat.isAlive(process)) {
+                    val idleMs = System.currentTimeMillis() - lastActivityMs.get()
+                    if (idleMs >= stallThresholdMs) {
+                        destroyEscalating(process, stallGraceMs)
+                        onStall()
+                        break
+                    }
+                    if (runCatching { Thread.sleep(WATCHDOG_POLL_MS) }.isFailure) break
+                }
+            }
+        thread.isDaemon = true
+        thread.name = "nm3u8-stall-watchdog"
+        return thread
     }
 
     /**
@@ -523,11 +596,34 @@ internal object Nm3u8TransferEngine : TransferEngine {
             var lastDiskCheckMs = System.currentTimeMillis()
             var abortedLowDisk = false
 
+            // Kills the process when it stops producing output. A wedged
+            // segment fetch used to leave the progress card frozen forever
+            // with no failover to yt-dlp.
+            val lastActivityMs = AtomicLong(System.currentTimeMillis())
+            var stallAborted = false
+            val watchdog =
+                if (isLiveRecording) {
+                    null
+                } else {
+                    startStallWatchdog(
+                        process = process,
+                        lastActivityMs = lastActivityMs,
+                        onStall = {
+                            Log.w(
+                                TRANSFER_TAG,
+                                "N_m3u8DL-RE stalled: no output for ${STALL_WATCHDOG_MS / 1000}s, terminated",
+                            )
+                            stallAborted = true
+                        },
+                    ).also { it.start() }
+                }
+
             process.inputStream.bufferedReader().useLines { lines ->
                 for (rawLine in lines) {
+                    lastActivityMs.set(System.currentTimeMillis())
                     // The tool may echo its arguments, --custom-proxy included.
                     val line = GuardProxy.redact(rawLine)
-                    val percent = Regex("\\[(\\d{1,3}(?:\\.\\d+)?)%").find(line)
+                    val percent = NM3U8_PERCENT_REGEX.find(line)
                     if (percent != null) {
                         val pct = percent.groupValues[1].toFloatOrNull() ?: 0f
                         GhostEngine.publishProgress(parseNm3u8LineProgress(taskId, line, pct))
@@ -568,6 +664,18 @@ internal object Nm3u8TransferEngine : TransferEngine {
                 } else {
                     runCatching { process.waitFor() }.getOrDefault(-1)
                 }
+            watchdog?.join(1_000L)
+            if (stallAborted && code != 0) {
+                // A watchdog kill shows up here as a non-zero exit: hand the
+                // task to yt-dlp instead of reporting it as a failed download.
+                // A code of 0 means the process actually finished despite the
+                // silent stretch, so the produced file stays authoritative.
+                Log.w(
+                    TRANSFER_TAG,
+                    "N_m3u8DL-RE stalled for ${STALL_WATCHDOG_MS / 1000}s with no output, falling back to yt-dlp",
+                )
+                return null
+            }
             if (pausedTasks.contains(taskId)) {
                 Log.i(TRANSFER_TAG, "N_m3u8DL-RE paused; keeping temporary files for resume")
                 return Result.failure(CancellationException("N_m3u8DL-RE paused"))
@@ -672,13 +780,28 @@ internal object Nm3u8TransferEngine : TransferEngine {
 
     internal const val ENGINE_NAME = "N_m3u8DL-RE"
 
+    /**
+     * Progress percent on an N_m3u8DL-RE status line. Real N_m3u8DL-RE builds
+     * print a bare ` 40.2% 249.9MB/621.2MB 1.31MB/s 00:04:39` with no brackets;
+     * the old bracket-only pattern missed them, so the card showed a blank
+     * wavy bar until the download suddenly finished. The bracketed legacy
+     * shape still matches because the pattern only looks for the number.
+     */
+    internal val NM3U8_PERCENT_REGEX = Regex("""(\d{1,3}(?:\.\d+)?)\s*%""")
+
     private val NM3U8_BYTES_SPEED_REGEX =
         Regex(
-            """([0-9.]+\s*[KMGTP]?i?B)\s*/\s*([0-9.]+\s*[KMGTP]?i?B)(?:\s+([0-9.]+\s*[KMGTP]?i?B)/s)?""",
+            """([0-9.]+\s*[KMGTP]?i?B)\s*/\s*([0-9.]+\s*[KMGTP]?i?B)(?:\s+([0-9.]+\s*[KMGTP]?i?B)\s*/\s*s)?""",
             RegexOption.IGNORE_CASE,
         )
 
-    /** Parse one N_m3u8DL-RE stdout status line into an [GhostEngine.EngineProgress] snapshot. */
+    /**
+     * Parse one N_m3u8DL-RE stdout status line into an [GhostEngine.EngineProgress]
+     * snapshot: percent from the caller, downloaded/total bytes and speed from
+     * the line. The UI derives the remaining-time label from bytes plus speed,
+     * so byte-level parity with the yt-dlp card is all a manifest download
+     * needs for a matching progress readout.
+     */
     internal fun parseNm3u8LineProgress(
         taskId: String,
         line: String,
