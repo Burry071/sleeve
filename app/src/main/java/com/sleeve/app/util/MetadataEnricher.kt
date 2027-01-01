@@ -7,6 +7,7 @@ import java.net.URLEncoder
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -25,6 +26,14 @@ import okhttp3.Request
  * with a short timeout and zero retries to fill missing matching fields
  * (`isrc`, `album`, `durationMs`, `cover`) without overwriting existing
  * catalogue values or holding a track when any network lookup fails.
+ *
+ * Search queries are title first (Deezer buries South Asian and Pakistani
+ * songs behind a leading artist name), iTunes pins the US storefront and
+ * rewrites its 100px artwork to 1200px. An iTunes hit seeds an album cache
+ * (30 d) via the lookup endpoint so later songs of the same record enrich
+ * offline; a bare miss caches for 24 h; errors and Deezer quota blocks
+ * (HTTP 200 with error.code 800/4) never cache. One track's whole
+ * enrichment must finish inside [TRACK_DEADLINE_MS].
  */
 internal object MetadataEnricher {
 
@@ -32,6 +41,11 @@ internal object MetadataEnricher {
     internal const val DEEZER_ISRC_URL = "https://api.deezer.com/track/isrc:"
     internal const val ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
     internal const val REQUEST_TIMEOUT_MS = 3_500L
+    /** One track's whole enrichment (identity lookup + both search legs) fits in this. */
+    internal const val TRACK_DEADLINE_MS = 6_000L
+    /** A seeded album answers for 30 days; a bare search miss for 24 hours. */
+    internal const val ALBUM_HIT_TTL_MS = 30L * 24 * 3_600 * 1_000
+    internal const val MISS_TTL_MS = 24L * 3_600 * 1_000
     private const val MAX_RESULTS = 5
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -61,7 +75,35 @@ internal object MetadataEnricher {
         val durationMs: Long = 0L,
         val cover: String = "",
         val isrc: String = "",
+        /** iTunes collectionId, 0 for non-iTunes candidates. */
+        val collectionId: Long = 0L,
     )
+
+    /** Albums and misses seen by the text-search legs. Errors are never cached. */
+    internal interface EnrichmentCache {
+        fun get(key: String): CacheEntry?
+
+        fun put(key: String, entry: CacheEntry)
+    }
+
+    internal data class CacheEntry(
+        val candidates: List<Candidate>,
+        val cachedAtMs: Long,
+        val miss: Boolean = false,
+    )
+
+    /** The process-wide cache the real app uses; tests inject their own. */
+    internal class MemoryCache : EnrichmentCache {
+        private val entries = ConcurrentHashMap<String, CacheEntry>()
+
+        override fun get(key: String): CacheEntry? = entries[key]
+
+        override fun put(key: String, entry: CacheEntry) {
+            entries[key] = entry
+        }
+    }
+
+    private val defaultCache: EnrichmentCache = MemoryCache()
 
     private val DEEZER_ISRC_FORMAT = Regex("^[A-Za-z0-9]+$")
 
@@ -92,10 +134,15 @@ internal object MetadataEnricher {
         itunesBaseUrl: String = ITUNES_SEARCH_URL,
         httpClient: OkHttpClient = defaultHttpClient,
         enforceSsrfCheck: Boolean = true,
+        cache: EnrichmentCache = defaultCache,
+        nowMs: Long = System.currentTimeMillis(),
+        trackDeadlineMs: Long = TRACK_DEADLINE_MS,
     ): Task.TypeInfo.MetadataTrack {
         if (!needsEnrichment(metadata)) return metadata
 
         var current = metadata
+        val startedAtMs = System.currentTimeMillis()
+        fun deadlineReached() = System.currentTimeMillis() - startedAtMs >= trackDeadlineMs
 
         // A bare ISRC is an identity, not a search term: one Deezer lookup pins
         // the exact release (album, runtime) without any text matching, and its
@@ -119,26 +166,107 @@ internal object MetadataEnricher {
         // missing (or there was no ISRC to look up at all).
         if (current.isrc.isBlank() || needsFollowUp(current)) {
             val primaryArtist = extractArtists(current.artist).firstOrNull().orEmpty()
-            val query = listOf(primaryArtist, current.title).filter { it.isNotBlank() }.joinToString(" ").trim()
+            // Title first: Deezer ranks a leading artist name above the song in
+            // South Asian and Pakistani catalogues, which buried tracks like
+            // Jal's Lamhay or Mansoor Ali Malangi's work. The title carries the
+            // match, the artist only narrows it.
+            val query = listOf(current.title, primaryArtist).filter { it.isNotBlank() }.joinToString(" ").trim()
             if (query.isNotBlank()) {
-                val deezerUrl = buildDeezerUrl(deezerBaseUrl, query)
-                val deezerCandidates =
-                    fetchJson(deezerUrl, httpClient, enforceSsrfCheck)?.let(::parseDeezerCandidates).orEmpty()
-                pickBestCandidate(current, deezerCandidates)?.let { match ->
-                    current = mergeMissingFields(current, match)
+                if (!deadlineReached()) {
+                    val deezerBody = fetchJson(buildDeezerUrl(deezerBaseUrl, query), httpClient, enforceSsrfCheck)
+                    // An HTTP 200 carrying an error object is a Deezer quota
+                    // block (code 800) or a rejected IP (code 4): transient,
+                    // so the empty result is never cached as a miss.
+                    if (deezerBody != null && !isDeezerQuotaError(deezerBody)) {
+                        pickBestCandidate(current, parseDeezerCandidates(deezerBody))?.let { match ->
+                            current = mergeMissingFields(current, match)
+                        }
+                    }
                 }
 
-                if (needsFollowUp(current)) {
-                    val itunesUrl = buildItunesUrl(itunesBaseUrl, query)
-                    val itunesCandidates =
-                        fetchJson(itunesUrl, httpClient, enforceSsrfCheck)?.let(::parseItunesCandidates).orEmpty()
-                    pickBestCandidate(current, itunesCandidates)?.let { match ->
-                        current = mergeMissingFields(current, match)
-                    }
+                if (needsFollowUp(current) && !deadlineReached()) {
+                    current =
+                        enrichViaItunes(
+                            current,
+                            itunesBaseUrl,
+                            query,
+                            cache,
+                            nowMs,
+                            httpClient,
+                            enforceSsrfCheck,
+                        )
                 }
             }
         }
 
+        return current
+    }
+
+    /**
+     * The iTunes leg, behind the album cache. A seeded album answers offline;
+     * a fresh miss (24 h) skips the search entirely; errors cache nothing.
+     */
+    private fun enrichViaItunes(
+        metadata: Task.TypeInfo.MetadataTrack,
+        itunesBaseUrl: String,
+        query: String,
+        cache: EnrichmentCache,
+        nowMs: Long,
+        httpClient: OkHttpClient,
+        enforceSsrfCheck: Boolean,
+    ): Task.TypeInfo.MetadataTrack {
+        var current = metadata
+        if (current.album.isNotBlank()) {
+            val albumEntry = cache.get("album:" + normalizeText(current.album))
+            if (albumEntry != null && !albumEntry.miss && nowMs - albumEntry.cachedAtMs <= ALBUM_HIT_TTL_MS) {
+                pickBestCandidate(current, albumEntry.candidates)?.let { match ->
+                    current = mergeMissingFields(current, match)
+                }
+                return current
+            }
+        }
+        val missKey = "miss:" + normalizeText(query)
+        val missEntry = cache.get(missKey)
+        if (missEntry != null && missEntry.miss && nowMs - missEntry.cachedAtMs <= MISS_TTL_MS) {
+            return current
+        }
+
+        val searchBody = fetchJson(buildItunesUrl(itunesBaseUrl, query), httpClient, enforceSsrfCheck)
+        val searchCandidates = searchBody?.let(::parseItunesCandidates).orEmpty()
+        val best = pickBestCandidate(current, searchCandidates)
+        if (best == null) {
+            if (searchBody != null) {
+                // A body that parsed to nothing is a real miss; a failed or
+                // malformed request is an error and never caches.
+                cache.put(missKey, CacheEntry(emptyList(), nowMs, miss = true))
+            }
+            return current
+        }
+        current = mergeMissingFields(current, best)
+
+        // Seed the album cache with the record's own track list, so the next
+        // song of the same album enriches without touching the network.
+        val seeded =
+            if (best.collectionId > 0L) {
+                fetchJson(
+                    buildItunesLookupUrl(itunesBaseUrl, best.collectionId),
+                    httpClient,
+                    enforceSsrfCheck,
+                )?.let(::parseItunesCandidates).orEmpty()
+            } else {
+                emptyList()
+            }
+        val albumCandidates = seeded.ifEmpty { searchCandidates }
+        if (albumCandidates.isNotEmpty()) {
+            val entry = CacheEntry(albumCandidates, nowMs)
+            if (best.collectionId > 0L) {
+                cache.put("albumid:" + best.collectionId, entry)
+            }
+            val albumName = current.album.ifBlank { best.album }
+            if (albumName.isNotBlank()) {
+                cache.put("album:" + normalizeText(albumName), entry)
+            }
+        }
         return current
     }
 
@@ -160,7 +288,26 @@ internal object MetadataEnricher {
 
     internal fun buildItunesUrl(baseUrl: String, query: String): String {
         val separator = if ('?' in baseUrl) '&' else '?'
-        return "$baseUrl${separator}term=${urlEncode(query)}&media=music&entity=song&limit=$MAX_RESULTS"
+        return "$baseUrl${separator}term=${urlEncode(query)}&media=music&entity=song&limit=$MAX_RESULTS&country=US"
+    }
+
+    /** The full track list of one album, used to seed the album cache. */
+    internal fun buildItunesLookupUrl(baseUrl: String, collectionId: Long): String =
+        "$baseUrl/lookup?id=$collectionId&entity=song"
+
+    /**
+     * Deezer answers HTTP 200 with an error object when this IP is over its
+     * quota (code 800) or rejected (code 4). Transient by nature: callers
+     * must not cache the empty result as a miss.
+     */
+    internal fun isDeezerQuotaError(body: String): Boolean {
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return false
+        val error = obj["error"] as? JsonObject ?: return false
+        val code =
+            error["code"]?.jsonPrimitive?.longOrNull
+                ?: error["code"]?.jsonPrimitive?.contentOrNull?.trim()?.toLongOrNull()
+                ?: return false
+        return code == 800L || code == 4L
     }
 
     private fun urlEncode(value: String): String =
@@ -268,9 +415,11 @@ internal object MetadataEnricher {
             val artist = obj["artistName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val album = obj["collectionName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val durationMs = (obj["trackTimeMillis"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
+            val collectionId = obj["collectionId"]?.jsonPrimitive?.longOrNull ?: 0L
             val cover =
                 obj["artworkUrl100"]?.jsonPrimitive?.contentOrNull?.trim()
                     ?.takeIf(::isSafeHttpsUrl)
+                    ?.replace("100x100bb", "1200x1200bb")
                     .orEmpty()
             Candidate(
                 title = title,
@@ -279,6 +428,7 @@ internal object MetadataEnricher {
                 durationMs = durationMs,
                 cover = cover,
                 isrc = "",
+                collectionId = collectionId,
             )
         }
     }
@@ -322,14 +472,26 @@ internal object MetadataEnricher {
         if (!titlesMatch(metadata.title, candidate.title)) return null
         if (!artistsMatch(metadata.artist, candidate.artist)) return null
         if (metadata.durationMs > 0L && candidate.durationMs > 0L) {
-            val toleranceMs = maxOf(6_000L, minOf(15_000L, metadata.durationMs / 10L))
-            if (abs(metadata.durationMs - candidate.durationMs) > toleranceMs) return null
+            // Strict +-3 s: these candidates carry no ISRC, and an upload
+            // further from the catalogue runtime is a different recording.
+            if (abs(metadata.durationMs - candidate.durationMs) > 3_000L) return null
         }
 
         var score = 0.0
         if (normalizeText(metadata.title) == normalizeText(candidate.title)) score += 40.0 else score += 20.0
         if (candidate.isrc.isNotBlank()) score += 30.0
-        if (candidate.album.isNotBlank()) score += 10.0
+        if (candidate.album.isNotBlank()) {
+            // Album tie-break: an exact record match outranks a same-song
+            // candidate from a different release.
+            score +=
+                if (metadata.album.isNotBlank() &&
+                    normalizeText(candidate.album) == normalizeText(metadata.album)
+                ) {
+                    10.0
+                } else {
+                    4.0
+                }
+        }
         if (candidate.cover.isNotBlank()) score += 5.0
         if (metadata.durationMs > 0L && candidate.durationMs > 0L) {
             val diffSec = abs(metadata.durationMs - candidate.durationMs) / 1000.0
