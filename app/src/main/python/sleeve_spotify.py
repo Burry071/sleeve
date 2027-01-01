@@ -3,17 +3,18 @@
 Reverse-engineered public surfaces, tried in order:
   1. open.spotify.com/embed/... page: the __NEXT_DATA__ JSON carries the
      full entity (name + trackList with artists/durations) — no auth.
-  2. The anonymous session token embedded in the embed page
-     (props.pageProps.state.settings.session.accessToken), used against
-     api.spotify.com v1 endpoints; falls back to the embed on 403/404.
-  3. Client credentials (spotDL pattern) — optional, for users who pasted
-     their own pair; the bundled shared pair is heavily rate-limited.
+     Playlists paginate through the pathfinder fetchPlaylist GraphQL
+     endpoint when the embed page alone caps out.
+  2. Client credentials (spotDL pattern) — optional, for users who pasted
+     their own pair into Settings > Spotify; only then do api.spotify.com
+     v1 endpoints get called. The anonymous /v1 fallback is gone: Spotify
+     bans that token path with a 71412 s Retry-After.
 
 Spotify is used for METADATA ONLY (spotDL pattern); audio is always
 fetched from YouTube via yt-dlp. No DRM is touched.
 
 Public surface (JSON strings, like sleeve_engine):
-    resolve(url, client_id, client_secret) ->
+    resolve(url, client_id, client_secret, mode) ->
         '{"ok": true, "kind": "...", "title": ..., "tracks":
          [{"title", "artist", "album", "durationMs", "isrc", "cover",
            "trackNumber", "trackId"}]}'
@@ -740,17 +741,6 @@ def _via_pathfinder(playlist_id, deadline=None):
     }
 
 
-# ---------------------------------------------------------------- strategy 2
-def _anon_token(kind, obj_id):
-    """Harvest the anonymous session token from the embed page's __NEXT_DATA__."""
-    page = _embed_page(kind, obj_id)
-    session = ((page.get("state") or {}).get("settings") or {}).get("session") or {}
-    token = session.get("accessToken") or ""
-    if not token:
-        raise RuntimeError("anon: no session accessToken in embed page")
-    return token
-
-
 def _v1_tracks(kind, obj_id, token):
     """Web API v1 with any bearer token; returns (title, tracks, total_tracks, truncated)."""
     if kind == "track":
@@ -870,20 +860,7 @@ def _v1_tracks(kind, obj_id, token):
     )
 
 
-def _via_anon_token(kind, obj_id):
-    token = _anon_token(kind, obj_id)
-    title, tracks, total_tracks, truncated = _v1_tracks(kind, obj_id, token)
-    return {
-        "ok": True,
-        "kind": kind,
-        "title": title,
-        "tracks": tracks,
-        "totalTracks": total_tracks,
-        "truncated": truncated,
-    }
-
-
-# ---------------------------------------------------------------- strategy 3
+# ------------------------------------------- strategy 2 (user creds only)
 def _via_client_credentials(kind, obj_id, client_id, client_secret):
     data = None
     last_err = None
@@ -958,13 +935,12 @@ def resolve(url, client_id="", client_secret="", mode=None):
     if active_mode == "embed_only":
         attempts.append(("embed", lambda: _via_embed(kind, obj_id, allow_spclient=False)))
     elif active_mode == "v250":
+        # Pre-2.5.1 rollback mode: embed with spclient pagination, no pathfinder.
         attempts.append(("embed", lambda: _via_embed(kind, obj_id, allow_spclient=True)))
-        attempts.append(("anon-token", lambda: _via_anon_token(kind, obj_id)))
     else:
         if kind == "playlist" and _PATHFINDER_ENABLED:
             attempts.append(("pathfinder", lambda: _via_pathfinder(obj_id, deadline=deadline)))
         attempts.append(("embed", lambda: _via_embed(kind, obj_id, allow_spclient=False)))
-        attempts.append(("anon-token", lambda: _via_anon_token(kind, obj_id)))
 
     if (client_id or "").strip() and (client_secret or "").strip():
         attempts.append(

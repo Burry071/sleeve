@@ -930,19 +930,49 @@ def _validate_spotify_payload(obj: object, expected_kind: str | None = None) -> 
 def check_spotify() -> tuple[str, str, str, str]:
     import sleeve_spotify
 
-    # 1. Public playlist via resolve()
-    pl_payload = json.loads(sleeve_spotify.resolve(SPOTIFY_PLAYLIST_URL))
-    err = _validate_spotify_payload(pl_payload, expected_kind="playlist")
-    if err:
-        raw_err = str(pl_payload.get("error") or err) if isinstance(pl_payload, dict) else err
-        return STATUS_FAIL, classify_error(raw_err), "in-repo", f"playlist resolve: {raw_err}"
+    # Credential-free resolves must never touch api.spotify.com: the
+    # anonymous /v1 fallback is gone (Spotify answers it with a 71412 s
+    # ban). Spy on every outbound request while steps 1-2 run; step 4
+    # turns one hit into a schema failure. Only user-supplied credentials
+    # may reach /v1, and the canary never configures any.
+    touched: list[str] = []
+    real_get = sleeve_spotify._http_get
+    real_post_json = sleeve_spotify._http_post_json
+    real_post_form = sleeve_spotify._http_post_form
 
-    # 2. Public track via resolve()
-    tr_payload = json.loads(sleeve_spotify.resolve(SPOTIFY_TRACK_URL))
-    err = _validate_spotify_payload(tr_payload, expected_kind="track")
-    if err:
-        raw_err = str(tr_payload.get("error") or err) if isinstance(tr_payload, dict) else err
-        return STATUS_FAIL, classify_error(raw_err), "in-repo", f"track resolve: {raw_err}"
+    def spy_get(url, headers=None):
+        touched.append(url)
+        return real_get(url, headers)
+
+    def spy_post_json(url, payload, headers=None, timeout=15):
+        touched.append(url)
+        return real_post_json(url, payload, headers, timeout=timeout)
+
+    def spy_post_form(url, fields, timeout=15):
+        touched.append(url)
+        return real_post_form(url, fields, timeout=timeout)
+
+    sleeve_spotify._http_get = spy_get
+    sleeve_spotify._http_post_json = spy_post_json
+    sleeve_spotify._http_post_form = spy_post_form
+    try:
+        # 1. Public playlist via resolve()
+        pl_payload = json.loads(sleeve_spotify.resolve(SPOTIFY_PLAYLIST_URL))
+        err = _validate_spotify_payload(pl_payload, expected_kind="playlist")
+        if err:
+            raw_err = str(pl_payload.get("error") or err) if isinstance(pl_payload, dict) else err
+            return STATUS_FAIL, classify_error(raw_err), "in-repo", f"playlist resolve: {raw_err}"
+
+        # 2. Public track via resolve()
+        tr_payload = json.loads(sleeve_spotify.resolve(SPOTIFY_TRACK_URL))
+        err = _validate_spotify_payload(tr_payload, expected_kind="track")
+        if err:
+            raw_err = str(tr_payload.get("error") or err) if isinstance(tr_payload, dict) else err
+            return STATUS_FAIL, classify_error(raw_err), "in-repo", f"track resolve: {raw_err}"
+    finally:
+        sleeve_spotify._http_get = real_get
+        sleeve_spotify._http_post_json = real_post_json
+        sleeve_spotify._http_post_form = real_post_form
 
     # 3. Direct strategy 1: _via_embed
     embed_obj = sleeve_spotify._via_embed("playlist", SPOTIFY_PLAYLIST_ID)
@@ -950,30 +980,25 @@ def check_spotify() -> tuple[str, str, str, str]:
     if err:
         return STATUS_FAIL, CLASS_SCHEMA, "in-repo", f"_via_embed schema break: {err}"
 
-    # 4. Direct strategy 2: _via_anon_token (validate schema strictly whenever it returns)
-    anon_note = "anon_token=OK"
-    try:
-        anon_obj = sleeve_spotify._via_anon_token("track", SPOTIFY_TRACK_ID)
-        err = _validate_spotify_payload(anon_obj, expected_kind="track")
-        if err:
-            return STATUS_FAIL, CLASS_SCHEMA, "in-repo", f"_via_anon_token schema break: {err}"
-    except Exception as exc:  # noqa: BLE001
-        cls = classify_error(exc)
-        if cls in (CLASS_BOT_429, CLASS_HTTP_403, CLASS_TIMEOUT):
-            anon_note = f"anon_token=blocked({cls})"
-        else:
-            # Spotify's /get_access_token sometimes rejects datacenter IPs with 400/token error
-            # while embed remains healthy; fail on Python/schema errors, note network/token block.
-            if isinstance(exc, (TypeError, KeyError, ValueError, json.JSONDecodeError)):
-                return STATUS_FAIL, CLASS_SCHEMA, "in-repo", f"_via_anon_token error: {exc}"
-            anon_note = f"anon_token=unavailable({type(exc).__name__}: {exc})"
+    # 4. The anonymous api.spotify.com/v1 fallback was removed; if any
+    # credential-free resolve above still reached it, that is a schema
+    # break, not a network hiccup.
+    api_hits = [u for u in touched if u.startswith("https://api.spotify.com/")]
+    if api_hits:
+        return (
+            STATUS_FAIL,
+            CLASS_SCHEMA,
+            "in-repo",
+            f"anon_v1 regression: {len(api_hits)} request(s) reached api.spotify.com "
+            "without user credentials",
+        )
 
     return (
         STATUS_PASS,
         CLASS_OK,
         "in-repo",
         f"playlist={len(pl_payload['tracks'])}/{pl_payload['totalTracks']} tracks, "
-        f"track={tr_payload['title']!r}, embed=OK, {anon_note}",
+        f"track={tr_payload['title']!r}, embed=OK, anon_v1=absent",
     )
 
 
