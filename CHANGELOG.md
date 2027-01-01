@@ -5,6 +5,16 @@ version that's current, are on the
 [Releases page](https://github.com/Burry071/sleeve/releases). Per-release
 store notes live in `fastlane/metadata/android/en-US/changelogs/`.
 
+## v2.5.1 (2027-01-01)
+
+Spotify playlists past the 100-row cap, steadier metadata matching, and live N_m3u8DL-RE progress. From PRs #142-#147.
+
+- **Spotify playlist paging:** playlists resolve through Spotify's Pathfinder `fetchPlaylist` query in 200-row pages, with a persisted-query hash ring that refreshes itself from the web-player bundle when a hash rotates, and falls back to the embed page on `PersistedQueryNotFound`. The anonymous `/v1` fallback is gone, since those calls are what earn the long 429 bans; `/v1` stays only behind user-supplied credentials and the canary fails on any credential-free request to `api.spotify.com`.
+- **Spotify embed fetch:** the embed page is memoized per resolve so one track lookup makes a single request, and transient 5xx and 504 responses are retried. The 429 message says how long to wait.
+- **Spotify pathfinder canary:** a new `sleeve-spotify-pathfinder` lane checks page 1, hash liveness, and row and album coverage within a 2-request budget, and runs Tuesdays and Fridays at 05:30 UTC under its own `canary: spotify pathfinder` issue prefix.
+- **Metadata enrichment:** Deezer queries lead with the title so South Asian and Pakistani catalog songs are not hidden behind an artist prefix, iTunes pins the US storefront and upgrades artwork to 1200px, and an album cache seeded by `/lookup` keeps hits for 30 days and misses for 24 hours. Matching tightens to a 3-second duration tolerance and refuses remix, live, and slowed variants.
+- **N_m3u8DL-RE progress and cancel:** real status lines (` 40.2% 249.9MB/621.2MB 1.31MB/s`) are parsed so the card shows bytes, speed, and ETA. A 25-second stall watchdog kills silent non-live transfers and fails over to `yt-dlp`, and Cancel escalates to `destroyForcibly` so cancelled tasks stop downloading.
+
 ## v2.5.0 (2026-12-31)
 
 Faster Ghost resume, multi-link share, cleaner music matching, and stricter release signing. From PRs #130-#138.
