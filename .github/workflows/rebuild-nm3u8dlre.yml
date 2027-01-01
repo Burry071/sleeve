@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Set up .NET SDK 10.0.300
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.300"
 
@@ -123,7 +123,7 @@ jobs:
           sha256sum out/arm64-v8a/libnm3u8dlre.so out/x86_64/libnm3u8dlre.so | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the 16 KB aligned binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: libnm3u8dlre-16kb
           path: out/
