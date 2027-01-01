@@ -1,0 +1,4 @@
+- Spotify playlists over 100 tracks load in 200-row pages with self-healing query hashes, and the anonymous v1 fallback behind long 429 bans is gone.
+- Embed lookups are fetched once per resolve and retry transient 504 and 5xx errors.
+- Metadata matching queries Deezer by title first, pulls 1200px iTunes art, and caches albums for 30 days.
+- N_m3u8DL-RE shows live bytes, speed, and ETA; Cancel stops a download for good and a 25s silent stall fails over.
