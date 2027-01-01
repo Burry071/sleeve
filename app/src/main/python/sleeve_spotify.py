@@ -43,9 +43,27 @@ _EMBED_TRACK_URL = "https://open.spotify.com/embed/track/%s"
 _URI_CACHE_TTL_S = 30 * 24 * 3600
 _URI_WORKERS = 4
 _TIMEOUT = 15
+_PATHFINDER_ENABLED = True
+spotify_resolver_mode = "v251"
+_PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v1/query"
+_PATHFINDER_LIMIT = 200
+_RESOLVE_DEADLINE_S = 60.0
+_TOKEN_REFRESH_BUFFER_S = 60.0
+_HEAL_COOLDOWN_S = 6 * 3600
+_PATHFINDER_HASHES = (
+    "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b",
+    "8964e8eafb21aa992a7d951d256d83285c04be2105d209262901de70cb97584a",
+    "86dde7b9d9356e2369414647cf6950cfed96e778e129cfdfc99aea6c1613b3b0",
+    "a65e12194ed5fc443a1cdebed5fabe33ca5b07b987185d63c72483867ad13cb4",
+    "346811f856fb0b7e4f6c59f8ebea78dd081c6e2fb01b77c954b26259d5fc6763",
+)
 _UA = (
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+)
+_DESKTOP_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 _URL_RE = re.compile(r"(track|album|playlist)[/:]([A-Za-z0-9]+)")
 _NEXT_DATA_RE = re.compile(
@@ -118,10 +136,25 @@ def cover_for_track(track_id):
 
 _TRANSIENT_HTTP_CODES = (502, 503, 504)
 _resolve_state = threading.local()
+_pathfinder_heal_lock = threading.Lock()
+_pathfinder_heal_state = {"hash": "", "failed_at": 0.0}
+_BUNDLE_SCRIPT_RE = re.compile(r'src=["\']([^"\']*web-player[^"\']*\.js(?:\?[^"\']*)?)["\']')
+_HEAL_HASH_PATTERNS = (
+    re.compile(r'["\']fetchPlaylist["\'][^}]{0,400}?sha256Hash["\']?\s*:\s*["\']([0-9a-f]{64})["\']'),
+    re.compile(r'sha256Hash["\']?\s*:\s*["\']([0-9a-f]{64})["\'][^}]{0,400}?["\']fetchPlaylist["\']'),
+)
 
 
 class SpotifyNotFoundError(RuntimeError):
     """Raised when Spotify indicates the entity is missing, deleted, or private."""
+
+
+class _PersistedQueryNotFoundError(RuntimeError):
+    """Raised when Pathfinder returns PersistedQueryNotFound in HTTP 200 errors."""
+
+
+class _PathfinderFatalError(RuntimeError):
+    """Raised on non-PQNF GraphQL errors so the hash ring stops immediately."""
 
 
 def _is_transient_timeout(err):
@@ -166,6 +199,15 @@ def _http_get(url, headers=None):
     )
 
 
+def _http_post_json(url, payload, headers=None, timeout=_TIMEOUT):
+    body = json.dumps(payload).encode("utf-8")
+    merged = {"Content-Type": "application/json", "User-Agent": _DESKTOP_UA, **(headers or {})}
+    return _request_with_retry(
+        lambda: urllib.request.Request(url, data=body, headers=merged),
+        timeout=timeout,
+    )
+
+
 def _http_post_form(url, fields, timeout=_TIMEOUT):
     body = urllib.parse.urlencode(fields).encode()
     req = urllib.request.Request(
@@ -185,9 +227,14 @@ def _api_get(url, token):
 
 
 # ------------------------------------------------------ playlist pagination
-def _session_token_from_page(page):
+def _session_info_from_page(page):
     session = ((page.get("state") or {}).get("settings") or {}).get("session") or {}
-    return session.get("accessToken") or ""
+    return (session.get("accessToken") or ""), session.get("accessTokenExpirationTimestampMs")
+
+
+def _session_token_from_page(page):
+    token, _ = _session_info_from_page(page)
+    return token
 
 
 def _embed_session_token(kind, obj_id):
@@ -324,11 +371,14 @@ def _embed_title(kind, obj_id):
         return ""
 
 
-def _via_embed(kind, obj_id):
+def _via_embed(kind, obj_id, allow_spclient=True):
     """The public embed page embeds entity JSON — zero auth, zero API.
 
     Entity shapes: playlists/albums carry entity.trackList; a track embed
     IS the entity itself (type "track", title/name, artists, duration ms).
+    When [allow_spclient] is False (v251 embed-100 degrade / embed_only),
+    playlists never spam /embed/track/{id} and report truncated=True when
+    the raw embed trackList hits 100+ rows.
     """
     page = _embed_page(kind, obj_id)
     entity = (((page.get("state") or {}).get("data") or {}).get("entity")) or {}
@@ -390,7 +440,7 @@ def _via_embed(kind, obj_id):
         for pos, t in enumerate(track_list[:MAX_TRACKS])
     ]
     uris = []
-    if kind == "playlist" and (raw_total >= 100 or not isinstance(entity_total, int)):
+    if allow_spclient and kind == "playlist" and (raw_total >= 100 or not isinstance(entity_total, int)):
         try:
             token = _session_token_from_page(page) or _embed_session_token(kind, obj_id)
             uris = _cached_playlist_uris(obj_id)
@@ -405,6 +455,7 @@ def _via_embed(kind, obj_id):
             known = {t["trackId"] for t in tracks if t["trackId"]}
             remaining = [tid for tid in uris if tid not in known][: MAX_TRACKS - len(tracks)]
             tracks.extend(_fetch_embed_tracks(remaining))
+    embed_capped = (not allow_spclient) and kind == "playlist" and raw_total >= 100
     title = entity.get("name") or ""
     return {
         "ok": True,
@@ -412,8 +463,280 @@ def _via_embed(kind, obj_id):
         "title": title,
         "tracks": tracks,
         "totalTracks": total_tracks,
-        "truncated": total_tracks > len(tracks),
+        "truncated": bool(embed_capped or total_tracks > len(tracks)),
         "source": "embed",
+    }
+
+
+# --------------------------------------------------------- pathfinder pager
+def _ensure_fresh_embed_session(kind, obj_id, page):
+    """Return an active embed bearer token, refreshing proactively if expiry <= 60s."""
+    token, exp_ms = _session_info_from_page(page)
+    if not token:
+        raise RuntimeError("pathfinder: no session accessToken")
+    if isinstance(exp_ms, (int, float)) and exp_ms > 0:
+        if (exp_ms / 1000.0) - time.time() <= _TOKEN_REFRESH_BUFFER_S:
+            refreshed = _embed_page(kind, obj_id, bypass_memo=True)
+            new_token, _ = _session_info_from_page(refreshed)
+            if not new_token:
+                raise RuntimeError("pathfinder: no refreshed accessToken")
+            return refreshed, new_token
+    return page, token
+
+
+def _is_persisted_query_not_found(errors):
+    for err in errors:
+        if not isinstance(err, dict):
+            continue
+        msg = str(err.get("message") or "")
+        code = str(((err.get("extensions") or {}).get("code")) or "")
+        if "PersistedQueryNotFound" in msg or code == "PERSISTED_QUERY_NOT_FOUND":
+            return True
+    return False
+
+
+def _extract_fetch_playlist_hash(bundle_js):
+    for pat in _HEAL_HASH_PATTERNS:
+        m = pat.search(bundle_js or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _heal_pathfinder_hash():
+    """One-shot web-player bundle regex heal with a 6 h cooldown on failure."""
+    now = time.time()
+    with _pathfinder_heal_lock:
+        if now - _pathfinder_heal_state["failed_at"] < _HEAL_COOLDOWN_S:
+            return ""
+    healed = ""
+    try:
+        home_html = _http_get("https://open.spotify.com/", headers={"User-Agent": _DESKTOP_UA})
+        for rel_or_abs in _BUNDLE_SCRIPT_RE.findall(home_html):
+            bundle_url = urllib.parse.urljoin("https://open.spotify.com/", rel_or_abs)
+            bundle_js = _http_get(bundle_url, headers={"User-Agent": _DESKTOP_UA})
+            healed = _extract_fetch_playlist_hash(bundle_js)
+            if healed:
+                break
+    except Exception:  # noqa: BLE001 fail-closed into cooldown
+        healed = ""
+    with _pathfinder_heal_lock:
+        if healed:
+            _pathfinder_heal_state["hash"] = healed
+            _pathfinder_heal_state["failed_at"] = 0.0
+        else:
+            _pathfinder_heal_state["failed_at"] = time.time()
+    return healed
+
+
+def _pathfinder_query_page(playlist_id, offset, limit, token, query_hash, timeout=_TIMEOUT):
+    payload = {
+        "operationName": "fetchPlaylist",
+        "variables": {
+            "uri": "spotify:playlist:" + playlist_id,
+            "offset": offset,
+            "limit": limit,
+            "enableWatchFeedEntrypoint": True,
+        },
+        "extensions": {
+            "persistedQuery": {
+                "version": 1,
+                "sha256Hash": query_hash,
+            }
+        },
+    }
+    raw = _http_post_json(
+        _PATHFINDER_URL,
+        payload,
+        headers={
+            "Authorization": "Bearer " + token,
+            "app-platform": "WebPlayer",
+            "User-Agent": _DESKTOP_UA,
+            "Accept": "application/json",
+        },
+        timeout=timeout,
+    )
+    resp = json.loads(raw)
+    if not isinstance(resp, dict):
+        raise _PathfinderFatalError("pathfinder: invalid response object")
+    # Check HTTP 200 body errors BEFORE reading data.
+    errors = resp.get("errors")
+    if isinstance(errors, list) and errors:
+        if _is_persisted_query_not_found(errors):
+            raise _PersistedQueryNotFoundError("pathfinder: PersistedQueryNotFound")
+        summary = "; ".join(
+            str(e.get("message") or "graphql error") for e in errors if isinstance(e, dict)
+        )
+        raise _PathfinderFatalError("pathfinder: " + (summary or "graphql error"))
+    playlist_v2 = (resp.get("data") or {}).get("playlistV2") or {}
+    if not isinstance(playlist_v2, dict) or not playlist_v2:
+        raise _PathfinderFatalError("pathfinder: missing playlistV2")
+    if playlist_v2.get("__typename") == "NotFound":
+        raise SpotifyNotFoundError("not_found: Spotify playlist not found or is private")
+    return playlist_v2
+
+
+def _pathfinder_page_with_ring(playlist_id, offset, limit, token, preferred_hash="", timeout=_TIMEOUT):
+    with _pathfinder_heal_lock:
+        healed_cached = _pathfinder_heal_state["hash"]
+    candidates = []
+    for h in [preferred_hash, healed_cached, *_PATHFINDER_HASHES]:
+        if h and h not in candidates:
+            candidates.append(h)
+
+    last_pqnf = None
+    for query_hash in candidates:
+        try:
+            return _pathfinder_query_page(
+                playlist_id, offset, limit, token, query_hash, timeout=timeout
+            ), query_hash
+        except _PersistedQueryNotFoundError as e:
+            last_pqnf = e
+            continue
+
+    healed = _heal_pathfinder_hash()
+    if healed and healed not in candidates:
+        try:
+            return _pathfinder_query_page(
+                playlist_id, offset, limit, token, healed, timeout=timeout
+            ), healed
+        except _PersistedQueryNotFoundError as e:
+            last_pqnf = e
+
+    raise last_pqnf or _PathfinderFatalError("pathfinder: all persisted query hashes failed")
+
+
+def _pathfinder_track_from_row(row):
+    if not isinstance(row, dict):
+        return None
+    item_v2 = row.get("itemV2") or {}
+    if not isinstance(item_v2, dict) or item_v2.get("__typename") != "TrackResponseWrapper":
+        return None
+    data = item_v2.get("data") or {}
+    if not isinstance(data, dict):
+        return None
+    uri = data.get("uri") or ""
+    if not uri.startswith("spotify:track:"):
+        return None
+    artists = []
+    for a in ((data.get("artists") or {}).get("items") or []):
+        if not isinstance(a, dict):
+            continue
+        name = ((a.get("profile") or {}).get("name")) or a.get("name") or ""
+        if name:
+            artists.append(name)
+    album_obj = data.get("albumOfTrack") or {}
+    album_name = album_obj.get("name") or ""
+    cover = _best_image((album_obj.get("coverArt") or {}).get("sources"))
+    duration_ms = (
+        (data.get("trackDuration") or {}).get("totalMilliseconds")
+        or (data.get("duration") or {}).get("totalMilliseconds")
+        or 0
+    )
+    return _track_dto(
+        title=data.get("name") or "",
+        artist=", ".join(artists),
+        album=album_name,
+        duration_ms=duration_ms,
+        isrc="",
+        cover=cover,
+        track_number=data.get("trackNumber") or 0,
+        track_id=_uri_id(uri),
+    )
+
+
+def _via_pathfinder(playlist_id, deadline=None):
+    """Paginate every playlist unconditionally via Pathfinder fetchPlaylist."""
+    if not re.fullmatch(r"[A-Za-z0-9]+", playlist_id or ""):
+        raise ValueError("pathfinder: invalid playlist id")
+    if deadline is None:
+        deadline = time.monotonic() + _RESOLVE_DEADLINE_S
+
+    page = _embed_page("playlist", playlist_id)
+    entity = (((page.get("state") or {}).get("data") or {}).get("entity")) or {}
+    title = entity.get("name") or ""
+    page, token = _ensure_fresh_embed_session("playlist", playlist_id, page)
+
+    tracks = []
+    offset = 0
+    active_hash = ""
+    total_count = None
+    hit_deadline = False
+
+    while len(tracks) < MAX_TRACKS:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            hit_deadline = True
+            break
+        if offset > 0:
+            pace = min(random.uniform(0.4, 0.8), max(0.0, remaining))
+            if pace > 0:
+                time.sleep(pace)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                hit_deadline = True
+                break
+            page, token = _ensure_fresh_embed_session("playlist", playlist_id, page)
+
+        req_timeout = min(_TIMEOUT, max(1.0, remaining))
+        playlist_v2, active_hash = _pathfinder_page_with_ring(
+            playlist_id,
+            offset=offset,
+            limit=_PATHFINDER_LIMIT,
+            token=token,
+            preferred_hash=active_hash,
+            timeout=req_timeout,
+        )
+        if not title:
+            title = playlist_v2.get("name") or ""
+        content = playlist_v2.get("content") or {}
+        if isinstance(content.get("totalCount"), int):
+            total_count = content.get("totalCount")
+        raw_items = content.get("items") or []
+        if not raw_items:
+            break
+
+        for row in raw_items:
+            if len(tracks) >= MAX_TRACKS:
+                break
+            dto = _pathfinder_track_from_row(row)
+            if dto is not None:
+                tracks.append(dto)
+
+        # Always advance by RAW rows received so skipped episodes/local rows cannot stall or loop.
+        offset += len(raw_items)
+        if isinstance(total_count, int) and offset >= total_count:
+            break
+        if len(raw_items) < _PATHFINDER_LIMIT and not (
+            isinstance(total_count, int) and total_count > offset
+        ):
+            break
+
+    if hit_deadline and not tracks:
+        raise TimeoutError("pathfinder: resolve deadline exceeded")
+
+    reached_end = (not hit_deadline) and (
+        total_count is None or (isinstance(total_count, int) and offset >= total_count)
+    )
+    if reached_end and len(tracks) < MAX_TRACKS:
+        total_tracks = len(tracks)
+        truncated = False
+    else:
+        total_tracks = (
+            total_count
+            if isinstance(total_count, int) and total_count >= len(tracks)
+            else len(tracks)
+        )
+        truncated = bool(hit_deadline or total_tracks > len(tracks) or (isinstance(total_count, int) and offset < total_count))
+
+    return {
+        "ok": True,
+        "kind": "playlist",
+        "title": title,
+        "tracks": tracks,
+        "totalTracks": total_tracks,
+        "truncated": truncated,
+        "source": "pathfinder",
     }
 
 
@@ -623,14 +946,26 @@ def _retry_after_seconds(headers, now=None):
         return 0
 
 
-def resolve(url, client_id="", client_secret=""):
+def resolve(url, client_id="", client_secret="", mode=None):
     m = _URL_RE.search(url or "")
     if not m:
         return json.dumps({"ok": False, "error": "unsupported spotify url"})
     kind, obj_id = m.group(1), m.group(2)
 
-    attempts = [("embed", lambda: _via_embed(kind, obj_id))]
-    attempts.append(("anon-token", lambda: _via_anon_token(kind, obj_id)))
+    active_mode = (mode or spotify_resolver_mode or "v251").strip()
+    deadline = time.monotonic() + _RESOLVE_DEADLINE_S
+    attempts = []
+    if active_mode == "embed_only":
+        attempts.append(("embed", lambda: _via_embed(kind, obj_id, allow_spclient=False)))
+    elif active_mode == "v250":
+        attempts.append(("embed", lambda: _via_embed(kind, obj_id, allow_spclient=True)))
+        attempts.append(("anon-token", lambda: _via_anon_token(kind, obj_id)))
+    else:
+        if kind == "playlist" and _PATHFINDER_ENABLED:
+            attempts.append(("pathfinder", lambda: _via_pathfinder(obj_id, deadline=deadline)))
+        attempts.append(("embed", lambda: _via_embed(kind, obj_id, allow_spclient=False)))
+        attempts.append(("anon-token", lambda: _via_anon_token(kind, obj_id)))
+
     if (client_id or "").strip() and (client_secret or "").strip():
         attempts.append(
             (
@@ -645,6 +980,9 @@ def resolve(url, client_id="", client_secret=""):
     _resolve_state.embed_memo = {}
     try:
         for name, fn in attempts:
+            if time.monotonic() >= deadline:
+                errors.append("%s: resolve deadline exceeded" % name)
+                break
             try:
                 result = fn()
                 result.setdefault("source", name)
@@ -661,7 +999,7 @@ def resolve(url, client_id="", client_secret=""):
                         )
                     elif retry_after > 0:
                         errors.append("%s: HTTP 429 (rate limited, retry after %ds)" % (name, retry_after))
-                        time.sleep(retry_after)
+                        time.sleep(min(retry_after, max(0.0, deadline - time.monotonic())))
                     else:
                         errors.append("%s: HTTP 429 (rate limited)" % name)
                 else:
