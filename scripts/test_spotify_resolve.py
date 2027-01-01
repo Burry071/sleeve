@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Offline unit tests for app/src/main/python/sleeve_spotify.py resolve().
 
-Verifies all three resolution strategies (embed, anon-token fallback, and
-client-credentials fallback) emit a JSON object with {"ok", "kind", "title",
-"tracks"} matching SpotifyBridge.kt and .github/canary/dry_run.py.
+Verifies the credential-free strategies (pathfinder, embed) and the
+user-credentials-only v1 leg (client-credentials) emit a JSON object with
+{"ok", "kind", "title", "tracks"} matching SpotifyBridge.kt and
+.github/canary/dry_run.py, and that no request reaches api.spotify.com
+without user credentials.
 """
 
 from __future__ import annotations
@@ -101,7 +103,7 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertEqual("Focus Mix", parsed["title"])
         self.assertEqual("Artist A, Artist B", parsed["tracks"][0]["artist"])
 
-    def test_anon_token_fallback_returns_json_object_for_track_album_and_playlist(self):
+    def test_client_credentials_v1_returns_json_object_for_track_album_and_playlist(self):
         cases = (
             (
                 "https://open.spotify.com/track/TRK123",
@@ -180,13 +182,22 @@ class SpotifyResolveTest(unittest.TestCase):
                 def fake_get(req_url, headers=None):
                     self.assertNotIn("get_access_token", req_url)
                     if "/embed/" in req_url:
-                        return _embed_html({"name": expected_title}, token="anon-tok-123")
-                    self.assertEqual("Bearer anon-tok-123", (headers or {}).get("Authorization"))
+                        # The embed page carries a name but no track rows, so
+                        # the strategy fails and the v1 leg gets its turn.
+                        return _embed_html({"name": expected_title}, token="dead-tok")
+                    self.assertEqual("Bearer cc-v1-tok", (headers or {}).get("Authorization"))
                     return json.dumps(api_map[req_url])
 
                 with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
-                     mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
-                    parsed = json.loads(sleeve_spotify.resolve(url))
+                     mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")), \
+                     mock.patch.object(
+                         sleeve_spotify,
+                         "_http_post_form",
+                         return_value=json.dumps({"access_token": "cc-v1-tok"}),
+                     ):
+                    parsed = json.loads(
+                        sleeve_spotify.resolve(url, client_id="my-id", client_secret="my-secret")
+                    )
 
                 self.assertIsInstance(parsed, dict)
                 self.assertTrue(parsed["ok"])
@@ -270,7 +281,7 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertIsInstance(parsed, dict)
         self.assertFalse(parsed["ok"])
         self.assertIn("embed:", parsed["error"])
-        self.assertIn("anon-token:", parsed["error"])
+        self.assertNotIn("anon-token", parsed["error"])
         self.assertIn("Settings > Spotify", parsed["error"])
         self.assertIn("Personal-tier", parsed["error"])
         self.assertNotIn("get_access_token", parsed["error"])
@@ -413,22 +424,39 @@ class SpotifyResolveTest(unittest.TestCase):
             },
         }
 
-        def fake_get_anon(req_url, headers=None):
+        def fake_get_v1(req_url, headers=None):
             self.assertNotIn("get_access_token", req_url)
             if "/embed/" in req_url:
-                return _embed_html({}, token="anon-tok")
+                raise RuntimeError("blocked")
             return json.dumps(api_map[req_url])
 
-        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_anon), \
-             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_v1), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")), \
+             mock.patch.object(
+                 sleeve_spotify,
+                 "_http_post_form",
+                 return_value=json.dumps({"access_token": "cc-v1-tok"}),
+             ):
             pl_big = json.loads(
-                sleeve_spotify.resolve("https://open.spotify.com/playlist/PLBIG")
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/playlist/PLBIG",
+                    client_id="cid",
+                    client_secret="csec",
+                )
             )
             pl_small = json.loads(
-                sleeve_spotify.resolve("https://open.spotify.com/playlist/PLSMALL")
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/playlist/PLSMALL",
+                    client_id="cid",
+                    client_secret="csec",
+                )
             )
             alb_big = json.loads(
-                sleeve_spotify.resolve("https://open.spotify.com/album/ALBBIG")
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/album/ALBBIG",
+                    client_id="cid",
+                    client_secret="csec",
+                )
             )
 
         self.assertEqual(250, len(pl_big["tracks"]))
@@ -442,33 +470,6 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertEqual(120, len(alb_big["tracks"]))
         self.assertEqual(120, alb_big["totalTracks"])
         self.assertFalse(alb_big["truncated"])
-
-        # Client-credentials strategy also exposes totalTracks and truncated.
-        def fake_get_cc(req_url, headers=None):
-            self.assertNotIn("get_access_token", req_url)
-            if "/embed/" in req_url:
-                raise RuntimeError("blocked")
-            return json.dumps(api_map[req_url])
-
-        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_cc), \
-             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")), \
-             mock.patch.object(
-                 sleeve_spotify,
-                 "_http_post_form",
-                 return_value=json.dumps({"access_token": "cc-tok"}),
-             ):
-            cc_big = json.loads(
-                sleeve_spotify.resolve(
-                    "https://open.spotify.com/playlist/PLBIG",
-                    client_id="cid",
-                    client_secret="csec",
-                )
-            )
-
-        self.assertTrue(cc_big["ok"])
-        self.assertEqual(250, len(cc_big["tracks"]))
-        self.assertEqual(250, cc_big["totalTracks"])
-        self.assertFalse(cc_big["truncated"])
 
     def test_playlist_uris_and_30_day_cache(self):
         calls = []
@@ -560,7 +561,7 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertEqual("Extra T149", parsed["tracks"][149]["title"])
 
 
-    def test_v1_playlist_accepts_legacy_tracks_and_falls_back_to_embed_on_403(self):
+    def test_client_credentials_v1_accepts_legacy_tracks_and_falls_back_to_embed(self):
         legacy_page = {
             "name": "Legacy Mix",
             "tracks": {
@@ -601,15 +602,36 @@ class SpotifyResolveTest(unittest.TestCase):
             raise AssertionError("unexpected url: " + req_url)
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
-             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
-            legacy = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLLEGACY"))
-            forbidden = json.loads(
-                sleeve_spotify.resolve("https://open.spotify.com/playlist/PLFORBIDDEN")
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")), \
+             mock.patch.object(
+                 sleeve_spotify,
+                 "_http_post_form",
+                 return_value=json.dumps({"access_token": "cc-v1-tok"}),
+             ):
+            legacy = json.loads(
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/playlist/PLLEGACY",
+                    client_id="cid",
+                    client_secret="csec",
+                )
             )
-            missing = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLMISSING"))
+            forbidden = json.loads(
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/playlist/PLFORBIDDEN",
+                    client_id="cid",
+                    client_secret="csec",
+                )
+            )
+            missing = json.loads(
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/playlist/PLMISSING",
+                    client_id="cid",
+                    client_secret="csec",
+                )
+            )
 
         self.assertTrue(legacy["ok"])
-        self.assertEqual("anon-token", legacy["source"])
+        self.assertEqual("client-credentials", legacy["source"])
         self.assertEqual("Legacy Mix", legacy["title"])
         self.assertEqual("Legacy Song", legacy["tracks"][0]["title"])
         self.assertEqual(2, legacy["totalTracks"])
@@ -626,14 +648,25 @@ class SpotifyResolveTest(unittest.TestCase):
 
         def fake_get(req_url, headers=None):
             if "/embed/" in req_url:
-                return _embed_html({}, token="anon-tok")
+                return _embed_html({}, token="dead-tok")
             raise urllib.error.HTTPError(
                 req_url, 429, "Too Many Requests", {"Retry-After": "4"}, None
             )
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(
+                 sleeve_spotify,
+                 "_http_post_form",
+                 return_value=json.dumps({"access_token": "cc-v1-tok"}),
+             ), \
              mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append):
-            parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/track/RL123"))
+            parsed = json.loads(
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/track/RL123",
+                    client_id="cid",
+                    client_secret="csec",
+                )
+            )
 
         self.assertFalse(parsed["ok"])
         self.assertIn("retry after 4s", parsed["error"])
@@ -645,8 +678,17 @@ class SpotifyResolveTest(unittest.TestCase):
             raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=no_header), \
+             mock.patch.object(
+                 sleeve_spotify,
+                 "_http_post_form",
+                 return_value=json.dumps({"access_token": "cc-v1-tok"}),
+             ), \
              mock.patch.object(sleeve_spotify.time, "sleep", side_effect=sleeps.append) as sleeper:
-            sleeve_spotify.resolve("https://open.spotify.com/track/RL456")
+            sleeve_spotify.resolve(
+                "https://open.spotify.com/track/RL456",
+                client_id="cid",
+                client_secret="csec",
+            )
         self.assertFalse(sleeper.called)
 
         self.assertEqual(7, sleeve_spotify._retry_after_seconds({"Retry-After": "7"}))
@@ -669,6 +711,54 @@ class SpotifyResolveTest(unittest.TestCase):
         with mock.patch.object(sleeve_spotify, "_http_get", return_value=html):
             parsed = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLSRC"))
         self.assertEqual("embed", parsed["source"])
+
+    def test_no_user_credentials_means_zero_api_spotify_com_requests(self):
+        # The anonymous api.spotify.com/v1 fallback is gone (71412s ban
+        # path). Without user-supplied credentials not a single request may
+        # reach api.spotify.com, whatever the strategies do internally.
+        urls = []
+
+        def fake_get(req_url, headers=None):
+            urls.append(req_url)
+            if "/embed/playlist/" in req_url:
+                return _embed_html(
+                    {
+                        "name": "Credential Free Mix",
+                        "trackList": [
+                            {"title": "One", "artists": [{"name": "A"}], "duration": 120000},
+                            {"title": "Two", "artists": [{"name": "B"}], "duration": 130000},
+                        ],
+                    },
+                    token="session-tok",
+                )
+            if "/embed/track/" in req_url:
+                return _embed_html(
+                    {
+                        "type": "track",
+                        "title": "Lone Song",
+                        "artists": [{"name": "A"}],
+                        "duration": 140000,
+                    }
+                )
+            raise AssertionError("unexpected url: " + req_url)
+
+        def forbidden_post_json(url, payload, headers=None, timeout=15):
+            urls.append(url)
+            raise AssertionError("unexpected POST: " + url)
+
+        with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get), \
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=forbidden_post_json):
+            playlist = json.loads(
+                sleeve_spotify.resolve("https://open.spotify.com/playlist/PLFREE")
+            )
+            track = json.loads(sleeve_spotify.resolve("https://open.spotify.com/track/TRKFREE"))
+
+        self.assertTrue(playlist["ok"])
+        self.assertTrue(track["ok"])
+        self.assertEqual(
+            [],
+            [u for u in urls if u.startswith("https://api.spotify.com/")],
+        )
 
     def test_http_get_retries_502_503_504_and_timeout_once_with_jitter_never_long_429(self):
         sig = inspect.signature(sleeve_spotify._http_get)
@@ -768,7 +858,8 @@ class SpotifyResolveTest(unittest.TestCase):
         self.assertIn("Settings > Spotify", first["error"])
         self.assertEqual([], sleeps)
 
-        # Success memoization: empty trackList + token reuses single embed fetch in anon-token.
+        # Success memoization: empty trackList + token reuses the single embed
+        # fetch across the client-credentials leg.
         ok_calls = []
 
         def fake_get_ok(url, headers=None):
@@ -786,8 +877,19 @@ class SpotifyResolveTest(unittest.TestCase):
             )
 
         with mock.patch.object(sleeve_spotify, "_http_get", side_effect=fake_get_ok), \
-             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")):
-            res = json.loads(sleeve_spotify.resolve("https://open.spotify.com/playlist/PLOK"))
+             mock.patch.object(sleeve_spotify, "_http_post_json", side_effect=RuntimeError("offline")), \
+             mock.patch.object(
+                 sleeve_spotify,
+                 "_http_post_form",
+                 return_value=json.dumps({"access_token": "cc-v1-tok"}),
+             ):
+            res = json.loads(
+                sleeve_spotify.resolve(
+                    "https://open.spotify.com/playlist/PLOK",
+                    client_id="cid",
+                    client_secret="csec",
+                )
+            )
         self.assertTrue(res["ok"])
         self.assertEqual(1, sum(1 for u in ok_calls if "/embed/" in u))
 

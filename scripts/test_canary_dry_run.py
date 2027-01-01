@@ -385,7 +385,7 @@ class OfflineEndToEndCanaryTest(unittest.TestCase):
 
 
 class MockedOnlineLaneContractTest(unittest.TestCase):
-    def test_spotify_lane_catches_tuple_schema_regression_in_anon_token(self):
+    def test_spotify_lane_passes_and_reports_anon_v1_absent(self):
         import sleeve_spotify
 
         valid_pl = {
@@ -412,16 +412,49 @@ class MockedOnlineLaneContractTest(unittest.TestCase):
                 side_effect=[json.dumps(valid_pl), json.dumps(valid_tr)],
             ),
             mock.patch.object(sleeve_spotify, "_via_embed", return_value=valid_pl),
-            mock.patch.object(
-                sleeve_spotify,
-                "_via_anon_token",
-                return_value=("Song", valid_tr["tracks"]),  # a tuple where a dict is expected
-            ),
+        ):
+            status, cls, _, detail = dry_run.check_spotify()
+            self.assertEqual(dry_run.STATUS_PASS, status)
+            self.assertEqual(dry_run.CLASS_OK, cls)
+            self.assertIn("anon_v1=absent", detail)
+
+    def test_spotify_lane_fails_when_credentials_free_resolve_touches_api_spotify(self):
+        import sleeve_spotify
+
+        valid_pl = {
+            "ok": True,
+            "kind": "playlist",
+            "title": "Hits",
+            "tracks": [{"title": "Song", "artist": "Art", "album": "", "durationMs": 180000, "isrc": ""}],
+            "totalTracks": 1,
+            "truncated": False,
+        }
+        valid_tr = {
+            "ok": True,
+            "kind": "track",
+            "title": "Song",
+            "tracks": [{"title": "Song", "artist": "Art", "album": "", "durationMs": 180000, "isrc": ""}],
+            "totalTracks": 1,
+            "truncated": False,
+        }
+
+        def regressed_resolve(url, client_id="", client_secret="", mode=None):
+            # Simulate the removed anonymous /v1 fallback coming back.
+            sleeve_spotify._http_get("https://api.spotify.com/v1/tracks/XYZ")
+            if "/playlist/" in url:
+                return json.dumps(valid_pl)
+            return json.dumps(valid_tr)
+
+        with (
+            mock.patch.object(sleeve_spotify, "resolve", side_effect=regressed_resolve),
+            mock.patch.object(sleeve_spotify, "_http_get", return_value="{}"),
+            mock.patch.object(sleeve_spotify, "_via_embed", return_value=valid_pl),
         ):
             status, cls, _, detail = dry_run.check_spotify()
             self.assertEqual(dry_run.STATUS_FAIL, status)
             self.assertEqual(dry_run.CLASS_SCHEMA, cls)
-            self.assertIn("_via_anon_token", detail)
+            self.assertIn("anon_v1 regression", detail)
+            self.assertIn("api.spotify.com", detail)
 
     def test_yt_dlp_ladder_tests_all_three_rungs_and_both_searches(self):
         calls: list[list[str]] = []
